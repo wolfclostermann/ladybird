@@ -388,6 +388,8 @@ public:
     Function<void()> on_compositor_process_death;
 
     virtual Optional<ViewImplementation&> active_web_view() const { return {}; }
+    // WebDriver switched to the view, which selects it for interaction.
+    virtual void webdriver_did_switch_to_view(ViewImplementation&) { }
     // The IDs of the views that show tabs, in the order of the UI's tab strips. Empty when no UI reports one.
     virtual ReadonlySpan<u64> tab_order() const { return {}; }
     virtual Optional<ViewImplementation&> activate_tab_with_url(URL::URL const&, URL::ExcludeFragment) const { return {}; }

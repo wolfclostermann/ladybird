@@ -484,6 +484,8 @@ public:
 
     void request_spelling_menu_action_for_testing(SpellingMenuActionForTesting, u32 guess_index, GC::Ref<GC::Function<void(String)>> on_complete);
     void did_complete_spelling_menu_action_for_testing(String menu);
+    void request_extension_context_menu_action_for_testing(String title, GC::Ref<GC::Function<void(String)>> on_complete);
+    void did_complete_extension_context_menu_action_for_testing(String menu);
     Optional<ContextMenuRequest> take_context_menu_request();
 
     // The routing decisions this process makes for input events, which a test can trace.
@@ -706,6 +708,7 @@ private:
     Optional<Editing::ContextMenuMisspelling> m_context_menu_misspelling;
     HashTable<Utf16String> m_accepted_spelling_words;
     GC::Ptr<GC::Function<void(String)>> m_on_spelling_menu_action_for_testing;
+    GC::Ptr<GC::Function<void(String)>> m_on_extension_context_menu_action_for_testing;
     size_t m_active_screen_wake_lock_count { 0 };
 
     Optional<Utf16String> m_user_style_sheet_source;
@@ -955,6 +958,7 @@ public:
     virtual void page_did_change_focused_navigable([[maybe_unused]] HTML::CrossProcessId navigable_id) { }
     virtual void page_did_request_key_event_for_testing([[maybe_unused]] Web::KeyEvent event) { }
     virtual void page_did_request_spelling_menu_action_for_testing([[maybe_unused]] SpellingMenuActionForTesting action, [[maybe_unused]] u32 guess_index) { }
+    virtual void page_did_request_extension_context_menu_action_for_testing([[maybe_unused]] String const& title) { }
     virtual void page_did_request_webdriver_mouse_event([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] Web::MouseEvent event, GC::Ref<GC::Function<void()>> on_handled) { on_handled->function()(); }
     virtual void page_did_request_pinch_event_for_testing([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] Web::PinchEvent const& event) { }
     virtual void page_did_request_set_system_visibility_state([[maybe_unused]] HTML::VisibilityState visibility_state) { }

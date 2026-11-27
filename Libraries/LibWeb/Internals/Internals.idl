@@ -76,6 +76,9 @@ interface Internals {
     Promise<undefined> writingSuggestionSettled();
     Promise<undefined> writingSuggestionRequestSent();
     Promise<DOMString> activateSpellingMenuItem(SpellingMenuItem item, optional unsigned long guessIndex = 0);
+    // The items extensions added to the last context menu of the tab, as "Title | >Child | >>Grandchild". The item
+    // with the given title, if any, is chosen first.
+    Promise<DOMString> activateExtensionContextMenuItem(optional DOMString title = "");
 
     const unsigned short MOD_NONE = 0;
     const unsigned short MOD_ALT = 1;

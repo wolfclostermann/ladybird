@@ -198,6 +198,7 @@ void WebDriverBrowserConnection::switch_to_window(u64 command_id, String window_
     //    browsing context for interaction, without altering OS-level focus.
     if (view->on_activate_tab)
         view->on_activate_tab();
+    Application::the().webdriver_did_switch_to_view(*view);
 
     async_command_complete(command_id, JsonValue {});
 }

@@ -4120,6 +4120,17 @@ GC::Ref<WebIDL::Promise> Internals::activate_spelling_menu_item(Bindings::Spelli
     return promise;
 }
 
+GC::Ref<WebIDL::Promise> Internals::activate_extension_context_menu_item(Utf16String const& title)
+{
+    auto& realm = window().principal_realm();
+    auto promise = WebIDL::create_promise_for(window());
+    page().request_extension_context_menu_action_for_testing(title.to_utf8(), GC::create_function(heap(), GC::captures(realm, promise), [](auto& realm, auto& promise, String menu) {
+        HTML::TemporaryExecutionContext execution_context { realm };
+        WebIDL::resolve_promise(realm, promise, JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(menu)));
+    }));
+    return promise;
+}
+
 void Internals::toggle_media_context_menu_picture_in_picture()
 {
     page().toggle_media_picture_in_picture_state();

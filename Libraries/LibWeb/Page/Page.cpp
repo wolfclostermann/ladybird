@@ -176,6 +176,7 @@ void Page::visit_edges(JS::Cell::Visitor& visitor)
     visitor.visit(m_writing_suggestions_settled_callbacks);
     visitor.visit(m_writing_suggestion_requested_callbacks);
     visitor.visit(m_on_spelling_menu_action_for_testing);
+    visitor.visit(m_on_extension_context_menu_action_for_testing);
     visitor.visit(m_emulated_position_data);
     visitor.visit(m_emulated_position_data_observers);
     visitor.visit(m_offscreen_canvases_pending_placeholder_commit);
@@ -1728,6 +1729,18 @@ void Page::request_spelling_menu_action_for_testing(SpellingMenuActionForTesting
 void Page::did_complete_spelling_menu_action_for_testing(String menu)
 {
     if (auto callback = exchange(m_on_spelling_menu_action_for_testing, nullptr))
+        callback->function()(move(menu));
+}
+
+void Page::request_extension_context_menu_action_for_testing(String title, GC::Ref<GC::Function<void(String)>> on_complete)
+{
+    m_on_extension_context_menu_action_for_testing = on_complete;
+    client().page_did_request_extension_context_menu_action_for_testing(title);
+}
+
+void Page::did_complete_extension_context_menu_action_for_testing(String menu)
+{
+    if (auto callback = exchange(m_on_extension_context_menu_action_for_testing, nullptr))
         callback->function()(move(menu));
 }
 

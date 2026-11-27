@@ -120,6 +120,13 @@ void Application::set_active_view(Optional<u64> view_id)
     extension_host().active_view_did_change(view_id);
 }
 
+void Application::webdriver_did_switch_to_view(WebView::ViewImplementation& view)
+{
+    // Without a UI to say which tab is active, the one WebDriver last switched to is, as it would be for a user.
+    if (!ConnectionFromUI::the())
+        set_active_view(view.view_id());
+}
+
 Optional<WebView::ViewImplementation&> Application::active_web_view() const
 {
     if (!m_active_view_id.has_value())

@@ -115,7 +115,9 @@ All fixed. `TODO.md` is the live checklist.
 
 ### Gaps in what is implemented
 
-- `tabs.move` can't move a tab to another window (there is one window, id 1).
+- `tabs.move` can't move a tab to another window. `windows.create` opens only the first of several URLs, and can't
+  move an existing tab (`tabId`) into the new window. The window a tab opens in by itself (not by `windows.create`)
+  counts as the main window, id 1.
 - A closed window in `sessions.getRecentlyClosed` lists only the tab that was active in it, and `sessions.restore`
   resolves with the session as it was listed rather than with the new tabs' IDs.
 - `search.query` fails until the user chooses a search engine (Ladybird has none by default).
@@ -130,13 +132,12 @@ All fixed. `TODO.md` is the live checklist.
 - `contextMenus`: no "frame" context, items on the toolbar button's menu (`action` contexts), or icons. Items are
   kept in memory, as in Chromium, so extensions add them again when they start.
 - `alarms` are kept in memory and gone after a restart. `idle` knows the real idle time and screen lock on macOS only.
-- `webRequest`: its events exist but never fire (requests don't pass through the browser process). Bitwarden uses them
-  only for passkeys.
+- `webRequest`: its events exist but never fire (requests don't pass through the browser process). Bitwarden uses
+  `onHeadersReceived` only to read sites' Permissions-Policy for passkeys, and does without it.
 - `notifications`: no icons, images or buttons; list items and progress are shown as text. Without a notification
   platform (headless), nothing shows and the notification is forgotten at once.
 - Changing the history (`history.addUrl`, `deleteUrl`, `deleteRange`, `deleteAll`) and `history.getVisits`. Its events
   work.
-- `windows.create`, which Vimium's `W` needs. Parked with the rest of the multi-window work.
 - `commands`: shortcuts work only while a tab's page has the keyboard focus (they are caught in the browser process
   before the page sees the key), not in the address bar or an extension's popup. `global` commands are not supported.
   A shortcut may hide one of Ladybird's own that isn't reserved (reserved ones, such as new tab, always win).

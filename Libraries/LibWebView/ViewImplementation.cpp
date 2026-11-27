@@ -5699,6 +5699,7 @@ void ViewImplementation::send_context_menu_request(ContextMenuRequest request, G
     request.widget_position = to_widget_position(content_position);
     request.can_inspect_element = static_cast<bool>(on_inspect_element_request);
     request.extension_items = Application::the().extension_host().context_menu_items_for(*this, request);
+    m_extension_context_menu_items = request.extension_items;
     did_request_context_menu(move(request));
 }
 
@@ -5914,6 +5915,38 @@ void ViewImplementation::activate_spelling_menu_action_for_testing(Badge<WebCont
     }
     // The page gets this after whatever the action sent it, on the same connection.
     requesting_page.async_did_complete_spelling_menu_action_for_testing(MUST(description.to_string()));
+}
+
+void ViewImplementation::activate_extension_context_menu_item_for_testing(Badge<WebContentPage>, WebContentPage& requesting_page, String const& title)
+{
+    // NB: This describes the items as the menu nests them, before the chosen one changes, say, a checkbox.
+    StringBuilder description;
+    for (auto const& item : m_extension_context_menu_items) {
+        if (!description.is_empty())
+            description.append(" | "sv);
+        for (u32 i = 0; i < item.depth; ++i)
+            description.append('>');
+        description.append(item.type == "separator"sv ? "-"_string : item.title);
+        if (item.checked)
+            description.append(" (checked)"sv);
+        if (!item.enabled)
+            description.append(" (disabled)"sv);
+    }
+    if (m_extension_context_menu_items.is_empty())
+        description.append("(no extension items)"sv);
+
+    if (!title.is_empty()) {
+        auto item = m_extension_context_menu_items.find_if([&](auto const& item) {
+            return item.title == title && !item.item_id.is_empty() && item.enabled && item.type != "separator"sv;
+        });
+        if (!item.is_end()) {
+            auto chosen = *item;
+            // Choosing an item closes the menu.
+            m_extension_context_menu_items.clear();
+            Application::the().extension_host().context_menu_item_clicked(view_id(), chosen.extension_id, chosen.item_id);
+        }
+    }
+    requesting_page.async_did_complete_extension_context_menu_action_for_testing(MUST(description.to_string()));
 }
 
 void ViewImplementation::request_text_fragment_url(Optional<u64> generation_id)

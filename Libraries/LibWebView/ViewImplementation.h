@@ -791,6 +791,7 @@ public:
 
     void did_request_page_context_menu(Badge<WebContentPage>, WebContentPage& requesting_page, Gfx::IntPoint content_position, Web::ContextMenuForInputEventsTarget for_input_events_target, Optional<Utf16String> misspelled_word, Optional<u64> text_fragment_generation_id);
     void activate_spelling_menu_action_for_testing(Badge<WebContentPage>, WebContentPage& requesting_page, Web::SpellingMenuActionForTesting, u32 guess_index);
+    void activate_extension_context_menu_item_for_testing(Badge<WebContentPage>, WebContentPage& requesting_page, String const& title);
 
     void did_request_spell_check(Badge<WebContentPage>, WebContentPage& requesting_page, u64 request_id, Utf16String text);
     void did_request_writing_suggestion(Badge<WebContentPage>, WebContentPage& requesting_page, u64 request_id, Utf16String text, u32 caret_offset);
@@ -1295,6 +1296,8 @@ protected:
 
     Optional<Utf16String> m_context_menu_misspelled_word;
     Vector<Utf16String> m_spelling_guesses;
+    // The items extensions added to the last context menu, which tests choose from.
+    Vector<ExtensionContextMenuItem> m_extension_context_menu_items;
     RefPtr<WebContentPage> m_spelling_context_menu_page;
 
     HashMap<GeolocationRequestKey, Core::GeolocationProvider::RequestId> m_geolocation_position_request_ids;

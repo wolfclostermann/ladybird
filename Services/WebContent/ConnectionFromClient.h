@@ -322,6 +322,7 @@ private:
     virtual void accept_spelling_word(Web::PageId page_id, Utf16String word) override;
     virtual void forget_accepted_spelling_words(Web::PageId page_id) override;
     virtual void did_complete_spelling_menu_action_for_testing(Web::PageId page_id, String menu) override;
+    virtual void did_complete_extension_context_menu_action_for_testing(Web::PageId page_id, String menu) override;
 
     virtual void toggle_media_play_state(Web::PageId page_id) override;
     virtual void toggle_media_mute_state(Web::PageId page_id) override;

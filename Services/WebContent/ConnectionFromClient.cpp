@@ -3939,6 +3939,12 @@ void ConnectionFromClient::did_complete_spelling_menu_action_for_testing(Web::Pa
         page->page().did_complete_spelling_menu_action_for_testing(move(menu));
 }
 
+void ConnectionFromClient::did_complete_extension_context_menu_action_for_testing(Web::PageId page_id, String menu)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().did_complete_extension_context_menu_action_for_testing(move(menu));
+}
+
 void ConnectionFromClient::did_delete_all_cookies(Web::PageId page_id, u64 request_id)
 {
     if (auto page = this->page(page_id); page.has_value())

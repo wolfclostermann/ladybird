@@ -89,6 +89,7 @@ private:
     virtual void create_platform_arguments(Core::ArgsParser&) override;
     virtual Optional<pid_t> ui_process_id() const override;
     virtual Optional<WebView::ViewImplementation&> active_web_view() const override;
+    virtual void webdriver_did_switch_to_view(WebView::ViewImplementation&) override;
     virtual ReadonlySpan<u64> tab_order() const override { return m_tab_order; }
     virtual Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab, WebView::ViewImplementation const* related_view = nullptr) const override;
     virtual Optional<WebView::ViewImplementation&> open_blank_new_window(Web::HTML::WebViewHints const&, WebView::ViewImplementation const* related_view = nullptr) const override;

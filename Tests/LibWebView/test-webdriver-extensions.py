@@ -710,6 +710,91 @@ def check_mv3_apis(session, web_page, mv3_id):
     print("PASS: the APIs MV3 extensions start with: i18n, alarms, idle, offscreen, contexts, menus and scripts")
 
 
+CONTEXT_MENU_SETUP = """
+const done = arguments[0];
+(async () => {
+    await chrome.contextMenus.removeAll();
+    chrome.contextMenus.create({ id: "mark", title: "Mark page" });
+    chrome.contextMenus.create({ id: "flag", title: "Flag", type: "checkbox" });
+    chrome.contextMenus.create({ id: "more", title: "More" });
+    chrome.contextMenus.create({ id: "child", parentId: "more", title: "Child" });
+    chrome.contextMenus.create({ id: "link", title: "Link only", contexts: ["link"] });
+    await chrome.storage.local.remove("lastClick");
+    done("ready");
+})().catch(error => done(String(error)));
+"""
+
+# The browser process builds the menu after it hit-tests the page, so this waits for it to be there.
+RIGHT_CLICK = """
+const [title, done] = arguments;
+(async () => {
+    internals.mouseDown(20, 20, 1, internals.BUTTON_RIGHT);
+    internals.mouseUp(20, 20, internals.BUTTON_RIGHT);
+    for (let i = 0; i < 50; i++) {
+        if (await internals.activateExtensionContextMenuItem("") !== "(no extension items)")
+            break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    done(await internals.activateExtensionContextMenuItem(title));
+})().catch(error => done(String(error)));
+"""
+
+
+def last_click(session, mv3_id):
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    return session.run_async("chrome.storage.local.get('lastClick').then(r => arguments[0](r.lastClick ?? null))")
+
+
+def check_context_menu(session, web_page, mv3_id):
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    assert session.run_async(CONTEXT_MENU_SETUP) == "ready"
+
+    # More than one item at the top goes in a submenu named after the extension; the link item stays out of a page's
+    # menu.
+    session.go(web_page)
+    menu = session.run_async(RIGHT_CLICK, "Mark page")
+    assert menu == "MV3 probe | >Mark page | >Flag | >More | >>Child", menu
+    click = last_click(session, mv3_id)
+    assert click == {"menuItemId": "mark", "checked": None, "pageUrl": web_page, "tabUrl": web_page}, click
+
+    # A checkbox toggles, and onClicked says how it is now.
+    session.go(web_page)
+    session.run_async(RIGHT_CLICK, "Flag")
+    assert last_click(session, mv3_id)["checked"] is True
+    session.go(web_page)
+    menu = session.run_async(RIGHT_CLICK, "Child")
+    assert menu == "MV3 probe | >Mark page | >Flag (checked) | >More | >>Child", menu
+    assert last_click(session, mv3_id)["menuItemId"] == "child"
+    print("PASS: the items an extension adds to the context menu show, and choosing one tells the extension")
+
+
+WINDOWS = """
+const [url, done] = arguments;
+(async () => {
+    const created = await chrome.windows.create({ url, type: "popup", width: 400, height: 300 });
+    const all = await chrome.windows.getAll({ populate: true });
+    const popup = all.find(w => w.id === created.id);
+    await chrome.windows.remove(created.id);
+    for (let i = 0; i < 50 && (await chrome.storage.local.get("removedWindow")).removedWindow !== created.id; i++)
+        await new Promise(resolve => setTimeout(resolve, 100));
+    const removed = (await chrome.storage.local.get("removedWindow")).removedWindow;
+    const main = await chrome.windows.remove(1).catch(error => error.message);
+    done({ type: created.type, distinct: created.id !== 1, tabs: popup?.tabs?.map(t => [t.index, t.windowId === created.id]),
+           removed: removed === created.id, left: (await chrome.windows.getAll()).some(w => w.id === created.id), main });
+})().catch(error => done(String(error)));
+"""
+
+
+def check_windows(session, web_page, mv3_id):
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    results = session.run_async(WINDOWS, web_page)
+    assert results["type"] == "popup" and results["distinct"], results
+    assert results["tabs"] == [[0, True]], results
+    assert results["removed"] and not results["left"], results
+    assert isinstance(results["main"], str), results
+    print("PASS: an extension opens a popup window, finds its tab in it, and closes it")
+
+
 def check_shortcuts_after_restart(session, commands_id):
     lines = commands_log(session, commands_id)
     assert is_alt_shift(shortcut_of(lines, "mark-tab"), "M"), lines
@@ -785,8 +870,11 @@ def main():
                 check_commands(session, web_page, commands_id)
                 check_changing_shortcuts(session, web_page, commands_id)
 
-            with browser(webdriver_binary, work, ("mv3-ext",)) as session:
-                check_mv3_apis(session, web_page, extension_ids(session, 1)["mv3"])
+            with browser(webdriver_binary, work, ("mv3-ext",), "--expose-internals-object") as session:
+                mv3_id = extension_ids(session, 1)["mv3"]
+                check_mv3_apis(session, web_page, mv3_id)
+                check_context_menu(session, web_page, mv3_id)
+                check_windows(session, web_page, mv3_id)
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"

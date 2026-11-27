@@ -3241,6 +3241,16 @@ void WebContentPage::did_request_spelling_menu_action_for_testing(Web::SpellingM
     view().activate_spelling_menu_action_for_testing({}, *this, action, guess_index);
 }
 
+void WebContentPage::did_request_extension_context_menu_action_for_testing(String title)
+{
+    // NB: This chooses an item of the tab's own menu, so only automation may ask for it.
+    if (!WebContentClient::renderers_may_synthesize_input_for_testing()) {
+        client().did_misbehave("did_request_extension_context_menu_action_for_testing"sv, "not a test"sv);
+        return;
+    }
+    view().activate_extension_context_menu_item_for_testing({}, *this, title);
+}
+
 void WebContentPage::did_request_page_translation_for_testing(String target_language)
 {
     // NB: This translates the tab as its menu would, so only automation may ask for it.

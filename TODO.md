@@ -41,8 +41,9 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
       the tab that was active in it, and `restore` resolves with the session as it was listed (no new tab IDs).
 - [x] `history.onVisited` and `history.onVisitRemoved`. Vimium reads the history once and then follows these, so
       without them pages visited since it started never reached the Vomnibar (`o`) and removed ones stayed there.
-- [ ] **Parked:** `windows.create`, for `W` (move tab to a new window); part of the multi-window work above, which
-      needs substantial changes to Ladybird's window handling.
+- [x] `windows.create` (normal and popup windows), `get`, `getAll`, `getCurrent`, `getLastFocused`, `update` (focus) and
+      `remove`, with `onCreated`, `onRemoved` and `onFocusChanged`; tabs know their window. Moving an existing tab into
+      a new window (`tabId`, Vimium's `W`) is still missing.
 - [x] `chrome.notifications` (`create`, `update`, `clear`, `getAll`, `getPermissionLevel`, `onClicked`, `onClosed`), which
       Vimium uses only to announce a major upgrade. Shown through the platform's notifications as the extension's; no
       icons, images or buttons (a list's items and a progress value are shown as text).
@@ -74,8 +75,14 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
       `offscreen`, `runtime.getContexts`, `management.getSelf`, registered and `MAIN`-world content scripts, and
       fetching from host permissions without CORS. It logs in to a local Vaultwarden and autofills (headless).
 - [ ] Try Bitwarden in the Qt UI with real input: popup, inline autofill menu, context menu items, ⌘⇧L.
-- [ ] `webRequest` events (Bitwarden's passkey support listens to them).
-- [ ] `tabs.query({active: true})` in headless mode matches every tab, since no UI says which is active.
+- [x] Bitwarden passkeys: it saves a passkey and signs in with it (headless, against a local Vaultwarden). LibWeb now
+      has `PublicKeyCredential` and the `Authenticator*Response` interfaces, which Bitwarden's results are built on;
+      Ladybird itself still has no authenticator.
+- [x] A test hook, `internals.activateExtensionContextMenuItem()`, lists the extension items of the last context menu
+      and chooses one, so WebDriver tests reach the whole path.
+- [ ] `webRequest` events. Bitwarden reads sites' Permissions-Policy with `onHeadersReceived`, and does without it.
+- [x] `tabs.query({active: true})` in headless mode: the tab WebDriver last switched to is the active one (before
+      that, every visible tab counts).
 
 - [x] `runtime.connect`, `tabs.connect` and ports.
 - [x] `runtime.sendMessage` and `runtime.connect` reach every page of the extension (popup, pages in tabs, its frames

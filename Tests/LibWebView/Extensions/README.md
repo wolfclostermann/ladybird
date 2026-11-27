@@ -55,6 +55,8 @@ repeated.
   - `mv3-ext`: the APIs Manifest V3 extensions such as Bitwarden start with. Its service worker uses `importScripts()`
     and its name comes from `_locales/en`; `test-webdriver-extensions.py` runs its checks of `i18n`, `alarms`, `idle`,
     `offscreen`, `runtime.getContexts`, `contextMenus`, registered content scripts and CORS-free fetches in `page.html`.
+    It also right-clicks a web page and chooses its menu items with `internals.activateExtensionContextMenuItem()`,
+    and opens and closes a popup window with `windows.create`.
   - `key-ext`, `log-ext`, `diag-ext`: synthetic key events, content script `console.log`, general diagnostics.
   - `broken-ext` (invalid JSON), `bad-ext` (unsupported manifest version), `nothing-ext` (a manifest and nothing
     else): load failures and the about:extensions layout.

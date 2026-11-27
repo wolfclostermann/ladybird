@@ -101,6 +101,7 @@ public:
     GC::Ref<WebIDL::Promise> writing_suggestion_settled();
     GC::Ref<WebIDL::Promise> writing_suggestion_request_sent();
     GC::Ref<WebIDL::Promise> activate_spelling_menu_item(Bindings::SpellingMenuItem, WebIDL::UnsignedLong guess_index);
+    GC::Ref<WebIDL::Promise> activate_extension_context_menu_item(Utf16String const& title);
 
     void send_text(HTML::HTMLElement&, Utf16String const&, WebIDL::UnsignedShort modifiers);
     void send_text_through_ui_process(Utf16String const&);
