@@ -22,16 +22,20 @@
 #include <LibJS/Runtime/VM.h>
 #include <LibJS/ScriptCompilation.h>
 #include <LibJS/SourceCode.h>
+#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Extensions/ContentScripts.h>
 #include <LibWeb/Extensions/ExtensionContext.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/LocalNavigable.h>
+#include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
+#include <LibWeb/HTML/Scripting/Fetching.h>
 #include <LibWeb/HTML/Scripting/ExceptionReporter.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibWebCommon/Extensions/FrameId.h>
 
@@ -45,7 +49,7 @@ GC_DEFINE_ALLOCATOR(ExtensionContext);
 // Every function of the APIs passes its arguments, as JSON, to the UI process, which carries the call out. Results and
 // events come back as JSON too, as Chromium's runtime messaging serializes messages with JSON.
 static constexpr StringView runtime_source = R"~~~(
-(nativeCall) => {
+(nativeCall, nativeMessages) => {
     "use strict";
 
     const extensionId = __EXTENSION_ID__;
@@ -55,6 +59,21 @@ static constexpr StringView runtime_source = R"~~~(
     const decode = (json) => (json === undefined || json === "" ? undefined : JSON.parse(json));
 
     let runtime;
+
+    // The extension's messages, parsed when first asked for.
+    let messages;
+    const predefinedMessage = (name) => {
+        const rtl = /^(ar|fa|he|ur|yi|ps|sd|ug|dv|ckb)(_|$)/.test(__UI_LOCALE__);
+        switch (name) {
+        case "@@extension_id": return extensionId;
+        case "@@ui_locale": return __UI_LOCALE__;
+        case "@@bidi_dir": return rtl ? "rtl" : "ltr";
+        case "@@bidi_reversed_dir": return rtl ? "ltr" : "rtl";
+        case "@@bidi_start_edge": return rtl ? "right" : "left";
+        case "@@bidi_end_edge": return rtl ? "left" : "right";
+        default: return "";
+        }
+    };
 
     // Calls an API, unless refusal says why the call fails without making it.
     function invoke(api, args, refusal) {
@@ -224,7 +243,31 @@ static constexpr StringView runtime_source = R"~~~(
             onChanged: event("storage.onChanged"),
         },
         i18n: {
-            getMessage: () => "",
+            // https://developer.chrome.com/docs/extensions/reference/api/i18n#method-getMessage
+            getMessage(messageName, substitutions) {
+                const name = String(messageName).toLowerCase();
+                if (name.startsWith("@@"))
+                    return predefinedMessage(name);
+                messages ??= JSON.parse(nativeMessages());
+                const message = messages[name];
+                if (!message || typeof message.message !== "string")
+                    return "";
+                if (substitutions === undefined || substitutions === null)
+                    substitutions = [];
+                else if (!Array.isArray(substitutions))
+                    substitutions = [substitutions];
+                substitutions = substitutions.slice(0, 9).map(String);
+
+                const putInSubstitutions = (text) => text.replace(/\$(\$|[1-9])/g,
+                    (_, which) => (which === "$" ? "$" : substitutions[Number(which) - 1] ?? ""));
+                const placeholders = Object.fromEntries(Object.entries(message.placeholders ?? {})
+                    .map(([key, value]) => [key.toLowerCase(), value?.content ?? ""]));
+                return message.message.replace(/\$([A-Za-z0-9_@]+)\$|\$(\$|[1-9])/g, (whole, placeholder, which) => {
+                    if (placeholder !== undefined)
+                        return placeholder.toLowerCase() in placeholders ? putInSubstitutions(String(placeholders[placeholder.toLowerCase()])) : whole;
+                    return which === "$" ? "$" : substitutions[Number(which) - 1] ?? "";
+                });
+            },
             getUILanguage: () => navigator.language,
             getAcceptLanguages: (callback) => {
                 const languages = [...navigator.languages];
@@ -296,6 +339,8 @@ static constexpr StringView runtime_source = R"~~~(
             contextMenus: namespace("contextMenus", ["create", "update", "remove", "removeAll"], ["onClicked"]),
             alarms: namespace("alarms", ["create", "get", "getAll", "clear", "clearAll"], ["onAlarm"]),
             offscreen: namespace("offscreen", ["createDocument", "closeDocument", "hasDocument"]),
+            idle: namespace("idle", ["queryState", "setDetectionInterval", "getAutoLockDelay"], ["onStateChanged"],
+                { IdleState: { ACTIVE: "active", IDLE: "idle", LOCKED: "locked" } }),
         });
         // ImageData keeps its size in getters, which JSON leaves out, so setIcon passes its pixels as a plain object.
         const plainImageData = (imageData) => ({ width: imageData.width, height: imageData.height,
@@ -347,7 +392,7 @@ static constexpr StringView runtime_source = R"~~~(
     // permissions, which the user may grant later. Until then, the UI process refuses their calls.
     const permissions = [manifest.permissions, manifest.optional_permissions].flatMap(list => Array.isArray(list) ? list : []);
     for (const name of ["storage", "webNavigation", "scripting", "history", "bookmarks", "sessions", "search",
-        "notifications", "contextMenus", "alarms", "offscreen"]) {
+        "notifications", "contextMenus", "alarms", "offscreen", "idle"]) {
         if (!permissions.includes(name))
             delete chrome[name];
     }
@@ -459,6 +504,7 @@ static Utf16String runtime_source_for(Extension const& extension, ExtensionConte
     ByteString source = runtime_source;
     source = source.replace("__EXTENSION_ID__"sv, JsonValue { extension.id }.serialized(), ReplaceMode::FirstOnly);
     source = source.replace("__MANIFEST__"sv, extension.manifest_json, ReplaceMode::FirstOnly);
+    source = source.replace("__UI_LOCALE__"sv, JsonValue { extension.ui_locale }.serialized(), ReplaceMode::All);
     source = source.replace("__CONTEXT_TYPE__"sv, type == ExtensionContext::Type::ContentScript ? "\"content_script\""sv : "\"extension_page\""sv, ReplaceMode::FirstOnly);
     return Utf16String::from_utf8(source.view());
 }
@@ -505,6 +551,55 @@ static String context_json_for(DOM::Document const& document, ExtensionContext::
     return context.serialized();
 }
 
+// Whether document is the page that runs an extension's Manifest V3 service worker, as a classic script.
+static bool is_classic_service_worker_page(DOM::Document const& document, Extension const& extension)
+{
+    auto background = extension.manifest.get_object("background"sv);
+    if (!background.has_value() || !background->has_string("service_worker"sv))
+        return false;
+    if (background->get_string("type"sv).value_or({}) == "module"sv)
+        return false;
+    return document.url().serialize_path() == "/_generated_background_page.html"sv;
+}
+
+// https://html.spec.whatwg.org/multipage/workers.html#importing-scripts-and-libraries
+// A service worker loads more scripts with importScripts(), which bundlers use to load the chunks of the code. The page
+// that runs the service worker has it too, taking only the extension's own scripts, as its Content Security Policy
+// ("script-src 'self'") would.
+static void install_import_scripts(JS::Realm& realm, String const& extension_id)
+{
+    auto& vm = realm.vm();
+    auto import_scripts = JS::NativeFunction::create(
+        realm,
+        GC::create_function<JS::ThrowCompletionOr<JS::Value>(JS::VM&)>(vm.heap(), GC::captures(extension_id), [](auto& extension_id, JS::VM& vm) -> JS::ThrowCompletionOr<JS::Value> {
+            auto& settings_object = HTML::current_settings_object();
+
+            Vector<URL::URL> url_records;
+            for (size_t i = 0; i < vm.argument_count(); ++i) {
+                auto url = TRY(vm.argument(i).to_utf16_string(vm));
+                auto url_record = settings_object.encoding_parse_url(url);
+                if (!url_record.has_value())
+                    return vm.throw_completion<JS::SyntaxError>(u"Invalid URL"sv);
+                if (url_record->scheme() != "chrome-extension"sv || url_record->serialized_host() != extension_id)
+                    return vm.throw_completion<JS::TypeError>(u"importScripts() may only load the extension's own scripts"sv);
+                url_records.append(url_record.release_value());
+            }
+
+            for (auto const& url_record : url_records) {
+                auto classic_script = TRY(WebIDL::throw_dom_exception_if_needed(vm, *vm.current_realm(), [&] {
+                    return HTML::fetch_a_classic_worker_imported_script(url_record, settings_object);
+                }));
+                // Rethrows what the script threw, as importScripts() does.
+                auto completion = classic_script->run(HTML::ClassicScript::RethrowErrors::Yes);
+                if (completion.is_error())
+                    return completion.release_error();
+            }
+            return JS::js_undefined();
+        }),
+        0, "importScripts"_utf16_fly_string, &realm);
+    MUST(realm.global_object().create_data_property_or_throw("importScripts"_utf16_fly_string, import_scripts));
+}
+
 GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::Realm& realm, Extension const& extension, Type type)
 {
     auto& vm = realm.vm();
@@ -541,10 +636,20 @@ GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::
         }),
         2, "call"_utf16_fly_string, &realm);
 
+    if (type == Type::ExtensionPage && is_classic_service_worker_page(document, extension))
+        install_import_scripts(realm, extension.id);
+
     HTML::prepare_to_run_script(settings);
     auto result = vm.run(*script.value());
     if (!result.is_error() && result.value().is_function()) {
-        auto dispatcher = JS::call(vm, result.value(), JS::js_undefined(), native_call);
+        // The messages are kept as JSON until the extension first asks for one, as most contexts never do.
+        auto native_messages = JS::NativeFunction::create(
+            realm,
+            GC::create_function<JS::ThrowCompletionOr<JS::Value>(JS::VM&)>(vm.heap(), GC::captures(extension.messages_json), [](auto& messages_json, JS::VM& vm) -> JS::ThrowCompletionOr<JS::Value> {
+                return JS::PrimitiveString::create(vm, Utf16String::from_utf8(messages_json.is_empty() ? "{}"sv : messages_json.bytes_as_string_view()));
+            }),
+            0, "messages"_utf16_fly_string, &realm);
+        auto dispatcher = JS::call(vm, result.value(), JS::js_undefined(), native_call, native_messages);
         if (dispatcher.is_error())
             HTML::report_an_exception(realm.global_object(), dispatcher.error_value());
         else if (auto dispatcher_value = dispatcher.release_value(); dispatcher_value.is_function())

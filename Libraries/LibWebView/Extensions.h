@@ -36,6 +36,12 @@ struct LoadedExtension {
     // The content scripts, with the sources of their files, as the WebContent processes take them.
     JsonArray content_scripts;
 
+    // The messages of its _locales folder for the user's language, falling back to the default locale's, by their
+    // names in lowercase, as JSON. https://developer.chrome.com/docs/extensions/reference/api/i18n
+    String messages_json;
+    // The locale they are for, as @@ui_locale names it, such as "en_US".
+    String ui_locale;
+
     // The optional permissions and host permissions the user granted, with permissions.request.
     // https://developer.chrome.com/docs/extensions/reference/api/permissions
     Vector<String> granted_permissions;
@@ -50,6 +56,14 @@ struct ExtensionLoadError {
 
 // Loads the extension in a directory. Its ID is id_without_key, if given, when the manifest has no "key".
 WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {});
+
+// Picks the messages of an extension for the first of the user's languages, and puts them in place of the __MSG_name__
+// references of its manifest's name, description, toolbar button title and command descriptions.
+// https://developer.chrome.com/docs/extensions/reference/api/i18n#how-to-support-multiple-languages
+WEBVIEW_API void localize_extension(LoadedExtension&, ReadonlySpan<String> languages);
+
+// The text of a message of an extension's messages.json, with its placeholders and up to nine substitutions put in.
+WEBVIEW_API String format_extension_message(JsonObject const& message, ReadonlySpan<String> substitutions);
 
 // Reads a text file of an extension, at a path relative to its directory, which the path may not leave.
 WEBVIEW_API ErrorOr<String> read_extension_text_file(LoadedExtension const&, StringView relative_path);

@@ -21,7 +21,9 @@
 #include <LibWebView/CanonicalNavigable.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/ExtensionActions.h>
+#include <LibWebView/ExtensionAlarms.h>
 #include <LibWebView/ExtensionHost.h>
+#include <LibWebView/ExtensionIdle.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/NotificationManager.h>
@@ -228,7 +230,7 @@ static Optional<StringView> permission_needed_for(StringView api)
 {
     auto name = api.substring_view(0, api.find('.').value_or(api.length()));
     if (name.is_one_of("storage"sv, "history"sv, "bookmarks"sv, "sessions"sv, "search"sv, "scripting"sv, "webNavigation"sv,
-            "notifications"sv, "alarms"sv, "contextMenus"sv, "offscreen"sv))
+            "notifications"sv, "alarms"sv, "contextMenus"sv, "offscreen"sv, "idle"sv))
         return name;
     return {};
 }
@@ -624,6 +626,15 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
 
     if (api.starts_with("notifications."sv))
         return complete(notifications_call(extension, api.substring_view(14), arguments));
+
+    if (api.starts_with("alarms."sv)) {
+        auto alarms_result = m_alarms->call(extension.id, api.substring_view(7), arguments);
+        return complete(alarms_result.is_error ? error(alarms_result.error) : alarms_result.value.is_null() ? undefined_result() : result(alarms_result.value));
+    }
+    if (api.starts_with("idle."sv)) {
+        auto idle_result = m_idle->call(extension.id, api.substring_view(5), arguments);
+        return complete(idle_result.is_error ? error(idle_result.error) : idle_result.value.is_null() ? undefined_result() : result(idle_result.value));
+    }
 
     // https://developer.chrome.com/docs/extensions/reference/api/permissions
     if (api.starts_with("permissions."sv))
@@ -2046,6 +2057,16 @@ void ExtensionHost::active_view_did_change(Optional<u64> view_id)
 
 ExtensionHost::ExtensionHost()
     : m_actions(make<ExtensionActions>())
+    , m_alarms(make<ExtensionAlarms>([this](String const& extension_id, JsonObject alarm) {
+        JsonArray arguments;
+        arguments.must_append(move(alarm));
+        broadcast_event(extension_id, "alarms.onAlarm"sv, arguments);
+    }))
+    , m_idle(make<ExtensionIdle>([this](String const& extension_id, StringView state) {
+        JsonArray arguments;
+        arguments.must_append(state);
+        broadcast_event(extension_id, "idle.onStateChanged"sv, arguments);
+    }))
 {
     m_actions->on_change = [] {
         Application::the().extension_actions_changed();
@@ -2549,6 +2570,8 @@ void ExtensionHost::extension_did_unload(String const& extension_id)
         send();
 
     m_actions->forget(extension_id);
+    m_alarms->extension_did_unload(extension_id);
+    m_idle->extension_did_unload(extension_id);
 
     // Like Chromium, which takes an extension's notifications down with it.
     if (m_notifications.remove(extension_id))

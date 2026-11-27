@@ -75,6 +75,49 @@ bool request_bypasses_content_security_policy(Fetch::Infrastructure::Request con
     return is_web_accessible_resource(extension->manifest, path.view().trim("/"sv, TrimMode::Left), requesting_origin);
 }
 
+static Extension const* extension_with_id(StringView id);
+
+// The match patterns of the hosts an extension may reach: Manifest V3's host_permissions, or the patterns among
+// Manifest V2's permissions, and those the user granted it since.
+static Vector<String> host_permissions_of(Extension const& extension)
+{
+    Vector<String> patterns;
+    auto add_patterns_in = [&](StringView key) {
+        auto list = extension.manifest.get_array(key);
+        if (!list.has_value())
+            return;
+        for (auto const& value : list->values()) {
+            if (value.is_string() && (value.as_string() == "<all_urls>"sv || value.as_string().contains("://"sv)))
+                patterns.append(value.as_string());
+        }
+    };
+    add_patterns_in("host_permissions"sv);
+    add_patterns_in("permissions"sv);
+    patterns.extend(extension.granted_origins);
+    return patterns;
+}
+
+bool request_bypasses_cors(Fetch::Infrastructure::Request const& request)
+{
+    if (!has_extensions())
+        return false;
+
+    Optional<URL::Origin> origin;
+    if (auto const* request_origin = request.origin().get_pointer<URL::Origin>())
+        origin = *request_origin;
+    else if (auto const& client = request.client_snapshot())
+        origin = client->origin;
+    if (!origin.has_value() || origin->is_opaque() || origin->scheme() != "chrome-extension"sv)
+        return false;
+
+    auto const* extension = extension_with_id(origin->host().serialize());
+    if (!extension)
+        return false;
+
+    auto const& url = request.current_url();
+    return any_of(host_permissions_of(*extension), [&](auto const& pattern) { return match_pattern_matches(pattern, url); });
+}
+
 bool has_extensions()
 {
     return !extensions().is_empty();
@@ -159,6 +202,10 @@ ErrorOr<void> set_extensions_from_json(StringView json)
                 extension.content_scripts.append(move(content_script));
             }
         }
+
+        extension.granted_origins = strings_of(extension_object, "granted_origins"sv);
+        extension.messages_json = extension_object.get_string("messages"sv).value_or("{}"_string);
+        extension.ui_locale = extension_object.get_string("ui_locale"sv).value_or("en"_string);
 
         new_extensions.append(move(extension));
     }

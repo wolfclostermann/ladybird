@@ -30,6 +30,8 @@ static WebView::LoadedExtension extension_with_manifest(StringView manifest)
         .directory = "/nonexistent"sv,
         .manifest = JsonParser::parse(manifest).release_value().as_object(),
         .content_scripts = {},
+        .messages_json = {},
+        .ui_locale = {},
         .granted_permissions = {},
         .granted_origins = {},
     };

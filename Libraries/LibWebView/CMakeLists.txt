@@ -31,7 +31,9 @@ set(SOURCES
     DownloadSegmentation.cpp
     DownloadStore.cpp
     ExtensionActions.cpp
+    ExtensionAlarms.cpp
     ExtensionHost.cpp
+    ExtensionIdle.cpp
     ExtensionPackage.cpp
     Extensions.cpp
     ExternalURLHandler.cpp
@@ -83,6 +85,7 @@ set(SOURCES
     SiteCompatibility.cpp
     StorageAreaRegistry.cpp
     StorageJar.cpp
+    SystemIdle.cpp
     SystemProbeClient.cpp
     TestSpellChecker.cpp
     TestTranslator.cpp

@@ -51,6 +51,11 @@ struct Extension {
     String manifest_json;
     JsonObject manifest;
     Vector<ContentScript> content_scripts;
+    // Its messages for the user's language, as JSON keyed by their names in lowercase, and the locale they are for.
+    String messages_json;
+    String ui_locale;
+    // The host permissions the user granted it after it was installed.
+    Vector<String> granted_origins;
 };
 
 // Replaces the extensions of this process with those of a JSON array that the UI process serialized.
@@ -65,6 +70,11 @@ WEB_API bool is_running_in_an_isolated_world(JS::VM&);
 // govern the resources that extensions make web accessible, which they inject into it as frames and styles. Only those
 // the extension lets the request's origin load are left alone; the UI process refuses the rest anyway.
 WEB_API bool request_bypasses_content_security_policy(Fetch::Infrastructure::Request const&);
+
+// Whether a request is exempt from CORS: as in Chromium, an extension's own pages may fetch from the hosts its host
+// permissions cover as if they were of the same origin.
+// https://developer.chrome.com/docs/extensions/develop/concepts/network-requests
+WEB_API bool request_bypasses_cors(Fetch::Infrastructure::Request const&);
 
 // Runs the content scripts of document that are to run at run_at, and those of the earlier points that have not run yet.
 void run_content_scripts(DOM::Document&, RunAt);

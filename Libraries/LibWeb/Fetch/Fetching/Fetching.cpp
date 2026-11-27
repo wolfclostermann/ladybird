@@ -34,6 +34,7 @@
 #include <LibWeb/Fetch/Engine/WholeBodyTransport.h>
 #include <LibWeb/Fetch/Fetching/BodyStreamPullSource.h>
 #include <LibWeb/Fetch/Fetching/Checks.h>
+#include <LibWeb/Extensions/ContentScripts.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/FetchEventSink.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
@@ -747,8 +748,15 @@ GC::Ptr<PendingResponse> main_fetch(JS::Realm& realm, Infrastructure::FetchParam
             && request->current_url().scheme() == "file"sv
             && request->destination() == Infrastructure::Request::Destination::Font;
 
+        // AD-HOC: As in Chromium, an extension's pages may fetch from the hosts their extension has host permissions for
+        //         as if those were of the same origin, without CORS.
+        auto is_extension_request_to_permitted_host = Infrastructure::is_http_or_https_scheme(request->current_url().scheme())
+            && request->mode() != Infrastructure::Request::Mode::NoCORS
+            && Extensions::request_bypasses_cors(*request);
+
         if (
             (origin && request->current_url().origin().is_same_origin(*origin) && request->response_tainting() == Infrastructure::Request::ResponseTainting::Basic)
+            || is_extension_request_to_permitted_host
             || is_file_to_file_font_load
             || request->current_url().scheme() == "data"sv
             || (request->mode() == Infrastructure::Request::Mode::Navigate || request->mode() == Infrastructure::Request::Mode::WebSocket)) {

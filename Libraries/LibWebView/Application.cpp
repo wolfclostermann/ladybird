@@ -934,6 +934,7 @@ ErrorOr<LoadedExtension> Application::load_extension_from(StringView path) const
     if (is_unpacked_extension_package(directory))
         id_without_key = MUST(String::from_byte_string(LexicalPath::basename(directory)));
     auto extension = TRY(load_unpacked_extension(directory, id_without_key));
+    localize_extension(extension, settings().languages());
 
     // It keeps the optional permissions the user granted it, of those its manifest still asks for.
     if (auto granted = m_granted_extension_permissions.get(extension.id); granted.has_value()) {
@@ -966,7 +967,8 @@ void Application::set_extension_granted_permissions(StringView id, ExtensionPerm
     else
         m_granted_extension_permissions.set(key, move(granted));
     save_extensions_state();
-    ExtensionsUI::extensions_did_change();
+    // NB: The renderers learn of the hosts the extension may now fetch from, or no longer may.
+    extensions_did_change();
 }
 
 Vector<AssignedExtensionShortcut> Application::assigned_extension_shortcuts() const

@@ -176,6 +176,166 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
     return extension;
 }
 
+// https://developer.chrome.com/docs/extensions/reference/api/i18n#examples-getmessage
+// "$1" to "$9" stand for the substitutions, "$name$" for a named placeholder, whose content may hold those, and "$$"
+// for a dollar sign.
+String format_extension_message(JsonObject const& message, ReadonlySpan<String> substitutions)
+{
+    auto text = message.get_string("message"sv).value_or({});
+    auto placeholders = message.get_object("placeholders"sv);
+
+    auto put_in_substitutions = [&](StringView source, StringBuilder& builder) {
+        for (size_t i = 0; i < source.length(); ++i) {
+            if (source[i] == '$' && i + 1 < source.length()) {
+                if (source[i + 1] == '$') {
+                    builder.append('$');
+                    ++i;
+                    continue;
+                }
+                if (source[i + 1] >= '1' && source[i + 1] <= '9') {
+                    auto index = static_cast<size_t>(source[i + 1] - '1');
+                    if (index < substitutions.size())
+                        builder.append(substitutions[index]);
+                    ++i;
+                    continue;
+                }
+            }
+            builder.append(source[i]);
+        }
+    };
+
+    StringBuilder builder;
+    auto source = text.bytes_as_string_view();
+    for (size_t i = 0; i < source.length(); ++i) {
+        if (source[i] != '$') {
+            builder.append(source[i]);
+            continue;
+        }
+        // A named placeholder, whose name is matched without regard to case.
+        auto end = source.find('$', i + 1);
+        if (end.has_value() && *end > i + 1 && placeholders.has_value()) {
+            auto name = source.substring_view(i + 1, *end - i - 1);
+            Optional<String> content;
+            placeholders->for_each_member([&](String const& key, JsonValue const& value) {
+                if (!content.has_value() && key.equals_ignoring_ascii_case(name) && value.is_object())
+                    content = value.as_object().get_string("content"sv).value_or({});
+            });
+            if (content.has_value()) {
+                put_in_substitutions(*content, builder);
+                i = *end;
+                continue;
+            }
+        }
+        // Otherwise "$1" or "$$", or a dollar sign of its own.
+        auto rest_end = min(source.length(), i + 2);
+        put_in_substitutions(source.substring_view(i, rest_end - i), builder);
+        i = rest_end - 1;
+    }
+    return MUST(builder.to_string());
+}
+
+static Optional<JsonObject> read_locale_messages(StringView directory, StringView locale)
+{
+    auto source = read_text_file(directory, ByteString::formatted("_locales/{}/messages.json", locale));
+    if (source.is_error())
+        return {};
+    auto parsed = JsonParser::parse(strip_json_comments(source.value()));
+    if (parsed.is_error() || !parsed.value().is_object())
+        return {};
+    return parsed.value().as_object();
+}
+
+static String localize_string(JsonObject const& messages, StringView text)
+{
+    if (!text.contains("__MSG_"sv))
+        return MUST(String::from_utf8(text));
+    StringBuilder builder;
+    size_t i = 0;
+    while (i < text.length()) {
+        auto start = text.find("__MSG_"sv, i);
+        if (!start.has_value()) {
+            builder.append(text.substring_view(i));
+            break;
+        }
+        builder.append(text.substring_view(i, *start - i));
+        auto end = text.find("__"sv, *start + 6);
+        if (!end.has_value()) {
+            builder.append(text.substring_view(*start));
+            break;
+        }
+        auto name = text.substring_view(*start + 6, *end - *start - 6).to_ascii_lowercase_string();
+        if (auto message = messages.get_object(name); message.has_value())
+            builder.append(format_extension_message(*message, {}));
+        i = *end + 2;
+    }
+    return MUST(builder.to_string());
+}
+
+void localize_extension(LoadedExtension& extension, ReadonlySpan<String> languages)
+{
+    auto default_locale = extension.manifest.get_string("default_locale"sv);
+    if (!default_locale.has_value())
+        return;
+
+    // Like Chromium, the messages of the user's language and region win over those of the language alone, which win
+    // over the default locale's.
+    Vector<String> locales;
+    if (!languages.is_empty()) {
+        auto language = MUST(languages[0].replace("-"sv, "_"sv, ReplaceMode::All));
+        locales.append(language);
+        if (auto underscore = language.find_byte_offset('_'); underscore.has_value())
+            locales.append(MUST(language.substring_from_byte_offset(0, *underscore)));
+    }
+
+    JsonObject messages;
+    auto add_messages_of = [&](StringView locale) {
+        auto locale_messages = read_locale_messages(extension.directory, locale);
+        if (!locale_messages.has_value())
+            return false;
+        locale_messages->for_each_member([&](String const& name, JsonValue const& value) {
+            if (value.is_object())
+                messages.set(name.to_ascii_lowercase(), value);
+        });
+        return true;
+    };
+    add_messages_of(*default_locale);
+    for (auto const& locale : locales.in_reverse()) {
+        if (locale != *default_locale)
+            add_messages_of(locale);
+    }
+    extension.ui_locale = locales.is_empty() ? *default_locale : locales[0];
+    extension.messages_json = messages.serialized();
+
+    auto localize = [&](JsonObject& object, StringView key) {
+        if (auto text = object.get_string(key); text.has_value())
+            object.set(key, localize_string(messages, *text));
+    };
+    localize(extension.manifest, "name"sv);
+    localize(extension.manifest, "short_name"sv);
+    localize(extension.manifest, "description"sv);
+    for (auto action_key : { "action"sv, "browser_action"sv, "page_action"sv }) {
+        if (auto action = extension.manifest.get_object(action_key); action.has_value()) {
+            auto localized = *action;
+            localize(localized, "default_title"sv);
+            extension.manifest.set(action_key, move(localized));
+        }
+    }
+    if (auto commands = extension.manifest.get_object("commands"sv); commands.has_value()) {
+        JsonObject localized_commands;
+        commands->for_each_member([&](String const& name, JsonValue const& value) {
+            if (!value.is_object()) {
+                localized_commands.set(name, value);
+                return;
+            }
+            auto command = value.as_object();
+            localize(command, "description"sv);
+            localized_commands.set(name, move(command));
+        });
+        extension.manifest.set("commands"sv, move(localized_commands));
+    }
+    extension.name = extension.manifest.get_string("name"sv).value_or(extension.id);
+}
+
 ErrorOr<String> read_extension_text_file(LoadedExtension const& extension, StringView relative_path)
 {
     return read_text_file(extension.directory, relative_path.trim("/"sv, TrimMode::Left));
@@ -491,6 +651,9 @@ String serialize_extensions_for_web_content(Vector<LoadedExtension> const& exten
         object.set("id"sv, extension.id);
         object.set("manifest"sv, extension.manifest.serialized());
         object.set("content_scripts"sv, extension.content_scripts);
+        object.set("granted_origins"sv, strings_as_json(extension.granted_origins));
+        object.set("messages"sv, extension.messages_json);
+        object.set("ui_locale"sv, extension.ui_locale);
         array.must_append(move(object));
     }
     return array.serialized();

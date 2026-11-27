@@ -25,6 +25,8 @@
 namespace WebView {
 
 class ExtensionActions;
+class ExtensionAlarms;
+class ExtensionIdle;
 struct ExtensionPermissions;
 struct LoadedExtension;
 class WebContentPage;
@@ -250,6 +252,8 @@ private:
     HashMap<String, ExtensionStorage> m_storage;
 
     NonnullOwnPtr<ExtensionActions> m_actions;
+    NonnullOwnPtr<ExtensionAlarms> m_alarms;
+    NonnullOwnPtr<ExtensionIdle> m_idle;
 
     // The notifications each extension shows, by extension ID and then by the extension's ID for the notification:
     // the NotificationManager's ID for it, and the options it was last given, which notifications.update adds to.
