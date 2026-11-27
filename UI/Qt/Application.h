@@ -278,6 +278,8 @@ private:
 
     BrowserWindow* window_of_view(u64 view_id) const;
     BrowserWindow* window_for_new_tab(Optional<u64> source_view_id, WebView::IsPrivate) const;
+    // Shows a view the Hub made in a window of its own, a popup window if the hints say so.
+    void open_view_in_new_window(u64 view_id, WebView::IsPrivate, Web::HTML::WebViewHints const&);
     void open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate, Web::HTML::ActivateTab);
     void open_url_in_new_tab(URL::URL const&, Web::HTML::ActivateTab, Optional<u64> source_view_id, WebView::IsPrivate) const;
     void open_urls_in_new_tabs(ReadonlySpan<URL::URL>) const;

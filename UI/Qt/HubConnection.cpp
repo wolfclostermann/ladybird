@@ -367,6 +367,11 @@ void HubConnection::app_open_view_in_new_tab(u64 view_id, Optional<u64> source_v
     Application::the().open_view_in_new_tab(view_id, source_view_id, is_private, activate_tab);
 }
 
+void HubConnection::app_open_view_in_new_window(u64 view_id, WebView::IsPrivate is_private, Web::HTML::WebViewHints hints)
+{
+    Application::the().open_view_in_new_window(view_id, is_private, hints);
+}
+
 void HubConnection::app_display_error_dialog(String message)
 {
     Application::the().display_error_dialog(message);

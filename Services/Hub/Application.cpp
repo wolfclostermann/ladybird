@@ -147,6 +147,30 @@ Optional<WebView::ViewImplementation&> Application::open_blank_new_tab(Web::HTML
     return view;
 }
 
+Optional<WebView::ViewImplementation&> Application::open_blank_new_window(Web::HTML::WebViewHints const& hints, WebView::ViewImplementation const* related_view) const
+{
+    auto* ui = ConnectionFromUI::the();
+    if (!ui) {
+        // NB: Without a UI, as under headless WebDriver, the views aren't the Hub's, and the view the window is opened
+        //     from makes one for it, which has no window.
+        if (!related_view)
+            return {};
+        auto* view = const_cast<WebView::ViewImplementation&>(*related_view).create_view_for_new_window();
+        if (!view)
+            return {};
+        return *view;
+    }
+
+    View::InitialState initial_state;
+    if (related_view)
+        initial_state = static_cast<View const&>(*related_view).initial_state_for_related_view();
+    else if (auto active_view = active_web_view(); active_view.has_value())
+        initial_state = static_cast<View&>(*active_view).initial_state_for_related_view();
+    auto& view = const_cast<Application&>(*this).create_view(move(initial_state));
+    ui->async_app_open_view_in_new_window(view.view_id(), view.is_private(), hints);
+    return view;
+}
+
 // NB: Which window a tab goes to must not depend on what is active once the UI reads the message. A tab must stay in
 //     the browsing session of the page that opened it. With no such page, the active view here is the one that was
 //     active when the UI sent what led to this, since the UI's messages arrive in order.

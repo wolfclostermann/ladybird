@@ -109,6 +109,20 @@ public:
     // The user chose an item an extension added to the last context menu of a view.
     void context_menu_item_clicked(u64 view_id, String const& extension_id, String const& item_id);
 
+    // The windows windows.create opened, each showing one view. Every other tab is in the main window.
+    // FIXME: Tell extensions of every window the UI has, rather than only of these and the main one.
+    static constexpr i64 main_window_id = 1;
+    i64 window_id_of(u64 view_id) const;
+    // The window of the active view, which is the current window of a context that isn't in one.
+    i64 last_focused_window_id() const;
+    struct CreatedWindow {
+        u64 view_id { 0 };
+        // "popup" or "normal".
+        String type;
+    };
+    Optional<CreatedWindow const&> created_window(i64 window_id) const;
+    Vector<i64> window_ids() const;
+
     // Whether the activeTab permission lets an extension at a URL shown in a tab: the user invoked the extension on the
     // tab, which still shows a page of the origin it showed then.
     // https://developer.chrome.com/docs/extensions/develop/concepts/activeTab
@@ -191,6 +205,8 @@ private:
     void show_notification(LoadedExtension const&, String const& notification_id, JsonObject options, Optional<u64> replaces);
     CallResult open_action_popup(LoadedExtension const&, JsonValue const& options);
     CallResult commands_get_all(LoadedExtension const&);
+    i64 current_window_id_for(WebContentPage&) const;
+    void windows_call(WebContentPage&, LoadedExtension const&, StringView function, JsonArray const& arguments, Completion);
     void run_command(LoadedExtension const&, StringView command, ViewImplementation&, size_t tab_index);
     HistoryStore* history_store();
 
@@ -247,6 +263,8 @@ private:
     // The open ports, by their IDs.
     HashMap<String, Port> m_ports;
     Optional<u64> m_active_view_id;
+    HashMap<i64, CreatedWindow> m_created_windows;
+    i64 m_next_window_id { main_window_id + 1 };
 
     // Like Chromium, which holds messages for a service worker until it starts, messages wait for a background page
     // until it has loaded.

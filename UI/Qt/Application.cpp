@@ -2464,6 +2464,19 @@ void Application::open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id
         new_window({}, configuration_for_new_window(), BrowserWindow::IsPopupWindow::No, is_private, view_id);
 }
 
+void Application::open_view_in_new_window(u64 view_id, WebView::IsPrivate is_private, Web::HTML::WebViewHints const& hints)
+{
+    auto cascaded_configuration = configuration_for_new_window();
+    WindowConfiguration configuration {
+        .x = hints.screen_x.has_value() ? hints.screen_x : cascaded_configuration.x,
+        .y = hints.screen_y.has_value() ? hints.screen_y : cascaded_configuration.y,
+    };
+    auto is_popup_window = hints.popup ? BrowserWindow::IsPopupWindow::Yes : BrowserWindow::IsPopupWindow::No;
+    auto& window = new_window({}, configuration, is_popup_window, is_private, view_id);
+    if (auto const* screen = window.screen(); screen && (hints.popup || hints.width.has_value() || hints.height.has_value()))
+        window.place_popup_window(hints, *screen);
+}
+
 void Application::open_url_in_new_tab(URL::URL const& url, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate is_private) const
 {
     auto* window = window_for_new_tab(source_view_id, is_private);

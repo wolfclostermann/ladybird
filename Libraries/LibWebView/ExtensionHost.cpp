@@ -37,8 +37,13 @@
 
 namespace WebView {
 
-// Like Chromium, every tab is in the one window until windows are known to the extension APIs.
-static constexpr i64 window_id = 1;
+// Every tab is in the main window, but for those windows.create opened.
+static constexpr i64 window_id = ExtensionHost::main_window_id;
+
+static i64 window_id_of_view(ViewImplementation const& view)
+{
+    return Application::the().extension_host().window_id_of(view.view_id());
+}
 
 static bool is_tab_view(ViewImplementation const&);
 
@@ -158,11 +163,23 @@ static JsonObject frame_details_for(CanonicalNavigable const& navigable)
 JsonObject tab_object_for(ViewImplementation& view, size_t index)
 {
     auto active = view_is_active(view);
+    auto tab_window_id = window_id_of_view(view);
+
+    // A tab's index counts the tabs before it in its window.
+    if (Application::the().extension_host().window_ids().size() > 1) {
+        index = 0;
+        for (auto& other : tab_views()) {
+            if (&other == &view)
+                break;
+            if (window_id_of_view(other) == tab_window_id)
+                ++index;
+        }
+    }
 
     JsonObject tab;
     tab.set("id"sv, static_cast<i64>(view.view_id()));
     tab.set("index"sv, static_cast<i64>(index));
-    tab.set("windowId"sv, window_id);
+    tab.set("windowId"sv, tab_window_id);
     tab.set("active"sv, active);
     tab.set("highlighted"sv, active);
     tab.set("selected"sv, active);
@@ -190,26 +207,35 @@ static Optional<JsonObject> tab_object_with_id(i64 tab_id)
     return {};
 }
 
-static JsonObject window_object(bool with_tabs)
+// https://developer.chrome.com/docs/extensions/reference/api/windows#type-Window
+static Optional<JsonObject> window_object(i64 id, bool with_tabs)
 {
+    auto& host = Application::the().extension_host();
+    auto created = host.created_window(id);
+    if (id != window_id && !created.has_value())
+        return {};
+
     JsonObject window;
-    window.set("id"sv, window_id);
-    window.set("focused"sv, true);
+    window.set("id"sv, id);
+    window.set("focused"sv, host.last_focused_window_id() == id);
     window.set("top"sv, 0);
     window.set("left"sv, 0);
     window.set("alwaysOnTop"sv, false);
     window.set("incognito"sv, false);
-    window.set("type"sv, "normal"sv);
+    window.set("type"sv, created.has_value() ? created->type : "normal"_string);
     window.set("state"sv, "normal"sv);
     if (with_tabs) {
         JsonArray tabs;
         auto views = tab_views();
-        for (size_t i = 0; i < views.size(); ++i)
-            tabs.must_append(tab_object_for(views[i], i));
+        for (size_t i = 0; i < views.size(); ++i) {
+            if (window_id_of_view(views[i]) == id)
+                tabs.must_append(tab_object_for(views[i], i));
+        }
         window.set("tabs"sv, move(tabs));
     }
     return window;
 }
+
 
 // https://developer.chrome.com/docs/extensions/reference/api/runtime#type-ExtensionContext
 // The contexts of an extension that runtime.getContexts tells of: its background, its popup and its pages in tabs and in
@@ -283,7 +309,7 @@ static JsonArray extension_contexts(LoadedExtension const& extension, JsonObject
                 context.set("frameId"sv, static_cast<i64>(frame_id_of(navigable)));
             }
             context.set("tabId"sv, is_tab ? static_cast<i64>(view.view_id()) : -1);
-            context.set("windowId"sv, is_tab || is_popup ? window_id : -1);
+            context.set("windowId"sv, is_tab ? window_id_of_view(view) : is_popup ? window_id : -1);
             add(move(context));
             return IterationDecision::Continue;
         });
@@ -704,8 +730,21 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
                 continue;
             if (auto pinned = query.get_bool("pinned"sv); pinned.has_value() && *pinned != view.is_pinned())
                 continue;
-            if (auto id = query.get_integer<i64>("windowId"sv); id.has_value() && *id >= 0 && *id != window_id)
+            auto tab_window_id = window_id_of_view(view);
+            if (auto id = query.get_integer<i64>("windowId"sv); id.has_value() && *id != -1) {
+                // -2 is chrome.windows.WINDOW_ID_CURRENT.
+                if (tab_window_id != (*id == -2 ? current_window_id_for(page) : *id))
+                    continue;
+            }
+            if (auto current = query.get_bool("currentWindow"sv); current.has_value() && *current != (tab_window_id == current_window_id_for(page)))
                 continue;
+            if (auto last_focused = query.get_bool("lastFocusedWindow"sv); last_focused.has_value() && *last_focused != (tab_window_id == last_focused_window_id()))
+                continue;
+            if (auto type = query.get_string("windowType"sv); type.has_value()) {
+                auto created = created_window(tab_window_id);
+                if (*type != (created.has_value() ? created->type.bytes_as_string_view() : "normal"sv))
+                    continue;
+            }
 
             if (auto url = query.get("url"sv); url.has_value()) {
                 Vector<String> patterns;
@@ -760,11 +799,8 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         return complete(result(frames));
     }
 
-    if (api == "windows.getCurrent"sv || api == "windows.getLastFocused"sv || api == "windows.get"sv) {
-        auto options = argument(api == "windows.get"sv ? 1 : 0);
-        auto populate = options.is_object() && options.as_object().get_bool("populate"sv).value_or(false);
-        return complete(result(window_object(populate)));
-    }
+    if (api.starts_with("windows."sv))
+        return windows_call(page, extension, api.substring_view(8), arguments, move(complete));
 
     // https://developer.chrome.com/docs/extensions/reference/api/runtime#method-getContexts
     if (api == "runtime.getContexts"sv)
@@ -792,14 +828,6 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
     // Nothing is cached to clear, as no request is observed yet.
     if (api == "webRequest.handlerBehaviorChanged"sv)
         return complete(undefined_result());
-
-    if (api == "windows.getAll"sv) {
-        auto options = argument(0);
-        auto populate = options.is_object() && options.as_object().get_bool("populate"sv).value_or(false);
-        JsonArray windows;
-        windows.must_append(window_object(populate));
-        return complete(result(windows));
-    }
 
     // The size the page in a view would fit in, which only the popup of a toolbar button takes on, as in Chromium.
     // https://developer.chrome.com/docs/extensions/develop/ui/add-popup
@@ -837,9 +865,6 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
 
     if (api.starts_with("sessions."sv))
         return sessions_call(extension, api.substring_view(9), arguments, move(complete));
-
-    if (api == "windows.update"sv)
-        return complete(result(window_object(false)));
 
     if (api == "commands.getAll"sv)
         return complete(commands_get_all(extension));
@@ -2393,16 +2418,31 @@ void ExtensionHost::view_will_be_destroyed(u64 view_id)
     m_context_menus->view_will_be_destroyed(view_id);
     for (auto& [extension_id, grants] : m_active_tab_grants)
         grants.remove(view_id);
-    if (!m_announced_tabs.remove(view_id) || !dispatches_events())
-        return;
 
-    JsonObject remove_info;
-    remove_info.set("windowId"sv, window_id);
-    remove_info.set("isWindowClosing"sv, false);
-    JsonArray arguments;
-    arguments.must_append(static_cast<i64>(view_id));
-    arguments.must_append(move(remove_info));
-    broadcast_to_extension_pages("tabs.onRemoved"sv, arguments);
+    // A window windows.create opened closes with its view.
+    auto tab_window_id = window_id_of(view_id);
+    Optional<i64> closed_window_id;
+    if (tab_window_id != window_id) {
+        m_created_windows.remove(tab_window_id);
+        closed_window_id = tab_window_id;
+    }
+
+    if (m_announced_tabs.remove(view_id) && dispatches_events()) {
+        JsonObject remove_info;
+        remove_info.set("windowId"sv, tab_window_id);
+        remove_info.set("isWindowClosing"sv, closed_window_id.has_value());
+        JsonArray arguments;
+        arguments.must_append(static_cast<i64>(view_id));
+        arguments.must_append(move(remove_info));
+        broadcast_to_extension_pages("tabs.onRemoved"sv, arguments);
+    }
+
+    // https://developer.chrome.com/docs/extensions/reference/api/windows#event-onRemoved
+    if (closed_window_id.has_value() && dispatches_events()) {
+        JsonArray arguments;
+        arguments.must_append(*closed_window_id);
+        broadcast_to_extension_pages("windows.onRemoved"sv, arguments);
+    }
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/tabs#event-onActivated
@@ -2410,7 +2450,17 @@ void ExtensionHost::active_view_did_change(Optional<u64> view_id)
 {
     if (m_active_view_id == view_id)
         return;
+    auto previous_window_id = m_active_view_id.has_value() ? window_id_of(*m_active_view_id) : window_id;
     m_active_view_id = view_id;
+
+    // https://developer.chrome.com/docs/extensions/reference/api/windows#event-onFocusChanged
+    if (view_id.has_value() && dispatches_events()) {
+        if (auto focused_window_id = window_id_of(*view_id); focused_window_id != previous_window_id) {
+            JsonArray arguments;
+            arguments.must_append(focused_window_id);
+            broadcast_to_extension_pages("windows.onFocusChanged"sv, arguments);
+        }
+    }
     if (!view_id.has_value() || !dispatches_events())
         return;
     auto view = tab_view_with_id(static_cast<i64>(*view_id));
@@ -2419,10 +2469,191 @@ void ExtensionHost::active_view_did_change(Optional<u64> view_id)
 
     JsonObject active_info;
     active_info.set("tabId"sv, static_cast<i64>(*view_id));
-    active_info.set("windowId"sv, window_id);
+    active_info.set("windowId"sv, window_id_of_view(*view));
     JsonArray arguments;
     arguments.must_append(move(active_info));
     broadcast_to_extension_pages("tabs.onActivated"sv, arguments);
+}
+
+i64 ExtensionHost::window_id_of(u64 view_id) const
+{
+    for (auto const& [id, window] : m_created_windows) {
+        if (window.view_id == view_id)
+            return id;
+    }
+    return main_window_id;
+}
+
+i64 ExtensionHost::last_focused_window_id() const
+{
+    if (auto active_view = Application::the().active_web_view(); active_view.has_value())
+        return window_id_of(active_view->view_id());
+    return main_window_id;
+}
+
+Optional<ExtensionHost::CreatedWindow const&> ExtensionHost::created_window(i64 window_id) const
+{
+    return m_created_windows.get(window_id);
+}
+
+Vector<i64> ExtensionHost::window_ids() const
+{
+    Vector<i64> ids { main_window_id };
+    for (auto const& [id, window] : m_created_windows)
+        ids.append(id);
+    quick_sort(ids);
+    return ids;
+}
+
+// The window a context is in: a tab's own, or for a context without one (a background page, a popup), the window the
+// user last used.
+i64 ExtensionHost::current_window_id_for(WebContentPage& page) const
+{
+    if (is_tab_view(page.view()))
+        return window_id_of(page.view().view_id());
+    return last_focused_window_id();
+}
+
+// https://developer.chrome.com/docs/extensions/reference/api/windows
+void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& extension, StringView function, JsonArray const& arguments, Completion complete)
+{
+    auto argument = [&](size_t index) -> JsonValue {
+        return index < arguments.size() ? arguments.at(index) : JsonValue {};
+    };
+    auto populate_in = [&](JsonValue const& options) {
+        return options.is_object() && options.as_object().get_bool("populate"sv).value_or(false);
+    };
+    auto window_result = [&](i64 id, bool populate) {
+        auto window = window_object(id, populate);
+        if (!window.has_value())
+            return error(MUST(String::formatted("No window with id: {}.", id)));
+        return result(tabs_as_seen_by(extension, window.release_value()));
+    };
+
+    if (function == "getCurrent"sv)
+        return complete(window_result(current_window_id_for(page), populate_in(argument(0))));
+    if (function == "getLastFocused"sv)
+        return complete(window_result(last_focused_window_id(), populate_in(argument(0))));
+    if (function == "get"sv) {
+        auto id = argument(0).get_integer<i64>();
+        if (!id.has_value())
+            return complete(error("windows.get needs a window ID"sv));
+        return complete(window_result(*id == -2 ? current_window_id_for(page) : *id, populate_in(argument(1))));
+    }
+    if (function == "getAll"sv) {
+        auto options = argument(0);
+        Optional<JsonArray const&> types;
+        if (options.is_object())
+            types = options.as_object().get_array("windowTypes"sv);
+        JsonArray windows;
+        for (auto id : window_ids()) {
+            auto window = window_object(id, populate_in(options));
+            auto type = window->get_string("type"sv).value();
+            // Like Chromium, only normal and popup windows are listed unless other types are asked for.
+            if (types.has_value() && !any_of(types->values(), [&](auto const& wanted) { return wanted.is_string() && wanted.as_string() == type; }))
+                continue;
+            windows.must_append(tabs_as_seen_by(extension, window.release_value()));
+        }
+        return complete(result(windows));
+    }
+
+    // https://developer.chrome.com/docs/extensions/reference/api/windows#method-create
+    if (function == "create"sv) {
+        auto data = argument(0).is_object() ? argument(0).as_object() : JsonObject {};
+        if (data.has("tabId"sv))
+            return complete(error("Moving a tab to a new window is not supported yet"sv));
+
+        Vector<URL::URL> urls;
+        auto add_url = [&](String const& url_string) -> bool {
+            auto url = url_for_extension(extension, url_string);
+            if (!url.has_value())
+                return false;
+            urls.append(url.release_value());
+            return true;
+        };
+        if (auto url = data.get("url"sv); url.has_value() && !url->is_null()) {
+            auto values = url->is_array() ? url->as_array().values() : Vector<JsonValue> { *url };
+            for (auto const& value : values) {
+                if (!value.is_string() || !add_url(value.as_string()))
+                    return complete(error(MUST(String::formatted("Invalid url: {}", value.serialized()))));
+            }
+        }
+
+        auto type = data.get_string("type"sv).value_or("normal"_string);
+        // A panel is a popup window in Chromium now.
+        if (type == "panel"sv)
+            type = "popup"_string;
+        if (!type.is_one_of("normal"sv, "popup"sv))
+            return complete(error(MUST(String::formatted("Windows of type {} are not supported", type))));
+
+        Web::HTML::WebViewHints hints;
+        hints.popup = type == "popup"sv;
+        auto pixels = [&](StringView name) -> Optional<Web::DevicePixels> {
+            if (auto value = data.get_integer<i64>(name); value.has_value())
+                return Web::DevicePixels { static_cast<int>(*value) };
+            return {};
+        };
+        hints.width = pixels("width"sv);
+        hints.height = pixels("height"sv);
+        hints.screen_x = pixels("left"sv);
+        hints.screen_y = pixels("top"sv);
+
+        auto source_view = tab_view_of_page(page);
+        if (!source_view.has_value())
+            source_view = active_tab_view();
+        auto view = Application::the().open_blank_new_window(hints, source_view.has_value() ? &*source_view : nullptr);
+        if (!view.has_value())
+            return complete(error("Windows cannot be created here"sv));
+
+        // FIXME: Open every URL given, each in a tab of the window.
+        auto id = m_next_window_id++;
+        m_created_windows.set(id, { view->view_id(), type });
+        view->load_from_browser_ui(urls.is_empty() ? URL::about_blank() : urls.first());
+
+        auto window = window_object(id, true).release_value();
+        if (dispatches_events()) {
+            JsonArray created_arguments;
+            created_arguments.must_append(window);
+            broadcast_to_extension_pages("windows.onCreated"sv, created_arguments);
+        }
+        return complete(result(tabs_as_seen_by(extension, move(window))));
+    }
+
+    // https://developer.chrome.com/docs/extensions/reference/api/windows#method-update
+    if (function == "update"sv) {
+        auto id = argument(0).get_integer<i64>().value_or(-1);
+        if (id == -2)
+            id = current_window_id_for(page);
+        if (!window_object(id, false).has_value())
+            return complete(error(MUST(String::formatted("No window with id: {}.", id))));
+        auto properties = argument(1).is_object() ? argument(1).as_object() : JsonObject {};
+        if (properties.get_bool("focused"sv).value_or(false) || properties.get_bool("drawAttention"sv).value_or(false)) {
+            if (auto created = created_window(id); created.has_value()) {
+                if (auto view = ViewImplementation::find_view_by_id(created->view_id); view.has_value() && view->on_activate_tab)
+                    view->on_activate_tab();
+            }
+        }
+        // FIXME: Move, resize, minimize and maximize windows.
+        return complete(window_result(id, false));
+    }
+
+    // https://developer.chrome.com/docs/extensions/reference/api/windows#method-remove
+    if (function == "remove"sv) {
+        auto id = argument(0).get_integer<i64>().value_or(-1);
+        if (id == -2)
+            id = current_window_id_for(page);
+        auto created = created_window(id);
+        if (!created.has_value()) {
+            if (id == window_id)
+                return complete(error("The main window can't be closed by an extension yet"sv));
+            return complete(error(MUST(String::formatted("No window with id: {}.", id))));
+        }
+        if (auto view = ViewImplementation::find_view_by_id(created->view_id); view.has_value())
+            view->request_close();
+        return complete(undefined_result());
+    }
+
+    complete(error(MUST(String::formatted("chrome.windows.{} is not implemented yet", function))));
 }
 
 ExtensionHost::ExtensionHost()

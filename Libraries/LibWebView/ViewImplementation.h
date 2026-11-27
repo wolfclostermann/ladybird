@@ -668,6 +668,8 @@ public:
     Function<void()> prepare_for_close_without_prompting();
     void force_close();
     void prepare_for_immediate_close();
+    // A view for a new window that a view makes itself, as a headless view does without a UI to make one. Null if it can't.
+    ViewImplementation* create_view_for_new_window() { return create_view_for_new_tab_or_window(is_private()); }
     void close_tab_for_testing();
     bool needs_beforeunload_check() const;
     bool had_user_edits() const;
