@@ -91,6 +91,7 @@ def main():
     parser.add_argument("--open", action="append", default=[])
     parser.add_argument("--eval", action="append", default=[])
     parser.add_argument("--background-eval", action="append", default=[])
+    parser.add_argument("--background-eval-after", action="append", default=[], help="like --background-eval, after the pages open")
     parser.add_argument("--wait", type=float, default=3)
     parser.add_argument("--webdriver", default=str(ROOT / "Build" / "release" / "bin" / "Ladybird.app" / "Contents" / "MacOS" / "WebDriver"))
     parser.add_argument("--arg", action="append", default=[], help="extra argument for WebDriver")
@@ -117,7 +118,10 @@ def main():
         first_id = ids[0][1] if ids else None
         time.sleep(arguments.wait)
 
-        for script in arguments.background_eval:
+        def run_in_background(scripts, label):
+            if not scripts:
+                return
+            current = session.request("GET", "/window")
             background = None
             for handle in session.request("GET", "/window/handles"):
                 session.switch_to(handle)
@@ -126,8 +130,12 @@ def main():
                     break
             if background is None:
                 print("no background page among the window handles")
-                break
-            print("background eval:", json.dumps(session.run_async(script))[:4000])
+            else:
+                for script in scripts:
+                    print(f"{label}:", json.dumps(session.run_async(script))[:4000])
+            session.switch_to(current)
+
+        run_in_background(arguments.background_eval, "background eval")
 
         for index, target in enumerate(arguments.open):
             url = target if "://" in target or target.startswith("about:") else f"chrome-extension://{first_id}/{target}"
@@ -141,6 +149,8 @@ def main():
 
         for script in arguments.eval:
             print("eval:", json.dumps(session.run_async(script))[:4000])
+
+        run_in_background(arguments.background_eval_after, "background eval after")
     finally:
         try:
             helpers["request"](port, "DELETE", f"/session/{session.id}")
