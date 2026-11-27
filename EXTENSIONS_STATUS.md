@@ -56,6 +56,10 @@ Goal: load unpacked Chrome extensions with `--load-extension=<dir>`, starting wi
 | `2e20729f8bc` | Keyboard commands: shortcuts from the manifest run `commands.onCommand` (granting `activeTab`) or `_execute_action`; `commands.getAll`; a Keyboard Shortcuts view on `about:extensions` changes or removes them. |
 | `a5c13d4fa22` | `chrome.notifications` (`create`, `update`, `clear`, `getAll`, `onClicked`, `onClosed`), shown through the platform's notifications. |
 | `abea9a519e8` | `test-webdriver-extensions.py` checks commands, shortcut editing, notifications, Try Again and installed folders (the old `drive*.py` checks). |
+| `17795089a87` | Bitwarden's MV3 build runs: `importScripts()` in the service worker page, localized names and `i18n.getMessage` with placeholders, `alarms`, `idle`, `management.getSelf`, and extension pages and backgrounds fetching from their host permissions without CORS. |
+| `d004f4fabc4` | `runtime.getContexts`, `runtime.reload`, `chrome.offscreen`, `scripting.registerContentScripts` and the rest, and content scripts in the `MAIN` world; `webRequest`'s events exist but never fire. |
+| `a4c63961169` | `chrome.contextMenus`: items in the Qt UI's context menus (nested, checkbox and radio), `onClicked` with the tab and `activeTab`. |
+| `6a6c5a7efad` | `test-webdriver-extensions.py` checks those APIs with `extensions/mv3-ext`; `offscreen.createDocument` resolves once the document has loaded. |
 
 ### Where the code lives
 
@@ -93,6 +97,10 @@ as before.
 
 ### What works
 
+Bitwarden 2026.11 (Chrome MV3 build), headless against a local Vaultwarden 1.37: the background starts without errors,
+the popup logs in and shows the vault, and its `autofill_login` command (⌘⇧L) fills a login form. Not yet tried in the
+Qt UI with real input.
+
 Tested in the Qt UI with Vimium 2.4.2 and real input: `j`/`k`/`d`/`u`/`gg`/`G` scrolling, `f` and `F` link hints,
 `t`, `x`, `X`, `^`, `yt`, `yy`, `p`/`P`, `r`, `H`/`L`, `o` (URLs and searches), `b`, `T` (with favicons), `gi`,
 `i`/`Esc`, `J`/`K`, `<<`/`>>`, `/` find, zoom (`zi`/`zo`/`z0`), help (`?`).
@@ -118,7 +126,12 @@ All fixed. `TODO.md` is the live checklist.
 
 ### APIs still missing
 
-- Writing bookmarks, `alarms`, `contextMenus`.
+- Writing bookmarks.
+- `contextMenus`: no "frame" context, items on the toolbar button's menu (`action` contexts), or icons. Items are
+  kept in memory, as in Chromium, so extensions add them again when they start.
+- `alarms` are kept in memory and gone after a restart. `idle` knows the real idle time and screen lock on macOS only.
+- `webRequest`: its events exist but never fire (requests don't pass through the browser process). Bitwarden uses them
+  only for passkeys.
 - `notifications`: no icons, images or buttons; list items and progress are shown as text. Without a notification
   platform (headless), nothing shows and the notification is forgotten at once.
 - Changing the history (`history.addUrl`, `deleteUrl`, `deleteRange`, `deleteAll`) and `history.getVisits`. Its events
@@ -128,8 +141,9 @@ All fixed. `TODO.md` is the live checklist.
   before the page sees the key), not in the address bar or an extension's popup. `global` commands are not supported.
   A shortcut may hide one of Ladybird's own that isn't reserved (reserved ones, such as new tab, always win).
 - `declarativeNetRequest` / `webRequest`: needed by any ad blocker. Out of scope: ad blocking isn't planned.
-- Manifest V3 service workers. Background pages are run as MV2-style pages; MV3 extensions that rely on a service
-  worker lifecycle won't behave correctly.
+- Manifest V3 service workers. Background pages are run as MV2-style pages, with `importScripts()` for a classic
+  service worker; MV3 extensions that rely on a service worker's lifecycle (being stopped when idle) won't notice it.
+  Module service workers can't `import` yet.
 
 ### UI
 

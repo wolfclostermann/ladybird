@@ -52,6 +52,9 @@ repeated.
   - `notify-ext`: `chrome.notifications`. `page.html` has buttons for basic, list and progress notifications, an
     update and Clear all; the background page logs clicks and closings as `NOTIFY ...` lines. Needs the Qt UI (no
     notifications show headless).
+  - `mv3-ext`: the APIs Manifest V3 extensions such as Bitwarden start with. Its service worker uses `importScripts()`
+    and its name comes from `_locales/en`; `test-webdriver-extensions.py` runs its checks of `i18n`, `alarms`, `idle`,
+    `offscreen`, `runtime.getContexts`, `contextMenus`, registered content scripts and CORS-free fetches in `page.html`.
   - `key-ext`, `log-ext`, `diag-ext`: synthetic key events, content script `console.log`, general diagnostics.
   - `broken-ext` (invalid JSON), `bad-ext` (unsupported manifest version), `nothing-ext` (a manifest and nothing
     else): load failures and the about:extensions layout.
@@ -67,6 +70,9 @@ repeated.
     about:extensions. Run each as `python3 tools/drive.py <work dir>`. They copy the fixtures they change into the
     work directory, start a headless WebDriver from `Build/release` (or `$LADYBIRD_BIN_DIR`) and print what they
     see. `shot.py` saves screenshots into the work directory.
+  - `probe.py --work <dir> --extension <dir> [--open <url or path>] [--eval <js>] [--background-eval <js>]`: loads a
+    real extension headlessly and reports the browser's log, scripts' results and screenshots, to find the APIs it
+    trips over.
   - `optional_permissions.py <work dir>`: checks `chrome.permissions` headlessly and prints PASS/FAIL per check.
   - `fetch-vimium.sh [dir]`: clones Vimium at the commit that was tested (2.4.2).
   - `csp-server.py <root> <port>`: a static server that sends a strict CSP for `/csp-site/`.
@@ -76,11 +82,12 @@ repeated.
 ## Automated tests
 
 - `Tests/LibWebView/test-webdriver-extensions.py` (run by CTest as `test-webdriver-extensions`) loads `mark-ext`,
-  `msg-ext`, `cmd-ext` and `notify-ext` through WebDriver: content scripts and turning an extension off on
+  `msg-ext`, `cmd-ext`, `notify-ext` and `mv3-ext` through WebDriver: content scripts and turning an extension off on
   about:extensions (which closes its pages), WebDriver opening an extension's page while a web page can't, messages and
   ports between the extension's pages, reloading (also with a broken manifest) and removing an extension, Try Again for
   a broken folder, folders installed with Load Unpacked… (and forgetting a missing one), an extension staying off after
   a restart, keyboard commands and changing their shortcuts on `about:extensions#shortcuts`, and the checks
-  `chrome.notifications` makes.
+  `chrome.notifications` makes, and the MV3 APIs `mv3-ext` uses.
+- `TestLibWebView` has `TestExtensionContextMenus`, for which items a context menu shows and what a click does.
 - The `tools/drive*.py` scripts are covered by it now, apart from what needs a UI: Options opening a tab, and Load
   Unpacked… and Install from File… choosing a folder or file. Try those by hand in the Qt UI.

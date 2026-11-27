@@ -70,6 +70,13 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
 
 ## Other APIs
 
+- [x] What Bitwarden's MV3 build needs: `importScripts()`, `i18n` with locales, `alarms`, `idle`, `contextMenus`,
+      `offscreen`, `runtime.getContexts`, `management.getSelf`, registered and `MAIN`-world content scripts, and
+      fetching from host permissions without CORS. It logs in to a local Vaultwarden and autofills (headless).
+- [ ] Try Bitwarden in the Qt UI with real input: popup, inline autofill menu, context menu items, ⌘⇧L.
+- [ ] `webRequest` events (Bitwarden's passkey support listens to them).
+- [ ] `tabs.query({active: true})` in headless mode matches every tab, since no UI says which is active.
+
 - [x] `runtime.connect`, `tabs.connect` and ports.
 - [x] `runtime.sendMessage` and `runtime.connect` reach every page of the extension (popup, pages in tabs, its frames
       in web pages), not only the background page. A port connects to every frame that takes it, as in Chromium.
