@@ -15,6 +15,7 @@
 #include <AK/OwnPtr.h>
 #include <AK/RefPtr.h>
 #include <AK/String.h>
+#include <AK/Vector.h>
 #include <LibDatabase/Forward.h>
 #include <LibURL/Forward.h>
 #include <LibURL/Origin.h>
@@ -26,6 +27,9 @@ namespace WebView {
 
 class ExtensionActions;
 class ExtensionAlarms;
+class ExtensionContextMenus;
+struct ContextMenuRequest;
+struct ExtensionContextMenuItem;
 class ExtensionIdle;
 struct ExtensionPermissions;
 struct LoadedExtension;
@@ -98,6 +102,12 @@ public:
     // Chromium does. Returns whether the key was taken for a command.
     // https://developer.chrome.com/docs/extensions/reference/api/commands
     bool handle_key_event_for_commands(ViewImplementation&, Web::KeyEvent const&);
+
+    // The items extensions added to context menus that a context menu the view is about to show takes.
+    // https://developer.chrome.com/docs/extensions/reference/api/contextMenus
+    Vector<ExtensionContextMenuItem> context_menu_items_for(ViewImplementation&, ContextMenuRequest const&);
+    // The user chose an item an extension added to the last context menu of a view.
+    void context_menu_item_clicked(u64 view_id, String const& extension_id, String const& item_id);
 
     // Whether the activeTab permission lets an extension at a URL shown in a tab: the user invoked the extension on the
     // tab, which still shows a page of the origin it showed then.
@@ -254,6 +264,7 @@ private:
     NonnullOwnPtr<ExtensionActions> m_actions;
     NonnullOwnPtr<ExtensionAlarms> m_alarms;
     NonnullOwnPtr<ExtensionIdle> m_idle;
+    NonnullOwnPtr<ExtensionContextMenus> m_context_menus;
 
     // The notifications each extension shows, by extension ID and then by the extension's ID for the notification:
     // the NotificationManager's ID for it, and the options it was last given, which notifications.update adds to.

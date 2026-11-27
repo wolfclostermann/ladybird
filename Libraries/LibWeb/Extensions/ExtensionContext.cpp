@@ -191,6 +191,8 @@ static constexpr StringView runtime_source = R"~~~(
         return port;
     }
 
+    let nextMenuItemId = 1;
+
     const namespace = (name, functions = [], eventNames = [], extra = {}) => {
         const object = { ...extra };
         for (const functionName of functions)
@@ -338,7 +340,34 @@ static constexpr StringView runtime_source = R"~~~(
                     return invoke("permissions.request", args, refusal);
                 },
             }),
-            contextMenus: namespace("contextMenus", ["create", "update", "remove", "removeAll"], ["onClicked"]),
+            contextMenus: namespace("contextMenus", ["update", "remove", "removeAll"], ["onClicked"], {
+                ACTION_MENU_TOP_LEVEL_LIMIT: 6,
+                ContextType: Object.fromEntries(["all", "page", "frame", "selection", "link", "editable", "image",
+                    "video", "audio", "launcher", "browser_action", "page_action", "action"]
+                    .map(type => [type.toUpperCase(), type])),
+                ItemType: { NORMAL: "normal", CHECKBOX: "checkbox", RADIO: "radio", SEPARATOR: "separator" },
+                // The ID of the item comes back at once, so that items may go under it before it is made.
+                // https://developer.chrome.com/docs/extensions/reference/api/contextMenus#method-create
+                create(createProperties, callback) {
+                    const properties = { ...createProperties };
+                    // FIXME: Number the items of every context of an extension as one, rather than each context its own.
+                    if (properties.id === undefined || properties.id === null)
+                        properties.id = nextMenuItemId++;
+                    const onclick = properties.onclick;
+                    delete properties.onclick;
+                    if (typeof onclick === "function") {
+                        chrome.contextMenus.onClicked.addListener((info, tab) => {
+                            if (info.menuItemId === properties.id)
+                                onclick(info, tab);
+                        });
+                    }
+                    if (typeof callback === "function")
+                        invoke("contextMenus.create", [properties, callback]);
+                    else
+                        invoke("contextMenus.create", [properties]).catch(error => console.error(`Unchecked runtime.lastError: ${error.message}`));
+                    return properties.id;
+                },
+            }),
             alarms: namespace("alarms", ["create", "get", "getAll", "clear", "clearAll"], ["onAlarm"]),
             offscreen: namespace("offscreen", ["createDocument", "closeDocument", "hasDocument"]),
             idle: namespace("idle", ["queryState", "setDetectionInterval", "getAutoLockDelay"], ["onStateChanged"],

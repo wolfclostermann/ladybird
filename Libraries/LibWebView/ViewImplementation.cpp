@@ -5698,6 +5698,7 @@ void ViewImplementation::send_context_menu_request(ContextMenuRequest request, G
 {
     request.widget_position = to_widget_position(content_position);
     request.can_inspect_element = static_cast<bool>(on_inspect_element_request);
+    request.extension_items = Application::the().extension_host().context_menu_items_for(*this, request);
     did_request_context_menu(move(request));
 }
 

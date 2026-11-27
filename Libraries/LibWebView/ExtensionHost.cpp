@@ -24,6 +24,7 @@
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionAlarms.h>
 #include <LibWebView/ExtensionHost.h>
+#include <LibWebView/ExtensionContextMenus.h>
 #include <LibWebView/ExtensionIdle.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/HistoryStore.h>
@@ -839,6 +840,10 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
     if (api.starts_with("alarms."sv)) {
         auto alarms_result = m_alarms->call(extension.id, api.substring_view(7), arguments);
         return complete(alarms_result.is_error ? error(alarms_result.error) : alarms_result.value.is_null() ? undefined_result() : result(alarms_result.value));
+    }
+    if (api.starts_with("contextMenus."sv)) {
+        auto menus_result = m_context_menus->call(extension.id, api.substring_view(13), arguments);
+        return complete(menus_result.is_error ? error(menus_result.error) : undefined_result());
     }
     if (api.starts_with("idle."sv)) {
         auto idle_result = m_idle->call(extension.id, api.substring_view(5), arguments);
@@ -2375,6 +2380,7 @@ void ExtensionHost::view_will_be_destroyed(u64 view_id)
 {
     close_ports_matching([&](Port const&, PortEnd const& end) { return end.view_id == view_id; });
     m_actions->view_will_be_destroyed(view_id);
+    m_context_menus->view_will_be_destroyed(view_id);
     for (auto& [extension_id, grants] : m_active_tab_grants)
         grants.remove(view_id);
     if (!m_announced_tabs.remove(view_id) || !dispatches_events())
@@ -2421,6 +2427,7 @@ ExtensionHost::ExtensionHost()
         arguments.must_append(state);
         broadcast_event(extension_id, "idle.onStateChanged"sv, arguments);
     }))
+    , m_context_menus(make<ExtensionContextMenus>())
 {
     m_actions->on_change = [] {
         Application::the().extension_actions_changed();
@@ -2926,6 +2933,7 @@ void ExtensionHost::extension_did_unload(String const& extension_id)
     m_actions->forget(extension_id);
     m_alarms->extension_did_unload(extension_id);
     m_idle->extension_did_unload(extension_id);
+    m_context_menus->extension_did_unload(extension_id);
 
     // Like Chromium, which takes an extension's notifications down with it.
     if (m_notifications.remove(extension_id))
@@ -3219,6 +3227,81 @@ bool ExtensionHost::handle_key_event_for_commands(ViewImplementation& view, Web:
         return true;
     }
     return false;
+}
+
+// https://developer.chrome.com/docs/extensions/reference/api/contextMenus
+Vector<ExtensionContextMenuItem> ExtensionHost::context_menu_items_for(ViewImplementation& view, ContextMenuRequest const& request)
+{
+    Vector<ExtensionContextMenuItem> items;
+    if (Application::the().extensions().is_empty())
+        return items;
+    // Like Chromium, which leaves them off the menus of its own pages, and those of extensions other than their own.
+    if (view.url().scheme() == "about"sv)
+        return items;
+
+    ExtensionContextMenus::Target target;
+    target.page_url = view.url();
+    target.editable = request.is_editable;
+    if (request.selected_text.has_value() && !request.selected_text->is_empty())
+        target.selection_text = request.selected_text;
+    if (request.link_navigation.has_value())
+        target.link_url = request.link_navigation->url;
+    switch (request.kind) {
+    case ContextMenuKind::Image:
+        target.media_type = "image"sv;
+        if (request.navigation.has_value())
+            target.src_url = request.navigation->url;
+        break;
+    case ContextMenuKind::Media:
+        if (request.media.has_value()) {
+            target.media_type = request.media->is_video ? "video"sv : "audio"sv;
+            target.src_url = request.media->media_url;
+        }
+        break;
+    case ContextMenuKind::Page:
+    case ContextMenuKind::Link:
+        break;
+    }
+
+    for (auto const& extension : Application::the().extensions()) {
+        if (!extension_has_permission(extension, "contextMenus"sv))
+            continue;
+        if (view.url().scheme() == "chrome-extension"sv && view.url().serialized_host() != extension.id)
+            continue;
+        items.extend(m_context_menus->items_for(extension.id, extension.name, target));
+    }
+    m_context_menus->set_target_for_view(view.view_id(), move(target));
+    return items;
+}
+
+// https://developer.chrome.com/docs/extensions/reference/api/contextMenus#event-onClicked
+void ExtensionHost::context_menu_item_clicked(u64 view_id, String const& extension_id, String const& item_id)
+{
+    auto const* extension = Application::the().extension_with_id(extension_id);
+    auto target = m_context_menus->target_for_view(view_id);
+    if (!extension || !target.has_value())
+        return;
+    auto info = m_context_menus->click(extension_id, item_id, *target);
+    if (!info.has_value())
+        return;
+
+    auto views = tab_views();
+    Optional<size_t> index;
+    for (size_t i = 0; i < views.size(); ++i) {
+        if (views[i].view_id() == view_id)
+            index = i;
+    }
+
+    JsonArray arguments;
+    arguments.must_append(info.release_value());
+    // Like a click on the toolbar button, a click on an item in a tab gives the extension the tab.
+    // https://developer.chrome.com/docs/extensions/develop/concepts/activeTab#invoking-activeTab
+    if (index.has_value()) {
+        grant_active_tab(*extension, views[*index]);
+        arguments.must_append(tabs_as_seen_by(*extension, tab_object_for(views[*index], *index)));
+    }
+    if (dispatches_events())
+        broadcast_event(extension_id, "contextMenus.onClicked"sv, arguments);
 }
 
 void ExtensionHost::run_command(LoadedExtension const& extension, StringView command, ViewImplementation& view, size_t tab_index)

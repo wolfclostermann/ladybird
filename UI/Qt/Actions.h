@@ -82,6 +82,7 @@ enum class ActionID {
     ToggleDevTools,
     ViewSource,
     InspectElement,
+    ExtensionContextMenuItem,
 
     OpenInNewTab,
     OpenInNewWindow,

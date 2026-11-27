@@ -216,6 +216,7 @@ private:
     virtual void view_prefer_higher_quality_translation(u64 view_id, bool prefers_higher_quality) override;
     virtual void view_download_url(u64 view_id, URL::URL url, bool prompt_for_path, Optional<String> image_mime_type) override;
     virtual void view_inspect_context_menu_element(u64 view_id) override;
+    virtual void view_click_extension_context_menu_item(u64 view_id, String extension_id, String item_id) override;
     virtual void view_replace_context_menu_misspelling(u64 view_id, Utf16String replacement) override;
     virtual void view_ignore_misspelling(u64 view_id, Utf16String word) override;
     virtual void view_learn_misspelling(u64 view_id, Utf16String word) override;

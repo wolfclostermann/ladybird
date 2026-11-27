@@ -25,6 +25,21 @@ enum class ContextMenuKind : u8 {
     Media,
 };
 
+// An item an extension added to context menus with chrome.contextMenus, as the menu shows it. The items of a menu come
+// in the order it shows them, each after the item whose submenu holds it, one level deeper.
+// https://developer.chrome.com/docs/extensions/reference/api/contextMenus
+struct ExtensionContextMenuItem {
+    String extension_id;
+    // The JSON of the item's ID, or nothing for the submenu that holds the items of an extension with several.
+    String item_id;
+    String title;
+    // "normal", "checkbox", "radio" or "separator".
+    String type;
+    bool checked { false };
+    bool enabled { true };
+    u32 depth { 0 };
+};
+
 // What the user asked for a context menu on. The view finds this out, and the application decides what to offer.
 struct ContextMenuRequest {
     ContextMenuKind kind { ContextMenuKind::Page };
@@ -46,6 +61,8 @@ struct ContextMenuRequest {
     Optional<Gfx::ShareableBitmap> image_bitmap;
     Optional<String> image_mime_type;
     Optional<Web::MediaContextMenu> media;
+
+    Vector<ExtensionContextMenuItem> extension_items;
 };
 
 enum class ContextMenuMediaAction : u8 {

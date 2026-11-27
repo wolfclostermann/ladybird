@@ -1287,6 +1287,11 @@ void ConnectionFromUI::view_inspect_context_menu_element(u64 view_id)
         view->inspect_context_menu_element();
 }
 
+void ConnectionFromUI::view_click_extension_context_menu_item(u64 view_id, String extension_id, String item_id)
+{
+    WebView::Application::the().extension_host().context_menu_item_clicked(view_id, extension_id, item_id);
+}
+
 void ConnectionFromUI::view_replace_context_menu_misspelling(u64 view_id, Utf16String replacement)
 {
     if (auto* view = find_view(view_id))

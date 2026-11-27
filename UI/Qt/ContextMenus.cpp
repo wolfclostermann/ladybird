@@ -191,8 +191,52 @@ static void add_copy_link_to_highlight_action(Menu& menu, RemoteView& view, Cont
 
 // The element is the one under the cursor when the context menu opened, so a page that changes while the menu is open
 // still has the element the user clicked on.
+// The items extensions added with chrome.contextMenus, each nested under the item before it that is one level up.
+// https://developer.chrome.com/docs/extensions/reference/api/contextMenus
+static void add_extension_items(Menu& menu, u64 view_id, ContextMenuRequest const& request)
+{
+    if (request.extension_items.is_empty())
+        return;
+    menu.add_separator();
+
+    Vector<NonnullRefPtr<Menu>> submenus;
+    auto const& items = request.extension_items;
+    for (size_t i = 0; i < items.size(); ++i) {
+        auto const& item = items[i];
+        while (submenus.size() > item.depth)
+            (void)submenus.take_last();
+        auto& parent = submenus.is_empty() ? menu : *submenus.last();
+
+        if (item.type == "separator"sv) {
+            parent.add_separator();
+            continue;
+        }
+        // An item that the next goes under opens a submenu.
+        if (i + 1 < items.size() && items[i + 1].depth > item.depth) {
+            auto submenu = Menu::create(item.title);
+            parent.add_submenu(submenu);
+            submenus.append(move(submenu));
+            continue;
+        }
+
+        auto on_click = [view_id, extension_id = item.extension_id, item_id = item.item_id] {
+            HubConnection::the().async_view_click_extension_context_menu_item(view_id, extension_id, item_id);
+        };
+        auto is_checkable = item.type == "checkbox"sv || item.type == "radio"sv;
+        auto action = is_checkable
+            ? Action::create_checkable(item.title, ActionID::ExtensionContextMenuItem, move(on_click))
+            : Action::create(item.title, ActionID::ExtensionContextMenuItem, move(on_click));
+        if (is_checkable)
+            action->set_checked(item.checked);
+        action->set_enabled(item.enabled);
+        parent.add_action(move(action));
+    }
+}
+
+// The items of extensions come last but for Inspect Element, on every kind of menu.
 static void add_inspect_element_action(Menu& menu, u64 view_id, ContextMenuRequest const& request)
 {
+    add_extension_items(menu, view_id, request);
     if (!request.can_inspect_element)
         return;
     menu.add_separator();
