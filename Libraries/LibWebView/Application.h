@@ -155,6 +155,16 @@ public:
     // The view that hosts an extension's background page, if it has one.
     ViewImplementation* extension_background_view(StringView extension_id) const;
     bool is_extension_background_view(ViewImplementation const&) const;
+
+    // An extension's offscreen document, a page of its own that is never shown, for what its service worker can't do.
+    // https://developer.chrome.com/docs/extensions/reference/api/offscreen
+    ErrorOr<void> create_extension_offscreen_document(StringView extension_id, URL::URL const&);
+    bool close_extension_offscreen_document(StringView extension_id);
+    bool has_extension_offscreen_document(StringView extension_id) const;
+    bool is_extension_offscreen_view(ViewImplementation const&) const;
+
+    // Replaces the content scripts an extension registered with chrome.scripting, and tells the renderers.
+    void set_extension_registered_content_scripts(StringView extension_id, JsonArray);
     static bool is_initialized() { return s_the != nullptr; }
 
     static Settings& settings() { return *the().m_settings; }
@@ -757,6 +767,7 @@ private:
     // NB: The host outlives the views of background pages, which it hears of as they go away.
     ExtensionHost m_extension_host;
     HashMap<String, NonnullOwnPtr<HeadlessWebView>> m_extension_background_views;
+    HashMap<String, NonnullOwnPtr<HeadlessWebView>> m_extension_offscreen_views;
     Optional<String> m_extensions_json;
     ByteString m_content_blocker_lists_directory;
     Vector<PendingContentBlockerListUpdate> m_pending_content_blocker_list_updates;

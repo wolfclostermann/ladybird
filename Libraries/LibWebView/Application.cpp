@@ -231,6 +231,7 @@ OwnPtr<MediaSessionPlatformBackend> Application::create_media_session_platform_b
 Application::~Application()
 {
     m_extension_host.stop_dispatching_events();
+    m_extension_offscreen_views.clear();
     m_extension_background_views.clear();
 
 #if !defined(AK_OS_WINDOWS)
@@ -1354,7 +1355,7 @@ void Application::unload_extension(String const& id)
 {
     Vector<ViewImplementation*> views_to_close;
     ViewImplementation::for_each_view([&](ViewImplementation& view) {
-        if (is_extension_background_view(view))
+        if (is_extension_background_view(view) || is_extension_offscreen_view(view))
             return IterationDecision::Continue;
         auto url = view.url();
         if (url.scheme() == "chrome-extension"sv && url.serialized_host() == id)
@@ -1364,6 +1365,7 @@ void Application::unload_extension(String const& id)
     for (auto* view : views_to_close)
         view->request_close();
 
+    m_extension_offscreen_views.remove(id);
     m_extension_background_views.remove(id);
     m_extension_host.extension_did_unload(id);
 }
@@ -1455,6 +1457,55 @@ bool Application::is_extension_background_view(ViewImplementation const& view) c
             return true;
     }
     return false;
+}
+
+ErrorOr<void> Application::create_extension_offscreen_document(StringView extension_id, URL::URL const& url)
+{
+    auto const* extension = extension_with_id(extension_id);
+    if (!extension)
+        return Error::from_string_literal("No such extension");
+    if (has_extension_offscreen_document(extension_id))
+        return Error::from_string_literal("Only a single offscreen document may be created.");
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY(Gfx::load_system_theme(theme_path.string()));
+
+    // Like the background page, the document is never shown, so it is hosted by a view without a window.
+    auto view = HeadlessWebView::create(theme, { 800, 600 });
+    auto key = extension->id;
+    m_extension_offscreen_views.set(key, move(view));
+    m_extension_offscreen_views.get(key).value()->load_from_browser_ui(url);
+    return {};
+}
+
+bool Application::close_extension_offscreen_document(StringView extension_id)
+{
+    for (auto const& [id, view] : m_extension_offscreen_views) {
+        if (id == extension_id)
+            return m_extension_offscreen_views.remove(id);
+    }
+    return false;
+}
+
+void Application::set_extension_registered_content_scripts(StringView extension_id, JsonArray scripts)
+{
+    for (auto& extension : m_extensions) {
+        if (extension.id == extension_id) {
+            extension.registered_content_scripts = move(scripts);
+            extensions_did_change();
+            return;
+        }
+    }
+}
+
+bool Application::has_extension_offscreen_document(StringView extension_id) const
+{
+    return any_of(m_extension_offscreen_views, [&](auto const& entry) { return entry.key == extension_id; });
+}
+
+bool Application::is_extension_offscreen_view(ViewImplementation const& view) const
+{
+    return any_of(m_extension_offscreen_views, [&](auto const& entry) { return static_cast<ViewImplementation const*>(entry.value.ptr()) == &view; });
 }
 
 ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage const& page, URL::URL const& url, Optional<URL::Origin> const& claimed_requesting_origin)

@@ -35,6 +35,10 @@ struct LoadedExtension {
 
     // The content scripts, with the sources of their files, as the WebContent processes take them.
     JsonArray content_scripts;
+    // Those it registered with chrome.scripting, in the order it did: {"registration": what scripting's functions give,
+    // "script": the script as content_scripts holds them}.
+    // https://developer.chrome.com/docs/extensions/reference/api/scripting#method-registerContentScripts
+    JsonArray registered_content_scripts;
 
     // The messages of its _locales folder for the user's language, falling back to the default locale's, by their
     // names in lowercase, as JSON. https://developer.chrome.com/docs/extensions/reference/api/i18n
@@ -53,6 +57,21 @@ struct ExtensionLoadError {
     ByteString directory;
     String error;
 };
+
+// A content script, as a manifest or chrome.scripting.registerContentScripts declares one.
+struct ContentScriptDeclaration {
+    Vector<String> matches;
+    Vector<String> exclude_matches;
+    Vector<String> js;
+    Vector<String> css;
+    String run_at;
+    bool all_frames { false };
+    bool match_about_blank { false };
+    // "ISOLATED", the extension's own world, or "MAIN", the page's.
+    String world;
+};
+// The content script with the sources of its files, as the WebContent processes take it.
+WEBVIEW_API ErrorOr<JsonObject> content_script_for_web_content(StringView directory, ContentScriptDeclaration const&);
 
 // Loads the extension in a directory. Its ID is id_without_key, if given, when the manifest has no "key".
 WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {});

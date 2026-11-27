@@ -302,7 +302,9 @@ static constexpr StringView runtime_source = R"~~~(
                 ["onBeforeNavigate", "onCommitted", "onDOMContentLoaded", "onCompleted", "onErrorOccurred",
                     "onCreatedNavigationTarget", "onReferenceFragmentUpdated", "onTabReplaced", "onHistoryStateUpdated"]),
             scripting: namespace("scripting", ["insertCSS", "removeCSS", "registerContentScripts",
-                "unregisterContentScripts", "getRegisteredContentScripts"], [], {
+                "unregisterContentScripts", "getRegisteredContentScripts", "updateContentScripts"], [], {
+                ExecutionWorld: { ISOLATED: "ISOLATED", MAIN: "MAIN" },
+                StyleOrigin: { AUTHOR: "AUTHOR", USER: "USER" },
                 // A function cannot be sent as JSON, so its source is sent, to run where it is injected.
                 executeScript(injection, callback) {
                     const details = { ...injection };
@@ -341,6 +343,14 @@ static constexpr StringView runtime_source = R"~~~(
             offscreen: namespace("offscreen", ["createDocument", "closeDocument", "hasDocument"]),
             idle: namespace("idle", ["queryState", "setDetectionInterval", "getAutoLockDelay"], ["onStateChanged"],
                 { IdleState: { ACTIVE: "active", IDLE: "idle", LOCKED: "locked" } }),
+            // Without the "management" permission, an extension may only learn of itself.
+            management: namespace("management", ["getSelf"]),
+            // FIXME: The events of webRequest never fire yet: the requests that frames and workers make don't pass
+            //        through the UI process. Extensions that observe requests, such as Bitwarden for the
+            //        Permissions-Policy headers of the pages it fills passkeys in, find no requests to observe.
+            webRequest: namespace("webRequest", ["handlerBehaviorChanged"], ["onBeforeRequest", "onBeforeSendHeaders",
+                "onSendHeaders", "onHeadersReceived", "onAuthRequired", "onResponseStarted", "onBeforeRedirect",
+                "onCompleted", "onErrorOccurred", "onActionIgnored"], { MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES: 20 }),
         });
         // ImageData keeps its size in getters, which JSON leaves out, so setIcon passes its pixels as a plain object.
         const plainImageData = (imageData) => ({ width: imageData.width, height: imageData.height,
@@ -392,7 +402,7 @@ static constexpr StringView runtime_source = R"~~~(
     // permissions, which the user may grant later. Until then, the UI process refuses their calls.
     const permissions = [manifest.permissions, manifest.optional_permissions].flatMap(list => Array.isArray(list) ? list : []);
     for (const name of ["storage", "webNavigation", "scripting", "history", "bookmarks", "sessions", "search",
-        "notifications", "contextMenus", "alarms", "offscreen", "idle"]) {
+        "notifications", "contextMenus", "alarms", "offscreen", "idle", "webRequest"]) {
         if (!permissions.includes(name))
             delete chrome[name];
     }

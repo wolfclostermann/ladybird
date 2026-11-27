@@ -8,6 +8,7 @@
 #include <AK/LexicalPath.h>
 #include <AK/QuickSort.h>
 #include <AK/Random.h>
+#include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
 #include <LibDatabase/Database.h>
 #include <LibGfx/Bitmap.h>
@@ -74,7 +75,8 @@ static Optional<ViewImplementation&> tab_view_with_id(i64 tab_id)
 
 static bool is_tab_view(ViewImplementation const& view)
 {
-    return !Application::the().is_extension_background_view(view) && !view.owner_view_id().has_value();
+    return !Application::the().is_extension_background_view(view) && !Application::the().is_extension_offscreen_view(view)
+        && !view.owner_view_id().has_value();
 }
 
 static bool view_is_active(ViewImplementation& view)
@@ -208,6 +210,142 @@ static JsonObject window_object(bool with_tabs)
     return window;
 }
 
+// https://developer.chrome.com/docs/extensions/reference/api/runtime#type-ExtensionContext
+// The contexts of an extension that runtime.getContexts tells of: its background, its popup and its pages in tabs and in
+// their frames. Like Chromium's service worker, a Manifest V3 extension's background has no document to tell of.
+static JsonArray extension_contexts(LoadedExtension const& extension, JsonObject const& filter)
+{
+    auto is_service_worker = extension.manifest.get_object("background"sv).map([](auto const& background) { return background.has("service_worker"sv); }).value_or(false);
+
+    auto matches_filter = [&](JsonObject const& context) {
+        auto matches = [&](StringView key, StringView context_key) {
+            auto wanted = filter.get_array(key);
+            if (!wanted.has_value())
+                return true;
+            auto value = context.get(context_key);
+            return value.has_value() && any_of(wanted->values(), [&](auto const& candidate) { return candidate.serialized() == value->serialized(); });
+        };
+        if (auto incognito = filter.get_bool("incognito"sv); incognito.has_value() && *incognito)
+            return false;
+        return matches("contextIds"sv, "contextId"sv) && matches("contextTypes"sv, "contextType"sv)
+            && matches("documentIds"sv, "documentId"sv) && matches("documentOrigins"sv, "documentOrigin"sv)
+            && matches("documentUrls"sv, "documentUrl"sv) && matches("frameIds"sv, "frameId"sv)
+            && matches("tabIds"sv, "tabId"sv) && matches("windowIds"sv, "windowId"sv);
+    };
+
+    JsonArray contexts;
+    auto add = [&](JsonObject context) {
+        context.set("incognito"sv, false);
+        if (matches_filter(context))
+            contexts.must_append(move(context));
+    };
+
+    ViewImplementation::for_each_view([&](ViewImplementation& view) {
+        if (!view.has_traversable())
+            return IterationDecision::Continue;
+
+        auto is_background = Application::the().is_extension_background_view(view);
+        if (is_background && Application::the().extension_background_view(extension.id) != &view)
+            return IterationDecision::Continue;
+        auto is_popup = view.owner_view_id().has_value();
+        auto is_tab = is_tab_view(view);
+
+        view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
+            if (!navigable.active_session_history_entry())
+                return IterationDecision::Continue;
+            auto const& document = navigable.active_document();
+            if (document.extension_id() != extension.id)
+                return IterationDecision::Continue;
+
+            auto document_id = MUST(String::formatted("{:016X}{:016X}", document.id().namespace_id, document.id().local_id));
+            JsonObject context;
+            context.set("contextId"sv, document_id);
+            if (is_background && navigable.is_top_level_traversable()) {
+                context.set("contextType"sv, "BACKGROUND"sv);
+            } else if (is_tab) {
+                context.set("contextType"sv, "TAB"sv);
+            } else if (is_popup) {
+                context.set("contextType"sv, "POPUP"sv);
+            } else if (Application::the().is_extension_offscreen_view(view)) {
+                context.set("contextType"sv, "OFFSCREEN_DOCUMENT"sv);
+            } else {
+                // A frame of the extension in its background page.
+                return IterationDecision::Continue;
+            }
+
+            if (is_background && is_service_worker && navigable.is_top_level_traversable()) {
+                context.set("frameId"sv, -1);
+            } else {
+                context.set("documentId"sv, document_id);
+                context.set("documentUrl"sv, navigable.active_document_url().serialize());
+                context.set("documentOrigin"sv, document.origin().serialize());
+                context.set("frameId"sv, static_cast<i64>(frame_id_of(navigable)));
+            }
+            context.set("tabId"sv, is_tab ? static_cast<i64>(view.view_id()) : -1);
+            context.set("windowId"sv, is_tab || is_popup ? window_id : -1);
+            add(move(context));
+            return IterationDecision::Continue;
+        });
+        return IterationDecision::Continue;
+    });
+    return contexts;
+}
+
+// https://developer.chrome.com/docs/extensions/reference/api/management#type-ExtensionInfo
+static JsonObject extension_info_for(LoadedExtension const& extension)
+{
+    JsonObject info;
+    info.set("id"sv, extension.id);
+    info.set("name"sv, extension.name);
+    info.set("shortName"sv, extension.manifest.get_string("short_name"sv).value_or(extension.name));
+    info.set("description"sv, extension.manifest.get_string("description"sv).value_or({}));
+    info.set("version"sv, extension.version);
+    if (auto version_name = extension.manifest.get_string("version_name"sv); version_name.has_value())
+        info.set("versionName"sv, *version_name);
+    info.set("enabled"sv, true);
+    info.set("mayDisable"sv, true);
+    info.set("mayEnable"sv, true);
+    info.set("isApp"sv, false);
+    info.set("type"sv, "extension"sv);
+    info.set("offlineEnabled"sv, extension.manifest.get_bool("offline_enabled"sv).value_or(false));
+    info.set("homepageUrl"sv, extension.manifest.get_string("homepage_url"sv).value_or({}));
+    if (auto options = options_page_path(extension); options.has_value())
+        info.set("optionsUrl"sv, MUST(String::formatted("chrome-extension://{}/{}", extension.id, options->bytes_as_string_view().trim("/"sv, TrimMode::Left))));
+    else
+        info.set("optionsUrl"sv, ""sv);
+    // Ladybird has no extension store: every extension is loaded from a folder or a file the user chose.
+    info.set("installType"sv, "development"sv);
+
+    auto permissions = required_permissions_of(extension);
+    JsonArray api_permissions;
+    for (auto const& permission : permissions.permissions)
+        api_permissions.must_append(permission);
+    for (auto const& permission : extension.granted_permissions)
+        api_permissions.must_append(permission);
+    info.set("permissions"sv, move(api_permissions));
+    JsonArray host_permissions;
+    for (auto const& origin : permissions.origins)
+        host_permissions.must_append(origin);
+    for (auto const& origin : extension.granted_origins)
+        host_permissions.must_append(origin);
+    info.set("hostPermissions"sv, move(host_permissions));
+
+    JsonArray icons;
+    if (auto manifest_icons = extension.manifest.get_object("icons"sv); manifest_icons.has_value()) {
+        manifest_icons->for_each_member([&](String const& size, JsonValue const& path) {
+            auto pixels = size.to_number<i64>();
+            if (!pixels.has_value() || !path.is_string())
+                return;
+            JsonObject icon;
+            icon.set("size"sv, *pixels);
+            icon.set("url"sv, MUST(String::formatted("chrome-extension://{}/{}", extension.id, path.as_string().bytes_as_string_view().trim("/"sv, TrimMode::Left))));
+            icons.must_append(move(icon));
+        });
+    }
+    info.set("icons"sv, move(icons));
+    return info;
+}
+
 static ExtensionHost::CallResult result(JsonValue const& value)
 {
     return { .is_error = false, .payload = value.serialized() };
@@ -230,7 +368,7 @@ static Optional<StringView> permission_needed_for(StringView api)
 {
     auto name = api.substring_view(0, api.find('.').value_or(api.length()));
     if (name.is_one_of("storage"sv, "history"sv, "bookmarks"sv, "sessions"sv, "search"sv, "scripting"sv, "webNavigation"sv,
-            "notifications"sv, "alarms"sv, "contextMenus"sv, "offscreen"sv, "idle"sv))
+            "notifications"sv, "alarms"sv, "contextMenus"sv, "offscreen"sv, "idle"sv, "webRequest"sv))
         return name;
     return {};
 }
@@ -289,11 +427,21 @@ static JsonValue tabs_as_seen_by(LoadedExtension const& extension, JsonValue con
 //     is in the same process, so those need no match of their own here.
 bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, LoadedExtension const& extension) const
 {
+    // Scripts in the page's own world have no extension APIs, so only those in the extension's world count.
+    Vector<JsonObject const&> content_scripts;
+    for (auto const& value : extension.content_scripts.values()) {
+        if (value.is_object())
+            content_scripts.append(value.as_object());
+    }
+    for (auto const& value : extension.registered_content_scripts.values()) {
+        if (auto script = value.as_object().get_object("script"sv); script.has_value())
+            content_scripts.append(*script);
+    }
+
     auto url_is_matched = [&](URL::URL const& url) {
-        for (auto const& content_script_value : extension.content_scripts.values()) {
-            if (!content_script_value.is_object())
+        for (auto const& content_script : content_scripts) {
+            if (content_script.get_string("world"sv).value_or({}) == "MAIN"sv)
                 continue;
-            auto const& content_script = content_script_value.as_object();
             auto matches = [&](JsonValue const& pattern) { return pattern.is_string() && Web::Extensions::match_pattern_matches(pattern.as_string(), url); };
             auto patterns = content_script.get_array("matches"sv);
             auto excluded_patterns = content_script.get_array("exclude_matches"sv);
@@ -450,6 +598,40 @@ static URL::URL base_url_for_paths(LoadedExtension const& extension, auto const&
     return *url;
 }
 
+// https://developer.chrome.com/docs/extensions/reference/api/offscreen
+static ExtensionHost::CallResult offscreen_call(LoadedExtension const& extension, StringView function, JsonArray const& arguments)
+{
+    if (function == "createDocument"sv) {
+        auto parameters = !arguments.is_empty() && arguments.at(0).is_object() ? arguments.at(0).as_object() : JsonObject {};
+        auto url_string = parameters.get_string("url"sv);
+        if (!url_string.has_value())
+            return error("offscreen.createDocument needs a url"sv);
+        auto reasons = parameters.get_array("reasons"sv);
+        if (!reasons.has_value() || reasons->is_empty())
+            return error("offscreen.createDocument needs at least one reason"sv);
+        if (!parameters.get_string("justification"sv).has_value())
+            return error("offscreen.createDocument needs a justification"sv);
+
+        // The document must be one of the extension's own.
+        auto root = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/", extension.id)));
+        auto url = URL::Parser::basic_parse(*url_string, *root);
+        if (!url.has_value() || url->scheme() != "chrome-extension"sv || url->serialized_host() != extension.id)
+            return error("The offscreen document must be one of the extension's own pages"sv);
+
+        if (auto created = Application::the().create_extension_offscreen_document(extension.id, *url); created.is_error())
+            return error(created.error().string_literal());
+        return undefined_result();
+    }
+    if (function == "closeDocument"sv) {
+        if (!Application::the().close_extension_offscreen_document(extension.id))
+            return error("No current offscreen document."sv);
+        return undefined_result();
+    }
+    if (function == "hasDocument"sv)
+        return result(Application::the().has_extension_offscreen_document(extension.id));
+    return error(MUST(String::formatted("chrome.offscreen.{} is not implemented yet", function)));
+}
+
 void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension, Context const& context, StringView api, JsonArray const& arguments, Completion complete)
 {
     // What the tabs and windows APIs give leaves out what the extension may not see of the tabs.
@@ -572,6 +754,33 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         auto populate = options.is_object() && options.as_object().get_bool("populate"sv).value_or(false);
         return complete(result(window_object(populate)));
     }
+
+    // https://developer.chrome.com/docs/extensions/reference/api/runtime#method-getContexts
+    if (api == "runtime.getContexts"sv)
+        return complete(result(extension_contexts(extension, argument(0).is_object() ? argument(0).as_object() : JsonObject {})));
+
+    // https://developer.chrome.com/docs/extensions/reference/api/runtime#method-reload
+    // The extension reloads once the call returns, as the page that made it goes with it.
+    if (api == "runtime.reload"sv) {
+        Core::deferred_invoke([extension_id = extension.id] {
+            if (auto reloaded = Application::the().reload_extension(extension_id); reloaded.is_error())
+                dbgln("Extension {} could not reload itself: {}", extension_id, reloaded.error());
+        });
+        return complete(undefined_result());
+    }
+
+    // https://developer.chrome.com/docs/extensions/reference/api/management#method-getSelf
+    // An extension may learn of itself without the "management" permission. Of others, only with it, which Ladybird
+    // doesn't give yet.
+    if (api == "management.getSelf"sv)
+        return complete(result(extension_info_for(extension)));
+
+    if (api.starts_with("offscreen."sv))
+        return complete(offscreen_call(extension, api.substring_view(10), arguments));
+
+    // Nothing is cached to clear, as no request is observed yet.
+    if (api == "webRequest.handlerBehaviorChanged"sv)
+        return complete(undefined_result());
 
     if (api == "windows.getAll"sv) {
         auto options = argument(0);
@@ -1559,8 +1768,153 @@ void ExtensionHost::search_query(WebContentPage& page, JsonArray const& argument
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/scripting
+// https://developer.chrome.com/docs/extensions/reference/api/scripting#type-RegisteredContentScript
+static ExtensionHost::CallResult registered_content_scripts_call(LoadedExtension const& extension, StringView function, JsonArray const& arguments)
+{
+    auto argument = arguments.is_empty() ? JsonValue {} : arguments.at(0);
+    auto registered = extension.registered_content_scripts;
+
+    auto index_of = [&](StringView id) -> Optional<size_t> {
+        for (size_t i = 0; i < registered.size(); ++i) {
+            if (registered.at(i).as_object().get_object("registration"sv)->get_string("id"sv) == id)
+                return i;
+        }
+        return {};
+    };
+
+    // The IDs a filter names, or all of them without one.
+    auto ids_in_filter = [&]() -> Optional<Vector<String>> {
+        if (!argument.is_object())
+            return {};
+        auto ids = argument.as_object().get_array("ids"sv);
+        if (!ids.has_value())
+            return {};
+        Vector<String> result;
+        for (auto const& id : ids->values()) {
+            if (id.is_string())
+                result.append(id.as_string());
+        }
+        return result;
+    };
+
+    if (function == "getRegisteredContentScripts"sv) {
+        auto ids = ids_in_filter();
+        JsonArray scripts;
+        for (auto const& entry : registered.values()) {
+            auto const& registration = *entry.as_object().get_object("registration"sv);
+            if (!ids.has_value() || ids->contains_slow(registration.get_string("id"sv).value_or({})))
+                scripts.must_append(registration);
+        }
+        return result(scripts);
+    }
+
+    if (function == "unregisterContentScripts"sv) {
+        auto ids = ids_in_filter();
+        if (ids.has_value()) {
+            for (auto const& id : *ids) {
+                if (!index_of(id).has_value())
+                    return error(MUST(String::formatted("Nonexistent script ID '{}'", id)));
+            }
+        }
+        JsonArray remaining;
+        for (auto const& entry : registered.values()) {
+            auto id = entry.as_object().get_object("registration"sv)->get_string("id"sv).value_or({});
+            if (ids.has_value() && !ids->contains_slow(id))
+                remaining.must_append(entry);
+        }
+        Application::the().set_extension_registered_content_scripts(extension.id, move(remaining));
+        return undefined_result();
+    }
+
+    if (!function.is_one_of("registerContentScripts"sv, "updateContentScripts"sv))
+        return error(MUST(String::formatted("chrome.scripting.{} is not implemented yet", function)));
+    if (!argument.is_array())
+        return error("Expected an array of content scripts"sv);
+
+    auto is_update = function == "updateContentScripts"sv;
+    HashTable<String> seen_ids;
+    for (auto const& script_value : argument.as_array().values()) {
+        if (!script_value.is_object())
+            return error("Each content script must be an object"sv);
+        auto const& script = script_value.as_object();
+        auto id = script.get_string("id"sv);
+        if (!id.has_value() || id->is_empty())
+            return error("A content script needs an id"sv);
+        if (id->starts_with('_'))
+            return error(MUST(String::formatted("Content script's ID '{}' must not start with '_'", *id)));
+        if (seen_ids.set(*id) != HashSetResult::InsertedNewEntry)
+            return error(MUST(String::formatted("Duplicate script ID '{}'", *id)));
+
+        auto existing_index = index_of(*id);
+        if (is_update && !existing_index.has_value())
+            return error(MUST(String::formatted("Content script with ID '{}' does not exist", *id)));
+        if (!is_update && existing_index.has_value())
+            return error(MUST(String::formatted("Duplicate script ID '{}'", *id)));
+
+        // An update changes only what it names.
+        auto registration = existing_index.has_value() ? *registered.at(*existing_index).as_object().get_object("registration"sv) : JsonObject {};
+        script.for_each_member([&](String const& key, JsonValue const& value) {
+            if (!value.is_null())
+                registration.set(key, value);
+        });
+        if (!registration.has("runAt"sv))
+            registration.set("runAt"sv, "document_idle"sv);
+        if (!registration.has("allFrames"sv))
+            registration.set("allFrames"sv, false);
+        if (!registration.has("persistAcrossSessions"sv))
+            registration.set("persistAcrossSessions"sv, true);
+        if (!registration.has("world"sv))
+            registration.set("world"sv, "ISOLATED"sv);
+
+        auto strings = [&](StringView key) {
+            Vector<String> values;
+            if (auto array = registration.get_array(key); array.has_value()) {
+                for (auto const& value : array->values()) {
+                    if (value.is_string())
+                        values.append(value.as_string());
+                }
+            }
+            return values;
+        };
+        ContentScriptDeclaration declaration {
+            .matches = strings("matches"sv),
+            .exclude_matches = strings("excludeMatches"sv),
+            .js = strings("js"sv),
+            .css = strings("css"sv),
+            .run_at = registration.get_string("runAt"sv).value_or("document_idle"_string),
+            .all_frames = registration.get_bool("allFrames"sv).value_or(false),
+            .match_about_blank = registration.get_bool("matchOriginAsFallback"sv).value_or(false),
+            .world = registration.get_string("world"sv).value_or("ISOLATED"_string),
+        };
+        if (declaration.matches.is_empty())
+            return error(MUST(String::formatted("Script with ID '{}' must specify 'matches'", *id)));
+        if (declaration.js.is_empty() && declaration.css.is_empty())
+            return error(MUST(String::formatted("Script with ID '{}' must specify at least one 'css' or 'js' file", *id)));
+
+        auto serialized = content_script_for_web_content(extension.directory, declaration);
+        if (serialized.is_error())
+            return error(MUST(String::formatted("Could not load a file of the script with ID '{}': {}", *id, serialized.error())));
+
+        JsonObject entry;
+        entry.set("registration"sv, move(registration));
+        entry.set("script"sv, serialized.release_value());
+        if (existing_index.has_value())
+            registered.set(*existing_index, move(entry));
+        else
+            registered.must_append(move(entry));
+    }
+
+    Application::the().set_extension_registered_content_scripts(extension.id, move(registered));
+    return undefined_result();
+}
+
 void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& extension, StringView function, JsonArray const& arguments, Completion complete)
 {
+    if (function.is_one_of("registerContentScripts"sv, "updateContentScripts"sv, "unregisterContentScripts"sv, "getRegisteredContentScripts"sv)) {
+        complete(registered_content_scripts_call(extension, function, arguments));
+        return;
+    }
+
     if (!function.is_one_of("executeScript"sv, "insertCSS"sv, "removeCSS"sv)) {
         complete(error(MUST(String::formatted("chrome.scripting.{} is not implemented yet", function))));
         return;

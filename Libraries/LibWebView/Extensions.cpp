@@ -119,6 +119,34 @@ static JsonArray strings_as_json(Vector<String> const& strings)
     return array;
 }
 
+ErrorOr<JsonObject> content_script_for_web_content(StringView directory, ContentScriptDeclaration const& declaration)
+{
+    JsonObject serialized;
+    serialized.set("matches"sv, strings_as_json(declaration.matches));
+    serialized.set("exclude_matches"sv, strings_as_json(declaration.exclude_matches));
+    serialized.set("run_at"sv, declaration.run_at);
+    serialized.set("all_frames"sv, declaration.all_frames);
+    serialized.set("match_about_blank"sv, declaration.match_about_blank);
+    serialized.set("world"sv, declaration.world == "MAIN"sv ? "MAIN"sv : "ISOLATED"sv);
+
+    JsonArray js;
+    for (auto const& path : declaration.js) {
+        JsonObject file;
+        file.set("path"sv, path);
+        file.set("source"sv, TRY(read_text_file(directory, path)));
+        js.must_append(move(file));
+    }
+    serialized.set("js"sv, move(js));
+
+    StringBuilder css;
+    for (auto const& path : declaration.css) {
+        css.append(TRY(read_text_file(directory, path)));
+        css.append('\n');
+    }
+    serialized.set("css"sv, TRY(css.to_string()));
+    return serialized;
+}
+
 ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key)
 {
     auto directory = TRY(FileSystem::real_path(directory_path));
@@ -145,31 +173,17 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
             if (!content_script_value.is_object())
                 continue;
             auto const& content_script = content_script_value.as_object();
-
-            JsonObject serialized;
-            serialized.set("matches"sv, strings_as_json(strings_of(content_script, "matches"sv)));
-            serialized.set("exclude_matches"sv, strings_as_json(strings_of(content_script, "exclude_matches"sv)));
-            serialized.set("run_at"sv, content_script.get_string("run_at"sv).value_or("document_idle"_string));
-            serialized.set("all_frames"sv, content_script.get_bool("all_frames"sv).value_or(false));
-            serialized.set("match_about_blank"sv, content_script.get_bool("match_about_blank"sv).value_or(false));
-
-            JsonArray js;
-            for (auto const& path : strings_of(content_script, "js"sv)) {
-                JsonObject file;
-                file.set("path"sv, path);
-                file.set("source"sv, TRY(read_text_file(directory, path)));
-                js.must_append(move(file));
-            }
-            serialized.set("js"sv, move(js));
-
-            StringBuilder css;
-            for (auto const& path : strings_of(content_script, "css"sv)) {
-                css.append(TRY(read_text_file(directory, path)));
-                css.append('\n');
-            }
-            serialized.set("css"sv, TRY(css.to_string()));
-
-            extension.content_scripts.must_append(move(serialized));
+            ContentScriptDeclaration declaration {
+                .matches = strings_of(content_script, "matches"sv),
+                .exclude_matches = strings_of(content_script, "exclude_matches"sv),
+                .js = strings_of(content_script, "js"sv),
+                .css = strings_of(content_script, "css"sv),
+                .run_at = content_script.get_string("run_at"sv).value_or("document_idle"_string),
+                .all_frames = content_script.get_bool("all_frames"sv).value_or(false),
+                .match_about_blank = content_script.get_bool("match_about_blank"sv).value_or(false),
+                .world = content_script.get_string("world"sv).value_or("ISOLATED"_string),
+            };
+            extension.content_scripts.must_append(TRY(content_script_for_web_content(directory, declaration)));
         }
     }
 
@@ -650,7 +664,13 @@ String serialize_extensions_for_web_content(Vector<LoadedExtension> const& exten
         JsonObject object;
         object.set("id"sv, extension.id);
         object.set("manifest"sv, extension.manifest.serialized());
-        object.set("content_scripts"sv, extension.content_scripts);
+        // The scripts it registered with chrome.scripting come after those of its manifest.
+        auto content_scripts = extension.content_scripts;
+        for (auto const& registered : extension.registered_content_scripts.values()) {
+            if (auto script = registered.as_object().get_object("script"sv); script.has_value())
+                content_scripts.must_append(*script);
+        }
+        object.set("content_scripts"sv, move(content_scripts));
         object.set("granted_origins"sv, strings_as_json(extension.granted_origins));
         object.set("messages"sv, extension.messages_json);
         object.set("ui_locale"sv, extension.ui_locale);

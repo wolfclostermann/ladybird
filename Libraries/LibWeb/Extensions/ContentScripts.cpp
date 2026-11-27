@@ -185,6 +185,7 @@ ErrorOr<void> set_extensions_from_json(StringView json)
                 content_script.run_at = run_at_from_string(content_script_object.get_string("run_at"sv).value_or({}));
                 content_script.all_frames = content_script_object.get_bool("all_frames"sv).value_or(false);
                 content_script.match_about_blank = content_script_object.get_bool("match_about_blank"sv).value_or(false);
+                content_script.runs_in_main_world = content_script_object.get_string("world"sv).value_or({}) == "MAIN"sv;
                 content_script.css = Utf16String::from_utf8(content_script_object.get_string("css"sv).value_or({}));
 
                 if (auto js = content_script_object.get_array("js"sv); js.has_value()) {
@@ -351,7 +352,7 @@ static void run_content_scripts_at(DOM::Document& document, RunAt run_at)
             if (!document.window() || !document.navigable())
                 return;
 
-            auto& realm = isolated_world_for(document, extension);
+            auto& realm = content_script.runs_in_main_world ? HTML::relevant_realm(*document.window()) : isolated_world_for(document, extension);
             for (auto const& file : content_script.js) {
                 auto filename = MUST(String::formatted("chrome-extension://{}/{}", extension.id, file.path));
                 run_script_in_realm(realm, document.relevant_settings_object(), filename, file.source);

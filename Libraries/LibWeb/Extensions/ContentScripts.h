@@ -43,6 +43,9 @@ struct ContentScript {
     RunAt run_at { RunAt::DocumentIdle };
     bool all_frames { false };
     bool match_about_blank { false };
+    // Whether the scripts run in the page's own realm rather than in the extension's isolated world, without the
+    // extension APIs. https://developer.chrome.com/docs/extensions/reference/api/scripting#type-ExecutionWorld
+    bool runs_in_main_world { false };
 };
 
 struct Extension {
