@@ -597,6 +597,118 @@ def check_notifications_api(session, notify_id, commands_id):
     assert session.run("return typeof chrome.notifications") == "undefined"
     print("PASS: chrome.notifications checks what it is asked, and needs its permission")
 
+# Runs in the MV3 probe's page, with the web page's URL, and reports what the APIs did.
+MV3_APIS = """
+const [webPage, done] = arguments;
+(async () => {
+const results = {};
+const attempt = async (name, body) => {
+    try {
+        results[name] = await body();
+    } catch (error) {
+        results[name] = `error ${error.message}`;
+    }
+};
+
+await attempt("greeting", () => chrome.i18n.getMessage("greeting", ["3", "Ladybird"]));
+await attempt("missing", () => chrome.i18n.getMessage("nothing"));
+await attempt("idMessage", () => chrome.i18n.getMessage("@@extension_id") === chrome.runtime.id);
+await attempt("installType", async () => (await chrome.management.getSelf()).installType);
+await attempt("background", async () => {
+    for (let i = 0; i < 50; ++i) {
+        const stored = await chrome.storage.local.get(["imported", "outside"]);
+        if (stored.imported)
+            return stored;
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return "never ran";
+});
+
+await attempt("alarm", async () => {
+    const fired = new Promise(resolve => chrome.alarms.onAlarm.addListener(alarm => resolve(alarm.name)));
+    await chrome.alarms.create("soon", { when: Date.now() + 200 });
+    await chrome.alarms.create("later", { delayInMinutes: 10, periodInMinutes: 10 });
+    const names = (await chrome.alarms.getAll()).map(alarm => alarm.name).sort().join();
+    const firedName = await fired;
+    const cleared = await chrome.alarms.clear("later");
+    return [names, firedName, cleared, (await chrome.alarms.getAll()).length];
+});
+await attempt("idle", async () => [await chrome.idle.queryState(60), chrome.idle.IdleState.LOCKED]);
+
+await attempt("offscreen", async () => {
+    await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["CLIPBOARD"], justification: "test" });
+    const has = await chrome.offscreen.hasDocument();
+    const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+    await chrome.offscreen.closeDocument();
+    return [has, contexts.map(context => context.documentUrl.split("/").pop()), await chrome.offscreen.hasDocument()];
+});
+await attempt("contexts", async () => {
+    const contexts = await chrome.runtime.getContexts({});
+    return contexts.map(context => context.contextType).sort().join();
+});
+
+await attempt("menus", async () => {
+    await chrome.contextMenus.removeAll();
+    const generated = chrome.contextMenus.create({ title: "Generated" });
+    const named = chrome.contextMenus.create({ id: "named", title: "Named %s", contexts: ["selection"] });
+    const duplicate = await new Promise(resolve => chrome.contextMenus.create({ id: "named", title: "Again" },
+        () => resolve(chrome.runtime.lastError?.message)));
+    await chrome.contextMenus.update("named", { title: "Renamed" });
+    const missing = await chrome.contextMenus.remove("nothing").catch(error => error.message);
+    await chrome.contextMenus.removeAll();
+    return [typeof generated, named, duplicate, missing];
+});
+
+await attempt("cors", async () => (await (await fetch(webPage)).text()).includes("content scripts"));
+
+await attempt("registered", async () => {
+    await chrome.scripting.registerContentScripts([{ id: "reg", matches: ["http://127.0.0.1/*"], js: ["registered.js"] }]);
+    const again = await chrome.scripting.registerContentScripts([{ id: "reg", matches: ["http://127.0.0.1/*"], js: ["registered.js"] }])
+        .catch(error => error.message);
+    return [(await chrome.scripting.getRegisteredContentScripts()).map(script => script.id), again];
+});
+
+done(results);
+})();
+"""
+
+
+def check_mv3_apis(session, web_page, mv3_id):
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    results = session.run_async(MV3_APIS, web_page)
+
+    # The messages of the extension's locale, its placeholders and $1 to $9 put in.
+    assert results["greeting"] == "Hello, Ladybird! You have 3 $.", results
+    assert results["missing"] == "" and results["idMessage"] is True, results
+    assert results["installType"] == "development", results
+
+    # The background's service worker loaded its own script, but not one from elsewhere.
+    assert results["background"] == {"imported": "yes", "outside": "NetworkError"}, results
+
+    assert results["alarm"] == ["later,soon", "soon", True, 0], results
+    assert results["idle"][0] in ("active", "idle", "locked") and results["idle"][1] == "locked", results
+    assert results["offscreen"] == [True, ["offscreen.html"], False], results
+    assert results["contexts"] == "BACKGROUND,TAB", results
+
+    # contextMenus.create gives the ID back at once, and errors as Chromium does.
+    assert results["menus"] == ["number", "named", "Cannot create item with duplicate id named", "Cannot find menu item with id nothing"], results
+
+    # The host permissions let the extension's pages read the web page without CORS.
+    assert results["cors"] is True, results
+
+    assert results["registered"] == [["reg"], "Duplicate script ID 'reg'"], results
+    session.go(web_page)
+    session.wait_for(
+        "return document.documentElement.dataset.registered",
+        lambda value: value == "yes",
+        "the registered content script",
+    )
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    session.run_async("chrome.scripting.unregisterContentScripts().then(arguments[0])")
+    session.go(web_page)
+    assert session.run("return document.documentElement.dataset.registered ?? null") is None
+    print("PASS: the APIs MV3 extensions start with: i18n, alarms, idle, offscreen, contexts, menus and scripts")
+
 
 def check_shortcuts_after_restart(session, commands_id):
     lines = commands_log(session, commands_id)
@@ -643,7 +755,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
-            for name in ("mark-ext", "msg-ext", "cmd-ext", "notify-ext"):
+            for name in ("mark-ext", "msg-ext", "cmd-ext", "notify-ext", "mv3-ext"):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
             # A copy of Marker under another name, whose manifest is broken at first.
@@ -672,6 +784,9 @@ def main():
                 check_notifications_api(session, ids["notifications"], commands_id)
                 check_commands(session, web_page, commands_id)
                 check_changing_shortcuts(session, web_page, commands_id)
+
+            with browser(webdriver_binary, work, ("mv3-ext",)) as session:
+                check_mv3_apis(session, web_page, extension_ids(session, 1)["mv3"])
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"

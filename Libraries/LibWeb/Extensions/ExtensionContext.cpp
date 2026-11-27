@@ -617,10 +617,12 @@ static void install_import_scripts(JS::Realm& realm, String const& extension_id)
             for (size_t i = 0; i < vm.argument_count(); ++i) {
                 auto url = TRY(vm.argument(i).to_utf16_string(vm));
                 auto url_record = settings_object.encoding_parse_url(url);
+                auto& realm = *vm.current_realm();
                 if (!url_record.has_value())
-                    return vm.throw_completion<JS::SyntaxError>(u"Invalid URL"sv);
+                    return Web::throw_completion(realm, WebIDL::SyntaxError::create("Invalid URL"_utf16));
+                // NB: Like a script the policy refuses, which fails to load, as in Chromium.
                 if (url_record->scheme() != "chrome-extension"sv || url_record->serialized_host() != extension_id)
-                    return vm.throw_completion<JS::TypeError>(u"importScripts() may only load the extension's own scripts"sv);
+                    return Web::throw_completion(realm, WebIDL::NetworkError::create("importScripts() may only load the extension's own scripts"_utf16));
                 url_records.append(url_record.release_value());
             }
 

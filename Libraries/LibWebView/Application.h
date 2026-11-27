@@ -158,7 +158,8 @@ public:
 
     // An extension's offscreen document, a page of its own that is never shown, for what its service worker can't do.
     // https://developer.chrome.com/docs/extensions/reference/api/offscreen
-    ErrorOr<void> create_extension_offscreen_document(StringView extension_id, URL::URL const&);
+    // Calls on_load once the document has loaded, as offscreen.createDocument resolves only then.
+    ErrorOr<void> create_extension_offscreen_document(StringView extension_id, URL::URL const&, Function<void()> on_load);
     bool close_extension_offscreen_document(StringView extension_id);
     bool has_extension_offscreen_document(StringView extension_id) const;
     bool is_extension_offscreen_view(ViewImplementation const&) const;

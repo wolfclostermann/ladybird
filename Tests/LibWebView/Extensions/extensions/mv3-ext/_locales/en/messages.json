@@ -1,0 +1,7 @@
+{
+    "extensionName": { "message": "MV3 probe" },
+    "greeting": {
+        "message": "Hello, $WHO$! You have $1 $$.",
+        "placeholders": { "who": { "content": "$2" } }
+    }
+}

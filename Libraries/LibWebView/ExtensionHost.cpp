@@ -600,37 +600,47 @@ static URL::URL base_url_for_paths(LoadedExtension const& extension, auto const&
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/offscreen
-static ExtensionHost::CallResult offscreen_call(LoadedExtension const& extension, StringView function, JsonArray const& arguments)
+static void offscreen_call(LoadedExtension const& extension, StringView function, JsonArray const& arguments, ExtensionHost::Completion complete)
 {
     if (function == "createDocument"sv) {
         auto parameters = !arguments.is_empty() && arguments.at(0).is_object() ? arguments.at(0).as_object() : JsonObject {};
         auto url_string = parameters.get_string("url"sv);
         if (!url_string.has_value())
-            return error("offscreen.createDocument needs a url"sv);
+            return complete(error("offscreen.createDocument needs a url"sv));
         auto reasons = parameters.get_array("reasons"sv);
         if (!reasons.has_value() || reasons->is_empty())
-            return error("offscreen.createDocument needs at least one reason"sv);
+            return complete(error("offscreen.createDocument needs at least one reason"sv));
         if (!parameters.get_string("justification"sv).has_value())
-            return error("offscreen.createDocument needs a justification"sv);
+            return complete(error("offscreen.createDocument needs a justification"sv));
 
         // The document must be one of the extension's own.
         auto root = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/", extension.id)));
         auto url = URL::Parser::basic_parse(*url_string, *root);
         if (!url.has_value() || url->scheme() != "chrome-extension"sv || url->serialized_host() != extension.id)
-            return error("The offscreen document must be one of the extension's own pages"sv);
+            return complete(error("The offscreen document must be one of the extension's own pages"sv));
 
-        if (auto created = Application::the().create_extension_offscreen_document(extension.id, *url); created.is_error())
-            return error(created.error().string_literal());
-        return undefined_result();
+        // NB: The call completes once the document has loaded, unless it fails first, so either may complete it.
+        struct PendingCompletion : RefCounted<PendingCompletion> {
+            ExtensionHost::Completion complete;
+        };
+        auto pending = make_ref_counted<PendingCompletion>();
+        pending->complete = move(complete);
+        auto created = Application::the().create_extension_offscreen_document(extension.id, *url, [pending] {
+            if (pending->complete)
+                exchange(pending->complete, nullptr)(undefined_result());
+        });
+        if (created.is_error() && pending->complete)
+            exchange(pending->complete, nullptr)(error(created.error().string_literal()));
+        return;
     }
     if (function == "closeDocument"sv) {
         if (!Application::the().close_extension_offscreen_document(extension.id))
-            return error("No current offscreen document."sv);
-        return undefined_result();
+            return complete(error("No current offscreen document."sv));
+        return complete(undefined_result());
     }
     if (function == "hasDocument"sv)
-        return result(Application::the().has_extension_offscreen_document(extension.id));
-    return error(MUST(String::formatted("chrome.offscreen.{} is not implemented yet", function)));
+        return complete(result(Application::the().has_extension_offscreen_document(extension.id)));
+    return complete(error(MUST(String::formatted("chrome.offscreen.{} is not implemented yet", function))));
 }
 
 void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension, Context const& context, StringView api, JsonArray const& arguments, Completion complete)
@@ -777,7 +787,7 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         return complete(result(extension_info_for(extension)));
 
     if (api.starts_with("offscreen."sv))
-        return complete(offscreen_call(extension, api.substring_view(10), arguments));
+        return offscreen_call(extension, api.substring_view(10), arguments, move(complete));
 
     // Nothing is cached to clear, as no request is observed yet.
     if (api == "webRequest.handlerBehaviorChanged"sv)

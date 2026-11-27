@@ -1459,7 +1459,7 @@ bool Application::is_extension_background_view(ViewImplementation const& view) c
     return false;
 }
 
-ErrorOr<void> Application::create_extension_offscreen_document(StringView extension_id, URL::URL const& url)
+ErrorOr<void> Application::create_extension_offscreen_document(StringView extension_id, URL::URL const& url, Function<void()> on_load)
 {
     auto const* extension = extension_with_id(extension_id);
     if (!extension)
@@ -1473,6 +1473,10 @@ ErrorOr<void> Application::create_extension_offscreen_document(StringView extens
     // Like the background page, the document is never shown, so it is hosted by a view without a window.
     auto view = HeadlessWebView::create(theme, { 800, 600 });
     auto key = extension->id;
+    view->on_load_finish = [on_load = move(on_load)](URL::URL const&) mutable {
+        if (on_load)
+            exchange(on_load, nullptr)();
+    };
     m_extension_offscreen_views.set(key, move(view));
     m_extension_offscreen_views.get(key).value()->load_from_browser_ui(url);
     return {};

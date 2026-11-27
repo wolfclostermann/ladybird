@@ -1,0 +1,10 @@
+{
+    "manifest_version": 3,
+    "name": "__MSG_extensionName__",
+    "default_locale": "en",
+    "version": "1.0",
+    "description": "Uses the APIs that MV3 extensions such as Bitwarden start with, for the WebDriver tests.",
+    "permissions": ["alarms", "contextMenus", "idle", "offscreen", "scripting", "storage"],
+    "host_permissions": ["http://127.0.0.1/*"],
+    "background": { "service_worker": "bg.js" }
+}
