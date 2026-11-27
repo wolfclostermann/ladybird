@@ -16,6 +16,7 @@ use crate::bindings::conversions::UsvString;
 use crate::bindings::interface::{Ref, Wrappable};
 use crate::bindings::promise::{WebIdlPromise, create_resolved_promise};
 use crate::bindings::{CallContext, WebIdlResult};
+use crate::web_authn::public_key_credential::PublicKeyCredential;
 
 /// https://w3c.github.io/webappsec-credential-management/#dictdef-credentialdata
 pub(crate) struct CredentialData {
@@ -71,4 +72,5 @@ pub(crate) enum AnyCredential {
     Credential(Ref<Credential>),
     FederatedCredential(Ref<FederatedCredential>),
     PasswordCredential(Ref<PasswordCredential>),
+    PublicKeyCredential(Ref<PublicKeyCredential>),
 }
