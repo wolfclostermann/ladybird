@@ -23,7 +23,19 @@ class QMargins;
 class QWheelEvent;
 class QWidget;
 
+#if defined(AK_OS_MACOS) && defined(__OBJC__)
+@class NSView;
+#endif
+
 namespace Ladybird {
+
+#if defined(AK_OS_MACOS) && defined(__OBJC__)
+// The NSView of a widget's native window, which winId() creates if needed. On a platform other than Cocoa, such as
+// the offscreen one tests run the UI with, winId() is not an NSView, so this is nil.
+NSView* appkit_view_of(QWidget const&);
+// The same, but nil while the widget has no native window yet, rather than creating one.
+NSView* existing_appkit_view_of(QWidget const&);
+#endif
 
 #if defined(AK_OS_MACOS)
 // The CGDirectDisplayID of the screen the widget's window is on, or of the main screen while it has no window yet.

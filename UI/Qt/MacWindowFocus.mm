@@ -21,7 +21,7 @@ void make_appkit_window_first_responder(QWidget& widget)
     if (!window_widget)
         return;
 
-    auto* view = reinterpret_cast<NSView*>(window_widget->winId());
+    auto* view = appkit_view_of(*window_widget);
     if (!view)
         return;
 

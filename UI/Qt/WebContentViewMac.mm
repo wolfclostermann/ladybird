@@ -266,7 +266,7 @@ void WebContentView::present_current_paintable_as_layer_contents()
     if (!paintable->shared_image_buffer) {
         if (layer.contents != nil) {
             layer.contents = nil;
-            reinterpret_cast<NSView*>(winId()).window.viewsNeedDisplay = YES;
+            appkit_view_of(*this).window.viewsNeedDisplay = YES;
         }
         return;
     }
@@ -297,7 +297,7 @@ void WebContentView::present_current_paintable_as_layer_contents()
 
     // Committing along with the window's display cycle keeps the page in the same transaction as any chrome Qt paints
     // in this turn of the event loop, the way Qt's own backing store flushes do.
-    reinterpret_cast<NSView*>(winId()).window.viewsNeedDisplay = YES;
+    appkit_view_of(*this).window.viewsNeedDisplay = YES;
 }
 
 void WebContentView::update_iosurface_layer_frame()
@@ -342,7 +342,7 @@ void WebContentView::set_page_dim(qreal dim)
     layer.frame = CGRectMake(0, 0, width(), height());
     layer.opacity = dim;
     layer.hidden = dim <= 0;
-    reinterpret_cast<NSView*>(winId()).window.viewsNeedDisplay = YES;
+    appkit_view_of(*this).window.viewsNeedDisplay = YES;
 }
 
 void WebContentView::update_iosurface_layer_background_color()

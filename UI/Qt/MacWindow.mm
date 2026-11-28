@@ -205,9 +205,23 @@ static bool should_start_window_drag_for_gesture(NSEvent* event)
     return true;
 }
 
+NSView* appkit_view_of(QWidget const& widget)
+{
+    if (QGuiApplication::platformName() != "cocoa")
+        return nil;
+    return reinterpret_cast<NSView*>(widget.winId());
+}
+
+NSView* existing_appkit_view_of(QWidget const& widget)
+{
+    if (QGuiApplication::platformName() != "cocoa")
+        return nil;
+    return reinterpret_cast<NSView*>(widget.internalWinId());
+}
+
 static NSPoint widget_position_to_ns_point(QWidget& widget, Gfx::IntPoint position)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view)
         return {};
 
@@ -220,7 +234,7 @@ static NSPoint widget_position_to_ns_point(QWidget& widget, Gfx::IntPoint positi
 
 static Optional<QPointF> widget_point_for_appkit_event(QWidget& widget, NSEvent* event)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view || !event.window)
         return {};
 
@@ -311,7 +325,7 @@ static void follow_mouse_while_inactive(NSEvent* event)
 
     if (event.type == NSEventTypeMouseExited) {
         auto view = s_view_following_mouse_while_inactive;
-        if (!view || event.window != reinterpret_cast<NSView*>(view->winId()).window)
+        if (!view || event.window != appkit_view_of(*view).window)
             return;
         s_view_following_mouse_while_inactive = nullptr;
         QEvent leave_event { QEvent::Leave };
@@ -465,10 +479,7 @@ void install_appkit_event_capture()
 
 static NSWindow* appkit_window_for(QWidget& widget)
 {
-    if (QGuiApplication::platformName() != "cocoa")
-        return nil;
-    auto* view = reinterpret_cast<NSView*>(widget.internalWinId());
-    return view.window;
+    return existing_appkit_view_of(widget).window;
 }
 
 // A popup is a window of its own, placed by what it hangs from when it opens. Dragging that window by its title bar
@@ -545,7 +556,7 @@ static NSScreen* appkit_screen_of_window(QWidget& widget)
     NSScreen* screen = nil;
     // winId() would create the native window, so only a window that already has one is asked for its screen.
     if (auto* window_widget = widget.window(); window_widget && window_widget->windowHandle()) {
-        if (auto* view = reinterpret_cast<NSView*>(window_widget->winId()))
+        if (auto* view = appkit_view_of(*window_widget))
             screen = view.window.screen;
     }
     if (screen == nil)
@@ -573,7 +584,7 @@ Optional<u64> appkit_display_id_for_window(QWidget& widget)
 
 void hide_appkit_window_title(QWidget& widget)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view)
         return;
 
@@ -586,7 +597,7 @@ void hide_appkit_window_title(QWidget& widget)
 
 void make_appkit_window_resizable(QWidget& widget)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view || !view.window)
         return;
     view.window.styleMask |= NSWindowStyleMaskResizable;
@@ -594,7 +605,7 @@ void make_appkit_window_resizable(QWidget& widget)
 
 void keep_appkit_window_visible_while_inactive(QWidget& widget)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view || !view.window)
         return;
     view.window.hidesOnDeactivate = NO;
@@ -604,7 +615,7 @@ void disable_appkit_window_animations(QWidget& widget)
 {
     if (QGuiApplication::platformName() != "cocoa")
         return;
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view || !view.window)
         return;
     view.window.animationBehavior = NSWindowAnimationBehaviorNone;
@@ -626,7 +637,7 @@ void ensure_appkit_window_is_exposed(QWidget& widget)
 
 void set_appkit_window_content_aspect_ratio(QWidget& widget, Gfx::IntSize aspect_ratio)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view || !view.window)
         return;
     view.window.contentAspectRatio = NSMakeSize(aspect_ratio.width(), aspect_ratio.height());
@@ -636,7 +647,7 @@ static char s_window_control_offset_observer_key;
 
 void offset_appkit_window_controls(QWidget& widget, int x_offset, int y_offset)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view)
         return;
 
@@ -653,7 +664,7 @@ void offset_appkit_window_controls(QWidget& widget, int x_offset, int y_offset)
 
 void reapply_appkit_window_control_offsets(QWidget& widget)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.internalWinId());
+    auto* view = existing_appkit_view_of(widget);
     if (!view || !view.window)
         return;
 
@@ -667,7 +678,7 @@ bool start_appkit_window_drag(QWidget& widget)
     if (!window_widget)
         return false;
 
-    auto* view = reinterpret_cast<NSView*>(window_widget->winId());
+    auto* view = appkit_view_of(*window_widget);
     if (!view)
         return false;
 
@@ -692,7 +703,7 @@ Qt::DropAction execute_appkit_tab_drag(QWidget& widget, QDrag& drag)
     if (QGuiApplication::platformName() != "cocoa")
         return drag.exec(Qt::MoveAction, Qt::MoveAction);
 
-    auto* view = reinterpret_cast<NSView*>(widget.window()->winId());
+    auto* view = appkit_view_of(*widget.window());
     auto* window = view.window;
     if (!window)
         return drag.exec(Qt::MoveAction, Qt::MoveAction);
@@ -726,7 +737,7 @@ Qt::DropAction execute_appkit_tab_drag(QWidget& widget, QDrag& drag)
 
 void show_appkit_dictionary_lookup(QWidget& widget, WebView::DictionaryLookup const& lookup, Gfx::IntPoint position)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     show_dictionary_lookup(view, lookup, widget_position_to_ns_point(widget, position));
 }
 
@@ -855,12 +866,12 @@ void AppKitWindowChromeSnapshots::update()
     window_layer.contents = contents;
     [CATransaction commit];
 
-    reinterpret_cast<NSView*>(m_window.winId()).window.viewsNeedDisplay = YES;
+    appkit_view_of(m_window).window.viewsNeedDisplay = YES;
 }
 
 void round_appkit_view_corners(QWidget& widget, qreal radius, QColor const& border_color)
 {
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view)
         return;
     view.wantsLayer = YES;
@@ -878,7 +889,7 @@ void round_appkit_view_bottom_corners(QWidget& widget, qreal radius)
 {
     if (QGuiApplication::platformName() != "cocoa")
         return;
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view)
         return;
     view.wantsLayer = YES;
@@ -925,7 +936,7 @@ void AppKitViewShadow::follow(QWidget& widget, QMargins const& room, qreal corne
 {
     if (QGuiApplication::platformName() != "cocoa")
         return;
-    auto* surface = reinterpret_cast<NSView*>(widget.winId());
+    auto* surface = appkit_view_of(widget);
     if (!surface || !surface.superview)
         return;
     auto* view = static_cast<NSView*>(m_view);
@@ -993,7 +1004,7 @@ void set_appkit_view_opacity(QWidget& widget, qreal opacity)
 {
     if (QGuiApplication::platformName() != "cocoa")
         return;
-    auto* view = reinterpret_cast<NSView*>(widget.winId());
+    auto* view = appkit_view_of(widget);
     if (!view)
         return;
     view.alphaValue = opacity;
