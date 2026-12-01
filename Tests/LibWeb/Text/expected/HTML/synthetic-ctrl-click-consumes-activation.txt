@@ -1,0 +1,4 @@
+activation after a click without it: false
+activation before the click: true
+activation after the click: false
+has been active: true

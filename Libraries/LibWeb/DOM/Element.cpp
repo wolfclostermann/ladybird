@@ -854,6 +854,11 @@ void Element::open_the_hyperlink_in_a_new_tab(UIEvents::MouseEvent const& mouse_
     if (is_html_anchor_element() || is_html_area_element() || is_svg_a_element() || is_mathml_anchor_element())
         target = get_an_elements_target();
     auto navigation = HTML::prepare_navigation_from_document(document(), url.release_value(), hyperlink_referrer_policy());
+
+    // NB: A script opening a link in a new tab is window.open() by other means, which consumes the activation, so that
+    //     one activation opens one tab. The browser process hears of the consumption as it does for popups.
+    window->consume_user_activation();
+
     document().page().client().page_did_click_link(move(navigation), target.utf16_view().to_utf8_but_should_be_ported_to_utf16().to_byte_string(), modifiers);
 }
 
