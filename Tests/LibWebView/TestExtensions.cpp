@@ -518,7 +518,7 @@ TEST_CASE(unpacked_crx_files_keep_their_extension_id)
 
     auto packages = directory.path().append("Packed"sv).string();
     auto unpacked = MUST(WebView::unpack_extension_package(package.string(), packages));
-    auto extension = MUST(WebView::load_unpacked_extension(unpacked));
+    auto extension = MUST(WebView::load_unpacked_extension(unpacked, WebView::ExtensionLocation::CrxFile));
     EXPECT_EQ(extension.id, tiny_crx_id);
     EXPECT_EQ(LexicalPath { unpacked }.basename(), tiny_crx_id);
 
@@ -545,12 +545,36 @@ TEST_CASE(zip_files_are_unpacked)
 
     auto packages = directory.path().append("Packed"sv).string();
     auto unpacked = MUST(WebView::unpack_extension_package(package.string(), packages));
-    auto extension = MUST(WebView::load_unpacked_extension(unpacked));
+    auto extension = MUST(WebView::load_unpacked_extension(unpacked, WebView::ExtensionLocation::ZipFile));
     EXPECT_EQ(extension.name, "Zipped"sv);
+    EXPECT_EQ(extension.id, LexicalPath { unpacked }.basename());
     EXPECT_EQ(contents_of(LexicalPath { unpacked }.append("scripts/cs.js"sv)), "console.log(1);"sv);
+}
 
-    // The same archive keeps its ID when installed again.
-    EXPECT_EQ(MUST(WebView::load_unpacked_extension(MUST(WebView::unpack_extension_package(package.string(), packages)))).id, extension.id);
+// A .zip archive proves nothing of who made it. Each one installed is a new extension, even one saved where another was,
+// and a key in its manifest claims nothing: neither another extension's ID, nor, through runtime.getManifest(), a key.
+TEST_CASE(zip_files_get_a_new_id_each_time_and_lose_their_key)
+{
+    Test::TemporaryDirectory directory { "TestExtensions"sv };
+    auto crx = MUST(WebView::read_crx({ tiny_crx, sizeof(tiny_crx) }));
+    auto manifest = ByteString::formatted(R"({{ "manifest_version": 3, "name": "Zipped", "version": "2", "key": "{}" }})", MUST(encode_base64(crx.public_key)));
+    auto package = directory.path().append("ext.zip"sv);
+    auto archive = zip_of({ { "manifest.json"sv, manifest.view() } });
+    write_file(package, archive);
+
+    auto packages = directory.path().append("Packed"sv).string();
+    auto first = MUST(WebView::unpack_extension_package(package.string(), packages));
+    auto second = MUST(WebView::unpack_extension_package(package.string(), packages));
+    EXPECT_NE(first, second);
+
+    for (auto const& unpacked : { first, second }) {
+        auto extension = MUST(WebView::load_unpacked_extension(unpacked, WebView::ExtensionLocation::ZipFile));
+        EXPECT(WebView::is_valid_extension_id(extension.id));
+        EXPECT_NE(extension.id, tiny_crx_id);
+        EXPECT(!extension.manifest.has("key"sv));
+        EXPECT(!contents_of(LexicalPath { unpacked }.append("manifest.json"sv)).contains("key"sv));
+    }
+    EXPECT_NE(LexicalPath { first }.basename(), LexicalPath { second }.basename());
 }
 
 TEST_CASE(zip_files_of_an_extension_folder_are_unpacked_without_the_folder)
@@ -606,16 +630,34 @@ TEST_CASE(damaged_packages_are_refused)
     EXPECT_EQ(entries, 0u);
 }
 
-TEST_CASE(manifest_keys_give_the_extension_id)
+// An ID is a capability: other extensions, web pages and native hosts trust messages from it, and the browser keeps what
+// the extension stored and the permissions it was granted under it. So only a developer's own --load-extension takes it
+// from the manifest's key, as Chromium does. A folder the user installs takes it from its path, and a package the browser
+// unpacked from the name of its folder.
+TEST_CASE(manifest_keys_give_the_extension_id_only_on_the_command_line)
 {
     Test::TemporaryDirectory directory { "TestExtensions"sv };
+    auto root = MUST(FileSystem::real_path(directory.path().string()));
     auto crx = MUST(WebView::read_crx({ tiny_crx, sizeof(tiny_crx) }));
     auto manifest = ByteString::formatted(R"({{ "manifest_version": 3, "name": "Keyed", "version": "1", "key": "{}" }})", MUST(encode_base64(crx.public_key)));
     write_file(directory.path().append("manifest.json"sv), manifest.bytes());
-    EXPECT_EQ(MUST(WebView::load_unpacked_extension(directory.path().string())).id, tiny_crx_id);
+
+    EXPECT_EQ(MUST(WebView::load_unpacked_extension(root, WebView::ExtensionLocation::CommandLine)).id, tiny_crx_id);
+    EXPECT_EQ(MUST(WebView::load_unpacked_extension(root, WebView::ExtensionLocation::Unpacked)).id, WebView::extension_id_for_public_key(root.bytes()));
+
+    // A package's folder is named after its ID, whatever the manifest's key says.
+    auto other_id = WebView::extension_id_for_public_key("someone else"sv.bytes());
+    auto package = LexicalPath::join(root, other_id).string();
+    MUST(Core::System::mkdir(package, 0700));
+    write_file(LexicalPath { package }.append("manifest.json"sv), manifest.bytes());
+    for (auto location : { WebView::ExtensionLocation::WebStore, WebView::ExtensionLocation::CrxFile, WebView::ExtensionLocation::ZipFile })
+        EXPECT_EQ(MUST(WebView::load_unpacked_extension(package, location)).id, other_id);
+    EXPECT_EQ(MUST(WebView::load_unpacked_extension(package, WebView::ExtensionLocation::ZipFile, MUST(String::from_utf8(tiny_crx_id)))).id, tiny_crx_id);
+    // And a folder that isn't named after one is no package.
+    EXPECT(WebView::load_unpacked_extension(root, WebView::ExtensionLocation::WebStore).is_error());
 
     write_file(directory.path().append("manifest.json"sv), R"({ "manifest_version": 3, "name": "Keyed", "version": "1", "key": "%%%" })"sv.bytes());
-    EXPECT(WebView::load_unpacked_extension(directory.path().string()).is_error());
+    EXPECT(WebView::load_unpacked_extension(root, WebView::ExtensionLocation::CommandLine).is_error());
 }
 
 // An exclude_matches pattern that does not parse would exclude nothing, so the content script would run where the
@@ -786,8 +828,6 @@ TEST_CASE(extensions_json_of_the_first_format_is_migrated)
     auto id_for = [](StringView bytes) { return WebView::extension_id_for_public_key(bytes.bytes()); };
     auto store_id = id_for("store"sv);
     auto crx_id = id_for("crx"sv);
-    auto impostor_id = id_for("someone else's"sv);
-    auto unpacked_id = id_for("unpacked"sv);
     auto command_line_id = id_for("command line"sv);
     auto zip_folder = id_for("the path of a .zip file"sv);
 
@@ -805,7 +845,10 @@ TEST_CASE(extensions_json_of_the_first_format_is_migrated)
     // A .zip file's folder is named after the archive's path, so a key in it proves nothing.
     auto zip = make_folder(LexicalPath::join(packages, zip_folder).string(), "someone else's"sv, "https://clients2.google.com/service/update2/crx"sv);
     auto unpacked = make_folder(LexicalPath::join(root, "unpacked"sv).string(), "unpacked"sv);
-    auto duplicate = make_folder(LexicalPath::join(root, "duplicate"sv).string(), "unpacked"sv);
+    // A folder the user installed has the ID of its path, whatever its key says, so a second path to it holds that ID.
+    auto unpacked_id = WebView::extension_id_for_public_key(unpacked.bytes());
+    auto duplicate = LexicalPath::join(root, "duplicate"sv).string();
+    MUST(Core::System::symlink(unpacked, duplicate));
     auto broken = LexicalPath::join(root, "broken"sv).string();
 
     auto first_format = MUST(JsonParser::parse(ByteString::formatted(R"({{
@@ -822,21 +865,19 @@ TEST_CASE(extensions_json_of_the_first_format_is_migrated)
         unpacked_id, command_line_id))).as_object();
     EXPECT(WebView::is_first_extensions_state_format(first_format));
 
-    // As the browser loads a folder: one where it unpacks packages is named after the ID unless a key says otherwise.
+    // As the browser loads a folder: one where it unpacks packages is named after its ID.
     auto load = [&](ByteString const& path) -> ErrorOr<WebView::LoadedExtension> {
         auto real_path = TRY(FileSystem::real_path(path));
-        Optional<String> id_without_key;
-        if (LexicalPath { real_path }.parent().string() == packages)
-            id_without_key = MUST(String::from_byte_string(LexicalPath::basename(real_path)));
-        return WebView::load_unpacked_extension(real_path, id_without_key);
+        auto is_package = LexicalPath { real_path }.parent().string() == packages;
+        return WebView::load_unpacked_extension(real_path, is_package ? WebView::ExtensionLocation::ZipFile : WebView::ExtensionLocation::Unpacked);
     };
     auto state = WebView::migrate_extensions_state(first_format, packages, move(load));
 
     auto install_of = [&](StringView id) { return state.extensions.get(id).value().install; };
-    EXPECT_EQ(state.extensions.keys(), (Vector<String> { store_id, crx_id, impostor_id, unpacked_id, command_line_id }));
+    EXPECT_EQ(state.extensions.keys(), (Vector<String> { store_id, crx_id, zip_folder, unpacked_id, command_line_id }));
     EXPECT(install_of(store_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::WebStore, store, "1.2"_string });
     EXPECT(install_of(crx_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::CrxFile, crx, "1.2"_string });
-    EXPECT(install_of(impostor_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::ZipFile, zip, "1.2"_string });
+    EXPECT(install_of(zip_folder) == WebView::ExtensionInstall { WebView::ExtensionLocation::ZipFile, zip, "1.2"_string });
     EXPECT(install_of(unpacked_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::Unpacked, unpacked, "1.2"_string });
     EXPECT(!install_of(command_line_id).has_value());
 
@@ -877,6 +918,49 @@ TEST_CASE(extensions_json_of_the_first_format_is_migrated)
     auto with_command_line = MUST(JsonParser::parse(ByteString::formatted(R"({{ "schema": 2, "extensions": {{
         "{}": {{ "location": "command-line", "directory": "{}", "version": "1" }} }} }})", unpacked_id, unpacked))).as_object();
     EXPECT(!WebView::ExtensionsState::from_json(with_command_line).extensions.get(unpacked_id)->install.has_value());
+}
+
+// Records written while IDs came from manifests' keys move to the IDs their folders give them now. The user's choices go
+// along, but not the permissions granted to whatever held the old ID.
+TEST_CASE(extension_records_move_to_the_ids_of_their_folders)
+{
+    auto id_for = [](StringView bytes) { return WebView::extension_id_for_public_key(bytes.bytes()); };
+    auto store_id = id_for("store"sv);
+    auto zip_folder = id_for("zip folder"sv);
+    auto keyed_id = id_for("a key"sv);
+    auto other_keyed_id = id_for("another key"sv);
+    auto taken_id = id_for("taken"sv);
+    auto unpacked = ByteString { "/home/me/unpacked"sv };
+    auto unpacked_id = WebView::extension_id_for_public_key(unpacked.bytes());
+
+    WebView::ExtensionsState state;
+    state.record_for(store_id).install = WebView::ExtensionInstall { WebView::ExtensionLocation::WebStore, ByteString::formatted("/Packed/{}", store_id), "1"_string };
+    auto& zip = state.record_for(keyed_id);
+    zip.install = WebView::ExtensionInstall { WebView::ExtensionLocation::ZipFile, ByteString::formatted("/Packed/{}", zip_folder), "1"_string };
+    zip.settings.enabled = false;
+    zip.granted.permissions.append("history"_string);
+    zip.shortcuts.set("go"_string, "Alt+Shift+G"_string);
+    state.record_for(other_keyed_id).install = WebView::ExtensionInstall { WebView::ExtensionLocation::Unpacked, unpacked, "1"_string };
+    // A folder whose ID another record holds stays where it is, and then fails to load.
+    state.record_for(taken_id).install = WebView::ExtensionInstall { WebView::ExtensionLocation::ZipFile, ByteString::formatted("/Packed/{}", store_id), "1"_string };
+    state.pinned = { keyed_id, store_id };
+
+    auto moves = state.give_records_the_ids_of_their_folders();
+    EXPECT_EQ(moves.size(), 2u);
+    EXPECT_EQ(moves[0].from, keyed_id);
+    EXPECT_EQ(moves[0].to, zip_folder);
+    EXPECT_EQ(moves[1].from, other_keyed_id);
+    EXPECT_EQ(moves[1].to, unpacked_id);
+    EXPECT_EQ(state.extensions.keys(), (Vector<String> { store_id, zip_folder, unpacked_id, taken_id }));
+
+    auto const& moved = state.extensions.get(zip_folder).value();
+    EXPECT(!moved.settings.enabled);
+    EXPECT(moved.granted.permissions.is_empty());
+    EXPECT_EQ(moved.shortcuts.get("go"sv), "Alt+Shift+G"_string);
+    EXPECT_EQ(state.pinned, (Vector<String> { zip_folder, store_id }));
+
+    // Done once, there is nothing more to move.
+    EXPECT(state.give_records_the_ids_of_their_folders().is_empty());
 }
 
 TEST_CASE(manifests_name_required_and_optional_permissions)

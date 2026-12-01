@@ -49,6 +49,12 @@ struct ExtensionRecord {
     HashMap<String, String> shortcuts;
 };
 
+// An extension whose record was moved to another ID.
+struct ExtensionRecordMove {
+    String from;
+    String to;
+};
+
 struct WEBVIEW_API ExtensionsState {
     static constexpr i64 schema = 2;
 
@@ -67,7 +73,16 @@ struct WEBVIEW_API ExtensionsState {
     // The ID of the extension installed from a directory, if one is.
     Optional<String> id_installed_from(ByteString const& directory) const;
     ExtensionShortcutChoices shortcut_choices() const;
+
+    // Moves each record whose folder now gives its extension another ID to that ID, as the IDs of extensions came from
+    // their manifests' keys before they came from where their folders are. The user's choices go with it, except for
+    // the permissions they granted. What the extension stored stays with the ID it had.
+    Vector<ExtensionRecordMove> give_records_the_ids_of_their_folders();
 };
+
+// The ID that the folder of an installed extension gives it: for a package the browser unpacked, the folder's name, and
+// for a folder the user installed, the digest of its path.
+WEBVIEW_API String extension_id_of_installed_folder(ExtensionInstall const&);
 
 // Whether extensions.json is in the first format, which listed the folders to load and kept what the user chose in
 // lists by ID, so does not say where each extension came from.

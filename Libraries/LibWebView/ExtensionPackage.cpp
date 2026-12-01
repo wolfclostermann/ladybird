@@ -10,6 +10,7 @@
 #include <AK/JsonParser.h>
 #include <AK/LexicalPath.h>
 #include <AK/MemoryStream.h>
+#include <AK/Random.h>
 #include <AK/StringBuilder.h>
 #include <LibCompress/Deflate.h>
 #include <LibCore/Directory.h>
@@ -407,8 +408,9 @@ ErrorOr<void> extract_zip(ReadonlyBytes archive, StringView directory)
     return {};
 }
 
-// Writes the key into the unpacked manifest, as Chromium does, so that the folder loads with the packed extension's ID.
-static ErrorOr<void> write_key_into_manifest(StringView directory, ReadonlyBytes public_key)
+// Writes the key of a signed package into the unpacked manifest, as Chromium does, or takes the key a .zip archive's
+// manifest names out of it, which proves nothing there, so that runtime.getManifest() does not claim it either.
+static ErrorOr<void> set_key_of_manifest(StringView directory, Optional<ReadonlyBytes> public_key)
 {
     auto manifest_path = LexicalPath::join(directory, "manifest.json"sv).string();
     auto manifest_file = TRY(Core::File::open(manifest_path, Core::File::OpenMode::Read));
@@ -417,11 +419,23 @@ static ErrorOr<void> write_key_into_manifest(StringView directory, ReadonlyBytes
     if (!manifest.is_object())
         return Error::from_string_literal("manifest.json is not a JSON object");
 
-    manifest.as_object().set("key"sv, TRY(encode_base64(public_key)));
+    if (public_key.has_value())
+        manifest.as_object().set("key"sv, TRY(encode_base64(*public_key)));
+    else if (!manifest.as_object().remove("key"sv))
+        return {};
     auto serialized = manifest.serialized();
     auto output = TRY(Core::File::open(manifest_path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
     TRY(output->write_until_depleted(serialized.bytes()));
     return {};
+}
+
+// A .zip archive proves nothing of who made it, so each one installed is a new extension, with an ID of its own that
+// nothing else can claim: not its path, which another archive can be saved at, nor a key in its manifest.
+static String new_zip_extension_id()
+{
+    u8 random_bytes[32];
+    fill_with_random({ random_bytes, sizeof(random_bytes) });
+    return extension_id_for_public_key({ random_bytes, sizeof(random_bytes) });
 }
 
 ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView packages_directory)
@@ -441,9 +455,7 @@ ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView
         archive = crx->archive;
         folder_name = extension_id_for_public_key(crx->public_key);
     } else if (contents.bytes().starts_with("PK"sv.bytes())) {
-        // A zip archive has no key, so its folder's name, which the browser takes as its ID, derives from the
-        // archive's path, which installing the same archive again keeps.
-        folder_name = extension_id_for_public_key(real_package_path.bytes());
+        folder_name = new_zip_extension_id();
     } else {
         return Error::from_string_literal("Not a .crx or .zip file");
     }
@@ -461,10 +473,9 @@ ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView
     auto unpack = [&]() -> ErrorOr<void> {
         TRY(Core::System::mkdir(staging, 0755));
         TRY(extract_zip(archive, staging));
-        if (crx.has_value())
-            TRY(write_key_into_manifest(staging, crx->public_key));
+        TRY(set_key_of_manifest(staging, crx.has_value() ? Optional<ReadonlyBytes> { crx->public_key } : Optional<ReadonlyBytes> {}));
         // What was unpacked before is replaced only by files that load as an extension.
-        (void)TRY(load_unpacked_extension(staging, {}, crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile));
+        (void)TRY(load_unpacked_extension(staging, crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile, folder_name));
         return {};
     };
     if (auto result = unpack(); result.is_error()) {

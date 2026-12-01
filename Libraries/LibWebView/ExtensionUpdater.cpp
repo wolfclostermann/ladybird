@@ -645,7 +645,7 @@ void ExtensionUpdater::did_download_update(Candidate const& candidate, String co
             (void)FileSystem::remove(download_path, FileSystem::RecursionMode::Disallowed);
             return unpacked.release_error();
         }
-        auto update = load_unpacked_extension(unpacked.value(), {}, ExtensionLocation::CrxFile);
+        auto update = load_unpacked_extension(unpacked.value(), ExtensionLocation::CrxFile);
         if (update.is_error() || update.value().id != candidate.id || compare_extension_versions(update.value().version, candidate.version) <= 0) {
             (void)FileSystem::remove(download_path, FileSystem::RecursionMode::Disallowed);
             return Error::from_string_literal("The update is not a newer version of the extension");

@@ -626,6 +626,7 @@ private:
     // Records the version an installed extension has now, as it was loaded again from its folder.
     void note_loaded_version(LoadedExtension const&);
     void save_extensions_state();
+    void give_extension_records_the_ids_of_their_folders();
     ByteString content_blocker_list_path(StringView identifier) const;
     ErrorOr<void> save_content_blocker_list(ByteString const& path, ReadonlyBytes);
     enum class ContentBlockerListUpdateTrigger {

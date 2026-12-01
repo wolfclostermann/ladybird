@@ -965,15 +965,13 @@ bool Application::is_unpacked_extension_package(ByteString const& directory) con
 
 ErrorOr<LoadedExtension> Application::load_extension_from(StringView path, Optional<ExtensionLocation> location) const
 {
-    // A packed extension's folder is named after its ID. A .crx file's manifest has the key that gives that ID; a .zip
-    // archive's has none, so the folder's name is taken as the ID.
+    // A packed extension's folder is named after its ID.
     auto directory = TRY(FileSystem::real_path(path));
-    Optional<String> id_without_key;
     auto is_package = is_unpacked_extension_package(directory);
-    if (is_package)
-        id_without_key = MUST(String::from_byte_string(LexicalPath::basename(directory)));
+    if (location.has_value() && is_package_location(*location) != is_package)
+        return Error::from_string_literal("The folder is not where extensions of its kind are");
     // NB: Until its files tell where it came from, only whether the browser unpacked them matters.
-    auto extension = TRY(load_unpacked_extension(directory, id_without_key, location.value_or(is_package ? ExtensionLocation::ZipFile : ExtensionLocation::Unpacked)));
+    auto extension = TRY(load_unpacked_extension(directory, location.value_or(is_package ? ExtensionLocation::ZipFile : ExtensionLocation::Unpacked)));
     extension.location = location.has_value() ? *location : infer_extension_location(extension, extension_packages_path());
     localize_extension(extension, settings().languages());
 
@@ -1057,6 +1055,7 @@ void Application::load_extensions_state()
     }
     if (!is_first_extensions_state_format(state.value())) {
         m_extensions_state = ExtensionsState::from_json(state.value());
+        give_extension_records_the_ids_of_their_folders();
         return;
     }
 
@@ -1077,6 +1076,22 @@ void Application::load_extensions_state()
         return load_extension_from(directory);
     });
     save_extensions_state();
+}
+
+void Application::give_extension_records_the_ids_of_their_folders()
+{
+    // NB: An extension's ID came from its manifest's key, if it had one, until it came from where its folder is. What it
+    //     stored under the ID it had is left where it is, as nothing can tell whether that ID was its own.
+    auto moves = m_extensions_state.give_records_the_ids_of_their_folders();
+    for (auto const& [from, to] : moves) {
+        auto storage = LexicalPath::join(profile().paths().data, "Extensions"sv, from).string();
+        if (FileSystem::exists(storage))
+            warnln("Extension {} now has the ID {}, which its folder gives it. What it stored is left in {}", from, to, storage);
+        else
+            warnln("Extension {} now has the ID {}, which its folder gives it", from, to);
+    }
+    if (!moves.is_empty())
+        save_extensions_state();
 }
 
 ErrorOr<LoadedExtension> Application::load_unrecorded_folder(ByteString const& directory)

@@ -67,21 +67,35 @@ String strip_json_comments(StringView json)
 }
 
 // https://chromium.googlesource.com/chromium/src/+/main/components/crx_file/id_util.cc
-// An ID is the first 16 bytes of a SHA-256 digest, written with the letters a to p for the hex digits 0 to f. It is
-// the digest of the manifest's "key" (a developer's public key, in base64) if it has one, else of the directory's path,
-// unless the caller knows the ID another way.
-static ErrorOr<String> extension_id_for(JsonObject const& manifest, StringView directory, Optional<String> const& id_without_key)
+// An ID is the first 16 bytes of a SHA-256 digest, written with the letters a to p for the hex digits 0 to f.
+bool is_valid_extension_id(StringView id)
 {
-    if (auto key = manifest.get("key"sv); key.has_value()) {
-        if (!key->is_string())
-            return Error::from_string_literal("manifest.json has a \"key\" that is not a string");
-        auto public_key = decode_base64(key->as_string());
-        if (public_key.is_error() || public_key.value().is_empty())
-            return Error::from_string_literal("manifest.json has a \"key\" that is not valid base64");
-        return extension_id_for_public_key(public_key.value());
+    return id.length() == 32 && all_of(id, [](char c) { return c >= 'a' && c <= 'p'; });
+}
+
+// An extension's ID says who it is, so it comes only from something that proves it: for a package the browser unpacked,
+// the folder it unpacked it into, which it named after the ID the package's signature proved or gave it afresh; for a
+// folder the user installed, the folder's path. Only a folder that --load-extension names, as a developer does, takes
+// its ID from the manifest's "key" (a developer's public key, in base64), as in Chromium, which keeps an extension's ID
+// the same wherever its developer keeps its files.
+static ErrorOr<String> extension_id_for(JsonObject const& manifest, StringView directory, ExtensionLocation location, Optional<String> const& package_id)
+{
+    if (is_package_location(location)) {
+        auto id = package_id.has_value() ? *package_id : TRY(String::from_byte_string(LexicalPath::basename(directory)));
+        if (!is_valid_extension_id(id))
+            return Error::from_string_literal("The folder of a packed extension is not named after an extension ID");
+        return id;
     }
-    if (id_without_key.has_value())
-        return *id_without_key;
+    if (location == ExtensionLocation::CommandLine) {
+        if (auto key = manifest.get("key"sv); key.has_value()) {
+            if (!key->is_string())
+                return Error::from_string_literal("manifest.json has a \"key\" that is not a string");
+            auto public_key = decode_base64(key->as_string());
+            if (public_key.is_error() || public_key.value().is_empty())
+                return Error::from_string_literal("manifest.json has a \"key\" that is not valid base64");
+            return extension_id_for_public_key(public_key.value());
+        }
+    }
     return extension_id_for_public_key(directory.bytes());
 }
 
@@ -231,7 +245,7 @@ bool is_valid_extension_version(StringView version)
     });
 }
 
-ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key, ExtensionLocation location)
+ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, ExtensionLocation location, Optional<String> const& package_id)
 {
     LoadedExtension extension;
     extension.directory = TRY(FileSystem::real_path(directory_path));
@@ -256,7 +270,7 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
         return Error::from_string_literal("manifest.json has no valid version");
     }
 
-    extension.id = TRY(extension_id_for(manifest, directory, id_without_key));
+    extension.id = TRY(extension_id_for(manifest, directory, location, package_id));
     extension.name = manifest.get_string("name"sv).value_or(extension.id);
     extension.version = version.release_value();
     extension.manifest = manifest;

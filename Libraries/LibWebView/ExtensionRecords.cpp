@@ -158,6 +158,53 @@ ExtensionShortcutChoices ExtensionsState::shortcut_choices() const
     return choices;
 }
 
+String extension_id_of_installed_folder(ExtensionInstall const& install)
+{
+    if (is_package_location(install.location))
+        return MUST(String::from_byte_string(LexicalPath::basename(install.directory)));
+    return extension_id_for_public_key(install.directory.bytes());
+}
+
+Vector<ExtensionRecordMove> ExtensionsState::give_records_the_ids_of_their_folders()
+{
+    Vector<ExtensionRecordMove> moves;
+    for (auto const& [id, record] : extensions) {
+        if (!record.install.has_value())
+            continue;
+        auto folder_id = extension_id_of_installed_folder(*record.install);
+        if (folder_id == id)
+            continue;
+        // NB: An ID that another record holds stays with it, and the folder fails to load as one that holds another
+        //     extension now.
+        if (extensions.contains(folder_id) || any_of(moves, [&](auto const& record_move) { return record_move.to == folder_id; })) {
+            dbgln("Extensions: {} in {} would be {}, which another extension holds", id, record.install->directory, folder_id);
+            continue;
+        }
+        moves.append({ id, move(folder_id) });
+    }
+    if (moves.is_empty())
+        return moves;
+
+    OrderedHashMap<String, ExtensionRecord> moved;
+    for (auto& [id, record] : extensions) {
+        auto move_of = moves.find_if([&](auto const& record_move) { return record_move.from == id; });
+        if (move_of.is_end()) {
+            moved.set(id, move(record));
+            continue;
+        }
+        // NB: The permissions the user granted were granted to whatever held the ID, which need not have been this
+        //     folder's extension, so they are not taken along.
+        record.granted = {};
+        moved.set(move_of->to, move(record));
+        for (auto& pinned_id : pinned) {
+            if (pinned_id == move_of->from)
+                pinned_id = move_of->to;
+        }
+    }
+    extensions = move(moved);
+    return moves;
+}
+
 bool is_first_extensions_state_format(JsonObject const& json)
 {
     return !json.has("schema"sv) && !json.is_empty();
