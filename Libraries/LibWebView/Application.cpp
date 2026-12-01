@@ -765,12 +765,8 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
 
     // NB: An update that waited is installed only over a signed package that was installed, so the records come first.
     load_extensions_state();
-    m_extensions_updated_at_startup = ExtensionUpdater::install_waiting_updates(extension_packages_path(), [&](StringView id) {
-        auto record = m_extensions_state.extensions.get(id);
-        if (!record.has_value() || !record->install.has_value())
-            return false;
-        auto location = record->install->location;
-        return location == ExtensionLocation::WebStore || location == ExtensionLocation::CrxFile;
+    ExtensionUpdater::install_waiting_updates([&](String const& id, ByteString const& path) {
+        return put_extension_update_in_place(id, path, {}, {});
     });
     load_extensions();
     m_extension_updater = make<ExtensionUpdater>(move(m_extension_web_store_url));
@@ -1208,15 +1204,12 @@ void Application::load_extensions()
         add(extension.release_value());
     }
 
-    // Then the installed extensions, each from the folder its record names, as an update if one was installed into it
-    // as the browser started.
-    auto updated = move(m_extensions_updated_at_startup);
+    // Then the installed extensions, each from the folder its record names.
     auto state_changed = false;
     for (auto& [id, record] : m_extensions_state.extensions) {
         if (!record.install.has_value())
             continue;
-        auto request = updated.contains_slow(id) ? InstallRequest::Update : InstallRequest::Reload;
-        auto extension = load_installed_extension(id, request);
+        auto extension = load_installed_extension(id, InstallRequest::Reload);
         if (extension.is_error()) {
             did_not_load(record.install->directory, extension.release_error());
             continue;
@@ -1389,17 +1382,49 @@ ErrorOr<void> Application::install_extension_package(StringView path, Optional<E
     return add_installed_extension(move(installed));
 }
 
-ErrorOr<void> Application::install_extension_update(StringView id, StringView crx_path)
+ErrorOr<void> Application::put_extension_update_in_place(StringView id, StringView crx_path, Optional<String> expected_version, Optional<ReadonlyBytes> expected_sha256)
 {
-    auto const* installed = installed_extension_with_id(id);
-    if (!installed || !is_unpacked_extension_package(installed->directory))
-        return Error::from_string_literal("No such packed extension");
+    ScopeGuard remove_file = [&] { (void)FileSystem::remove(crx_path, FileSystem::RecursionMode::Disallowed); };
 
-    // The new files replace the old only once they load as an extension.
-    auto unpacked = unpack_extension_package(crx_path, extension_packages_path());
-    (void)FileSystem::remove(crx_path, FileSystem::RecursionMode::Disallowed);
-    TRY(unpacked);
+    ByteString directory;
+    ExtensionLocation location;
+    if (auto const* loaded = installed_extension_with_id(id)) {
+        directory = loaded->directory;
+        location = loaded->location;
+    } else if (auto record = m_extensions_state.extensions.get(id); record.has_value() && record->install.has_value()) {
+        directory = record->install->directory;
+        location = record->install->location;
+    } else {
+        return Error::from_string_literal("No such extension");
+    }
+    if (location != ExtensionLocation::WebStore && location != ExtensionLocation::CrxFile)
+        return Error::from_string_literal("Only signed packages are updated");
 
+    // The update is the file that was downloaded, of the extension it is for, and decided on as an update of what is
+    // installed before it takes its place.
+    auto staged = TRY(stage_extension_package(crx_path, extension_packages_path()));
+    ScopeGuard discard_staging = [&] { discard_staged_package(staged); };
+    if (staged.id != id)
+        return Error::from_string_literal("The update is a different extension");
+    if (expected_sha256.has_value() && staged.package_sha256.bytes() != *expected_sha256)
+        return Error::from_string_literal("The update is not the file that was downloaded");
+    auto update = TRY(load_unpacked_extension(staged.staging_directory, location, staged.id));
+    TRY(decide_extension_install({ update, location, staged.destination, move(expected_version) }, InstallRequest::Update));
+    TRY(commit_staged_package(staged));
+
+    if (auto record = m_extensions_state.extensions.get(id); record.has_value() && record->install.has_value()) {
+        record->install->version = update.version;
+        save_extensions_state();
+    }
+    dbgln("Put version {} of extension {} in place", update.version, id);
+    return {};
+}
+
+ErrorOr<void> Application::install_extension_update(StringView id, StringView crx_path, String const& expected_version, ReadonlyBytes expected_sha256)
+{
+    if (!installed_extension_with_id(id))
+        return Error::from_string_literal("No such extension");
+    TRY(put_extension_update_in_place(id, crx_path, expected_version, expected_sha256));
     return replace_installed_extension(TRY(load_installed_extension(id, InstallRequest::Update)));
 }
 

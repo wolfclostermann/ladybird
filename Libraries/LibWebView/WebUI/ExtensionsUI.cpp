@@ -224,6 +224,9 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         JsonObject update;
         update.set("version"sv, pending->version);
         update.set("waitsUntilIdle"sv, pending->waits_until_idle);
+        // NB: As a string, which a JavaScript number could not hold exactly.
+        if (pending->approval_token != 0)
+            update.set("approvalToken"sv, String::number(pending->approval_token));
         JsonArray added;
         for (auto const& permission : pending->added_permissions.permissions) {
             if (auto description = describe_extension_permission(permission); description.has_value())
@@ -395,10 +398,17 @@ void ExtensionsUI::install_from_web_store(JsonValue const& data)
 
 void ExtensionsUI::approve_extension_update(JsonValue const& data)
 {
-    if (!data.is_string())
+    if (!data.is_object())
         return;
-    if (auto result = Application::the().extension_updater().approve_update(data.as_string()); result.is_error())
-        report_failure("update"sv, data.as_string(), result.error());
+    auto id = data.as_object().get_string("id"sv);
+    auto token = data.as_object().get_string("approvalToken"sv);
+    if (!id.has_value() || !token.has_value())
+        return;
+    auto approval_token = token->to_number<u64>();
+    if (!approval_token.has_value())
+        return;
+    if (auto result = Application::the().extension_updater().approve_update(*id, *approval_token); result.is_error())
+        report_failure("update"sv, *id, result.error());
     load_extensions();
 }
 

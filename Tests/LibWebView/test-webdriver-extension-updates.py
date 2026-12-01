@@ -118,6 +118,19 @@ def row_text(session, extension_id):
     return session.run(f"return document.querySelector(`.extension[data-id='{extension_id}']`)?.textContent ?? ''")
 
 
+def version_shown(session, extension_id):
+    session.go("about:extensions")
+    return session.wait_for(
+        f"return document.querySelector(`.extension[data-id='{extension_id}'] .extension-version`)?.textContent ?? ''",
+        lambda shown: shown != "",
+        "the version on about:extensions",
+    )
+
+
+def updates_folder(work):
+    return work / "profile" / "data" / "Extensions" / "Updates"
+
+
 def wait_for_version(session, extension_id, version):
     session.go("about:extensions")
     return session.wait_for(
@@ -192,6 +205,24 @@ def check_updates_while_idle(session, store, owner_key, extension_id, work):
     )
     assert "Read and change your browsing history" in text, text
     assert session.run(f"return document.querySelector(`.extension[data-id='{extension_id}'] .extension-version`).textContent") == "2.0"
+
+    # Only the approval of the download that waits installs it, and only that file.
+    session.run("sendAction('approveExtensionUpdate', { id: arguments[0], approvalToken: '1' })", extension_id)
+    time.sleep(1)
+    assert version_shown(session, extension_id) == "2.0"
+    waiting = updates_folder(work) / f"{extension_id}.crx.needs-approval"
+    waiting.write_bytes(pack_version(work, "3.0", owner_key, ("storage", "history", "tabs")))
+    tests["click_row_button"](session, extension_id, "Update and Allow")
+    time.sleep(1)
+    assert version_shown(session, extension_id) == "2.0"
+    print("PASS: an approval installs only the download it was given for")
+
+    session.click("#check-updates")
+    session.wait_for(
+        f"return document.querySelector(`.extension[data-id='{extension_id}'] .extension-update`)?.textContent ?? ''",
+        lambda text: "asks for more permissions" in text,
+        "the update that asks for more permissions, again",
+    )
     tests["click_row_button"](session, extension_id, "Update and Allow")
     wait_for_version(session, extension_id, "3.0")
     print("PASS: an update that asks for more permissions installs once the user allows it")
@@ -379,6 +410,15 @@ def main():
                 wait_for_version(session, extension_id, "5.0")
                 assert "Version 5.0" not in row_text(session, extension_id)
                 print("PASS: an update that waited is installed when Ladybird starts again")
+
+            # A file left to install at startup is installed only as an update of what is installed.
+            for package in (pack_version(work, "4.0", owner_key), pack_version(work, "9.0", other_key)):
+                updates_folder(work).mkdir(parents=True, exist_ok=True)
+                (updates_folder(work) / f"{extension_id}.crx").write_bytes(package)
+                with browser(webdriver_binary, work, (), store_url, "--extension-background-idle-timeout=0") as session:
+                    assert version_shown(session, extension_id) == "5.0"
+                assert not (updates_folder(work) / f"{extension_id}.crx").exists()
+            print("PASS: an older version or another extension's file left to install at startup is not installed")
 
             # Here the background page stops after 3 seconds of idleness, which the waiting update follows.
             with browser(webdriver_binary, work, (), store_url, "--extension-background-idle-timeout=3") as session:

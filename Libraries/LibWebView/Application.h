@@ -135,8 +135,15 @@ public:
     // Installs a packed extension, a .crx or .zip file, by unpacking it into the profile and loading it from there. It
     // comes from a file, as its contents tell, unless it came from the Web Store.
     ErrorOr<void> install_extension_package(StringView path, Optional<ExtensionLocation> source = {});
-    // Installs a downloaded update of a packed extension, which stays turned on or off as it was.
-    ErrorOr<void> install_extension_update(StringView id, StringView crx_path);
+    // Installs a downloaded update of a packed extension, which stays turned on or off as it was. It must be the file
+    // that was downloaded, and the version its update manifest said.
+    ErrorOr<void> install_extension_update(StringView id, StringView crx_path, String const& expected_version, ReadonlyBytes expected_sha256);
+    // Puts a downloaded update of a signed package in place of its files, if it is a newer version of the extension,
+    // and the version and file expected, if they are, and deletes the file.
+    ErrorOr<void> put_extension_update_in_place(StringView id, StringView crx_path, Optional<String> expected_version, Optional<ReadonlyBytes> expected_sha256);
+    // Decides, as decide_install() does, whether files may become the extension of their ID, against the extension that
+    // holds it: one that is loaded, or else one that is installed but did not load.
+    ErrorOr<InstallDecision> decide_extension_install(StagedExtension const&, InstallRequest) const;
     // An installed extension, whether turned on or off.
     LoadedExtension const* installed_extension_with_id(StringView id) const;
     ExtensionUpdater& extension_updater() { return *m_extension_updater; }
@@ -627,9 +634,6 @@ private:
     ErrorOr<LoadedExtension> load_unrecorded_folder(ByteString const& directory);
     // Records the version an installed extension has now, as it was loaded again from its folder.
     void note_loaded_version(LoadedExtension const&);
-    // Decides, as decide_install() does, whether files may become the extension of their ID, against the extension that
-    // holds it: one that is loaded, or else one that is installed but did not load.
-    ErrorOr<InstallDecision> decide_extension_install(StagedExtension const&, InstallRequest) const;
     // Loads an installed extension, or one --load-extension named, again from its folder, which must still hold it.
     ErrorOr<LoadedExtension> load_installed_extension(StringView id, InstallRequest) const;
     // Adds an extension that was installed afresh, and turns it on.
@@ -794,8 +798,6 @@ private:
     };
     Vector<ByteString> m_explicit_content_blocker_list_paths;
     Vector<ByteString> m_extension_paths;
-    // The extensions whose updates were installed as the browser started, which are loaded as updates.
-    Vector<String> m_extensions_updated_at_startup;
     Vector<LoadedExtension> m_extensions;
     Vector<LoadedExtension> m_disabled_extensions;
     Vector<ExtensionLoadError> m_extension_load_errors;
