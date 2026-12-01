@@ -18,6 +18,7 @@
 #include <AK/Vector.h>
 #include <LibIPC/File.h>
 #include <LibURL/Forward.h>
+#include <LibWebCommon/Extensions/InjectionPolicy.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
 #include <LibWebView/Export.h>
 
@@ -153,6 +154,9 @@ enum class HostAccess : u8 {
 // Whether an extension may access a URL: its own, or one its host permissions match.
 // https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions#host-permissions
 WEBVIEW_API bool extension_has_host_access(LoadedExtension const&, URL::URL const&, HostAccess);
+
+// The hosts an extension may reach, as the WebContent process has them too.
+WEBVIEW_API Web::Extensions::ExtensionAccess extension_access_of(LoadedExtension const&);
 // Whether an extension may see the URL and title of a tab that shows a URL: with the "tabs" permission or host access.
 WEBVIEW_API bool extension_may_see_tab_with_url(LoadedExtension const&, URL::URL const&);
 // Whether a web page may load the file at the path, relative to the extension's root. Manifest V3 names the sites and

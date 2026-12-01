@@ -594,19 +594,14 @@ String describe_extension_origin(StringView origin)
     return MUST(String::formatted("Read and change your data on {}", host));
 }
 
+Web::Extensions::ExtensionAccess extension_access_of(LoadedExtension const& extension)
+{
+    return Web::Extensions::ExtensionAccess::from(extension.id, extension.manifest, extension.granted_origins);
+}
+
 bool extension_has_host_access(LoadedExtension const& extension, URL::URL const& url, HostAccess access)
 {
-    if (url.scheme() == "chrome-extension"sv && url.serialized_host() == extension.id)
-        return true;
-
-    // Manifest V3 names hosts in host_permissions, and Manifest V2 among its permissions.
-    Vector<String> patterns = strings_of(extension.manifest, "host_permissions"sv);
-    for (auto& permission : strings_of(extension.manifest, "permissions"sv)) {
-        if (Web::Extensions::looks_like_match_pattern(permission))
-            patterns.append(move(permission));
-    }
-    patterns.extend(extension.granted_origins);
-    if (Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::HostPermission).matches(url))
+    if (extension_access_of(extension).has_host_access(url))
         return true;
 
     if (access == HostAccess::IncludingContentScripts) {

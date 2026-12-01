@@ -6,6 +6,7 @@ set(SOURCES
     CSS/StyleSheetIdentifier.cpp
     CSS/SystemColor.cpp
     Extensions/DocumentTarget.cpp
+    Extensions/InjectionPolicy.cpp
     Extensions/MatchPattern.cpp
     Extensions/WebAccessibleResources.cpp
     Fetch/Infrastructure/DataURL.cpp

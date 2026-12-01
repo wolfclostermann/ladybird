@@ -700,6 +700,9 @@ static void install_import_scripts(JS::Realm& realm, String const& extension_id)
 
 GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::Realm& realm, Extension const& extension, Type type)
 {
+    // NB: realm_for_extension_code() refuses documents restricted for injection before a content script's world is made.
+    VERIFY(type != Type::ContentScript || !is_restricted_for_injection(injection_target_for(document), extension.id));
+
     auto& vm = realm.vm();
     auto context = vm.heap().allocate<ExtensionContext>(extension.id, type, realm);
 
