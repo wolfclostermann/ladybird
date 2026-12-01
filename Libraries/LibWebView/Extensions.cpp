@@ -736,17 +736,35 @@ Optional<String> describe_extension_permission(StringView permission)
     return {};
 }
 
+static constexpr StringView all_websites_description = "Read and change all your data on all websites"sv;
+
+// Like Chromium, which words a host permission by the hosts it reaches, whatever its path.
+String describe_extension_origin(Web::Extensions::MatchPattern const& pattern)
+{
+    auto const& schemes = pattern.schemes();
+    if (pattern.is_all_urls() || pattern.matches_all_hosts())
+        return MUST(String::from_utf8(all_websites_description));
+    if (all_of(schemes, [](auto const& scheme) { return scheme == "file"sv; }))
+        return "Read and change files on your computer"_string;
+    // NB: A pattern for any host of any scheme reaches every site of it, which the user is told as all websites.
+    if (!pattern.host().has_value())
+        return MUST(String::from_utf8(all_websites_description));
+
+    auto host = extension_display_text(*pattern.host(), maximum_extension_title_length);
+    if (pattern.matches_subdomains())
+        return MUST(String::formatted("Read and change your data on all {} sites", host));
+    if (pattern.port().has_value())
+        return MUST(String::formatted("Read and change your data on {}:{}", host, *pattern.port()));
+    return MUST(String::formatted("Read and change your data on {}", host));
+}
+
 String describe_extension_origin(StringView origin)
 {
-    if (origin == "<all_urls>"sv || origin == "*://*/*"sv || origin == "http://*/*"sv || origin == "https://*/*"sv)
-        return "Read and change all your data on all websites"_string;
-    auto host = origin;
-    if (auto separator = host.find("://"sv); separator.has_value())
-        host = host.substring_view(*separator + 3);
-    host = host.substring_view(0, host.find('/').value_or(host.length()));
-    if (host.starts_with("*."sv))
-        return MUST(String::formatted("Read and change your data on all {} sites", extension_display_text(host.substring_view(2), maximum_extension_title_length)));
-    return MUST(String::formatted("Read and change your data on {}", extension_display_text(host, maximum_extension_title_length)));
+    auto pattern = Web::Extensions::MatchPattern::parse(origin, Web::Extensions::MatchPatternKind::HostPermission);
+    if (!pattern.is_error())
+        return describe_extension_origin(pattern.value());
+    // NB: Only a grant recorded before patterns were checked can be one that does not parse, which matches nothing.
+    return MUST(String::formatted("Read and change your data on sites that match {}", extension_display_text(origin, maximum_extension_title_length)));
 }
 
 Vector<String> describe_extension_permissions(ExtensionPermissions const& permissions)
@@ -756,8 +774,14 @@ Vector<String> describe_extension_permissions(ExtensionPermissions const& permis
         if (!descriptions.contains_slow(description))
             descriptions.append(move(description));
     };
-    for (auto const& origin : permissions.origins)
-        describe(describe_extension_origin(origin));
+    // NB: Like Chromium, access to all websites says all there is to say of the hosts.
+    auto origins = Web::Extensions::MatchPatternSet::parse_valid(permissions.origins, Web::Extensions::MatchPatternKind::HostPermission);
+    if (any_of(origins.patterns(), [](auto const& pattern) { return describe_extension_origin(pattern) == all_websites_description; })) {
+        describe(MUST(String::from_utf8(all_websites_description)));
+    } else {
+        for (auto const& origin : permissions.origins)
+            describe(describe_extension_origin(origin));
+    }
     // NB: Like Chromium, the user is told only of the permissions it warns of.
     for (auto const& permission : permissions.permissions) {
         if (auto description = describe_extension_permission(permission); description.has_value())

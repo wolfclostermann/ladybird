@@ -1415,7 +1415,38 @@ TEST_CASE(only_permissions_the_browser_knows_to_warn_of_are_described)
     EXPECT(!WebView::describe_extension_permission("cookies\n• Nothing else"sv).has_value());
     EXPECT(!WebView::describe_extension_permission("Use \"x\""sv).has_value());
 
-    EXPECT_EQ(WebView::describe_extension_origin("https://evil\n\u202E.example/*"sv), "Read and change your data on evil .example"sv);
+    // A pattern that does not parse, as a grant recorded before patterns were checked may be, is described as it is.
+    EXPECT_EQ(WebView::describe_extension_origin("https://evil\n\u202E.example/*"sv), "Read and change your data on sites that match https://evil .example/*"sv);
+}
+
+TEST_CASE(extension_origins_are_described_from_parsed_patterns)
+{
+    struct Row {
+        StringView pattern;
+        StringView description;
+    };
+    for (auto [pattern, description] : Array {
+             Row { "<all_urls>"sv, "Read and change all your data on all websites"sv },
+             Row { "*://*/*"sv, "Read and change all your data on all websites"sv },
+             Row { "*://*/"sv, "Read and change all your data on all websites"sv },
+             Row { "https://*/foo*"sv, "Read and change all your data on all websites"sv },
+             Row { "ws://*/*"sv, "Read and change all your data on all websites"sv },
+             Row { "*://*:*/*"sv, "Read and change all your data on all websites"sv },
+             Row { "file:///*"sv, "Read and change files on your computer"sv },
+             Row { "https://example.com:8080/*"sv, "Read and change your data on example.com:8080"sv },
+             Row { "*://*.example.com/*"sv, "Read and change your data on all example.com sites"sv },
+             Row { "https://EXAMPLE.com./*"sv, "Read and change your data on example.com"sv },
+             Row { "https://example.com/only/this/path"sv, "Read and change your data on example.com"sv },
+             Row { "not a pattern"sv, "Read and change your data on sites that match not a pattern"sv },
+         }) {
+        EXPECT_EQ(WebView::describe_extension_origin(pattern), description);
+    }
+
+    // Access to all websites says all there is to say of the hosts.
+    EXPECT_EQ(WebView::describe_extension_permissions({ .permissions = { "history"_string }, .origins = { "https://example.com/*"_string, "*://*/*"_string } }),
+        (Vector<String> { "Read and change all your data on all websites"_string, "Read and change your browsing history"_string }));
+    EXPECT_EQ(WebView::describe_extension_permissions({ .permissions = {}, .origins = { "https://example.com/*"_string, "https://example.com/a*"_string } }),
+        (Vector<String> { "Read and change your data on example.com"_string }));
 }
 
 TEST_CASE(toolbar_buttons_show_cleaned_text)

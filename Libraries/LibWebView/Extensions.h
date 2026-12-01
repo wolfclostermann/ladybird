@@ -19,6 +19,7 @@
 #include <LibIPC/File.h>
 #include <LibURL/Forward.h>
 #include <LibWebCommon/Extensions/ContentSecurityPolicy.h>
+#include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/InjectionPolicy.h>
 #include <LibWebCommon/Extensions/ResourcePath.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
@@ -177,6 +178,8 @@ WEBVIEW_API ExtensionPermissions optional_permissions_of(LoadedExtension const&)
 // What the user is told a permission or host permission gives an extension, much as Chromium words its warnings.
 // Like Chromium, the browser warns of only some permissions, and says nothing of others or of names it doesn't know.
 WEBVIEW_API Optional<String> describe_extension_permission(StringView permission);
+WEBVIEW_API String describe_extension_origin(Web::Extensions::MatchPattern const&);
+// As above, for the text of a pattern, which is described as it is if it does not parse.
 WEBVIEW_API String describe_extension_origin(StringView origin);
 // What the user is told the permissions and host permissions give an extension, each once, host permissions first.
 WEBVIEW_API Vector<String> describe_extension_permissions(ExtensionPermissions const&);
