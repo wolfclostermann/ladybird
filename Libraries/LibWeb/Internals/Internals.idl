@@ -39,6 +39,10 @@ interface Internals {
     // the value itself never reaches the caller. An exception is reported as a content script's would be, and gives
     // "Exception: " followed by it as a string.
     DOMString evaluateInIsolatedWorld(unsigned long worldId, DOMString source);
+    // Evaluates source as evaluateInIsolatedWorld() does, and defines the completion value itself, unconverted, as the
+    // property propertyName of the page's global object: a deliberate leak out of the world, for tests of what a page
+    // can do with a value of another world once it has one. Only in test mode.
+    undefined leakValueFromIsolatedWorldForTesting(unsigned long worldId, DOMString source, DOMString propertyName);
 
     // How many worker agents are alive in this process. One that a worker's owner let go of still counts until its
     // thread has shut it down.

@@ -9,6 +9,7 @@
 #include <LibJS/Runtime/Promise.h>
 #include <LibJS/Runtime/Realm.h>
 #include <LibURL/RustIntegration.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/DOMException.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/RustInterface.h>
@@ -153,6 +154,7 @@ bool web_bindings_object_is_window_proxy(JSObject* object);
 JSObject* web_bindings_window_proxy_object_in_realm(JSObject* object, void* realm);
 JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, FlatPtr message);
 JSCompletion web_bindings_perform_a_security_check(void* realm, JSValue platform_object, ReadonlyBytes identifier, u8 type);
+JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver);
 bool web_bindings_extract_an_origin(JSObject* object, void* ctx, void (*on_origin)(void*, URL::FFI::FfiOrigin const*));
 
 void* web_css_wrap_object(void* realm, void* cell);
@@ -482,6 +484,14 @@ JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, Fla
     auto& js_realm = *static_cast<JS::Realm*>(realm);
     auto exception = WebIDL::DOMException::create(FlyString::from_utf8_without_validation(name), Utf16String::from_raw(message));
     return JS::HostABI::object_to_abi(wrap(host_defined_wrapper_world(js_realm), js_realm, exception).ptr());
+}
+
+JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver)
+{
+    auto result = check_receiver_world(JS::HostABI::vm_from_abi(vm), *JS::HostABI::object_from_abi(receiver));
+    if (result.is_error())
+        return JS::HostABI::throw_completion_to_abi(result.error().value());
+    return JS::HostABI::normal_completion_to_abi(JS::HostABI::value_to_abi(JS::js_undefined()));
 }
 
 JSCompletion web_bindings_perform_a_security_check(void* realm, JSValue platform_object, ReadonlyBytes identifier, u8 type)

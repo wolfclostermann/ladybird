@@ -1,0 +1,7 @@
+page's own accessor on an isolated Node: TypeError
+page's own method on an isolated Element: TypeError
+page's own Rust-implemented accessor on an isolated CustomEvent: TypeError
+page's own Event accessor on an isolated CustomEvent: TypeError
+page's own accessor on its own wrapper: returned object
+isolated accessor on its own wrapper: object
+isolated Rust-implemented accessor on its own wrapper: 1

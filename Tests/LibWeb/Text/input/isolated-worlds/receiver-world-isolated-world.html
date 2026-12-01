@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+
+        // Suppose the page got wrappers of the isolated world by some leak.
+        internals.leakValueFromIsolatedWorldForTesting(1, "document.body", "isoBody");
+        internals.leakValueFromIsolatedWorldForTesting(1, "new CustomEvent('x', { detail: { secret: () => globalThis.__iso } })", "isoEvent");
+
+        const callOwnAccessor = (prototype, name, receiver) => {
+            try {
+                const value = Object.getOwnPropertyDescriptor(prototype, name).get.call(receiver);
+                return `returned ${value === null ? "null" : typeof value}`;
+            } catch (error) {
+                return error.name;
+            }
+        };
+        const callOwnMethod = (prototype, name, receiver, ...args) => {
+            try {
+                Reflect.apply(prototype[name], receiver, args);
+                return "returned";
+            } catch (error) {
+                return error.name;
+            }
+        };
+
+        println(`page's own accessor on an isolated Node: ${callOwnAccessor(Node.prototype, "firstChild", isoBody)}`);
+        println(`page's own method on an isolated Element: ${callOwnMethod(Element.prototype, "getAttribute", isoBody, "id")}`);
+        println(`page's own Rust-implemented accessor on an isolated CustomEvent: ${callOwnAccessor(CustomEvent.prototype, "detail", isoEvent)}`);
+        println(`page's own Event accessor on an isolated CustomEvent: ${callOwnAccessor(Event.prototype, "type", isoEvent)}`);
+
+        // Each world's members still work on its own wrappers.
+        println(`page's own accessor on its own wrapper: ${callOwnAccessor(Node.prototype, "firstChild", document.body)}`);
+        println(`isolated accessor on its own wrapper: ${evaluate("typeof Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get.call(document.body)")}`);
+        println(`isolated Rust-implemented accessor on its own wrapper: ${evaluate("new CustomEvent('x', { detail: 1 }).detail")}`);
+    });
+</script>

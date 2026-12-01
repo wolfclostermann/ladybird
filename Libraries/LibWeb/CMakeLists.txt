@@ -11,6 +11,7 @@ set(SOURCES
     ARIA/Roles.cpp
     ARIA/StateAndProperties.cpp
     Bindings/AudioConstructor.cpp
+    Bindings/CrossWorld.cpp
     Bindings/HostDefined.cpp
     Bindings/ImageConstructor.cpp
     Bindings/InterfaceObject.cpp

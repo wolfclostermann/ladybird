@@ -406,40 +406,67 @@ void Internals::gc()
     window().principal_realm().vm().heap().collect_garbage();
 }
 
-Utf16String Internals::evaluate_in_isolated_world(WebIDL::UnsignedLong world_id, Utf16String const& source)
+JS::Realm& Internals::isolated_world_for_testing(WebIDL::UnsignedLong world_id)
 {
     auto& document = window().associated_document();
-    auto realm = document.isolated_world_for_testing(world_id);
-    if (!realm) {
-        realm = Bindings::create_isolated_world_realm(window(), MUST(String::formatted("internals-test-world-{}", world_id)));
-        document.set_isolated_world_for_testing(world_id, *realm);
-    }
-    auto& vm = realm->vm();
-    auto& settings = document.relevant_settings_object();
+    if (auto realm = document.isolated_world_for_testing(world_id))
+        return *realm;
+    auto realm = Bindings::create_isolated_world_realm(window(), MUST(String::formatted("internals-test-world-{}", world_id)));
+    document.set_isolated_world_for_testing(world_id, realm);
+    return realm;
+}
+
+JS::ThrowCompletionOr<JS::Value> Internals::run_in_isolated_world(JS::Realm& realm, WebIDL::UnsignedLong world_id, Utf16String const& source)
+{
+    auto& vm = realm.vm();
+    auto& settings = window().associated_document().relevant_settings_object();
 
     auto filename = MUST(String::formatted("internals-test-world-{}.js", world_id));
     auto source_code = JS::SourceCode::create(Utf16String::from_utf8(filename), source);
     auto parsed = JS::ParsedProgram::parse(source, JS::ProgramType::Script, 1);
-    auto script = JS::create_script(move(parsed), move(source_code), *realm, filename, nullptr);
-    if (script.is_error())
-        return Utf16String::formatted("Exception: SyntaxError: {}", script.error().first().to_utf16_string());
+    auto script = JS::create_script(move(parsed), move(source_code), realm, filename, nullptr);
+    if (script.is_error()) {
+        HTML::TemporaryExecutionContext execution_context { realm };
+        return vm.throw_completion<JS::SyntaxError>(script.error().first().to_utf16_string());
+    }
 
     // NB: As for content scripts, the script runs with the page's settings, in the world's own realm.
     HTML::prepare_to_run_script(settings);
     auto result = vm.run(*script.value());
     if (result.is_error())
-        HTML::report_an_exception(realm->global_object(), result.error_value());
+        HTML::report_an_exception(realm.global_object(), result.error_value());
     HTML::clean_up_after_running_script(settings);
+    return result;
+}
+
+Utf16String Internals::evaluate_in_isolated_world(WebIDL::UnsignedLong world_id, Utf16String const& source)
+{
+    auto& realm = isolated_world_for_testing(world_id);
+    auto result = run_in_isolated_world(realm, world_id, source);
 
     // The value becomes a string in the world it came from, so that it cannot be a way out of the world itself.
-    HTML::TemporaryExecutionContext execution_context { *realm };
+    HTML::TemporaryExecutionContext execution_context { realm };
     auto value = result.is_error() ? result.error_value() : result.value();
-    auto string = value.to_utf16_string(vm);
+    auto string = value.to_utf16_string(realm.vm());
     if (string.is_error())
         return "Exception: (while converting the result to a string)"_utf16;
     if (result.is_error())
         return Utf16String::formatted("Exception: {}", string.value());
     return string.release_value();
+}
+
+WebIDL::ExceptionOr<void> Internals::leak_value_from_isolated_world_for_testing(WebIDL::UnsignedLong world_id, Utf16String const& source, Utf16String const& property_name)
+{
+    // NB: Only test-web runs in test mode. Real extensions are tested with internals too, and must never get this.
+    if (!HTML::Window::in_test_mode())
+        return WebIDL::NotSupportedError::create("leakValueFromIsolatedWorldForTesting() is only for test mode"_utf16);
+    auto& realm = isolated_world_for_testing(world_id);
+    auto result = run_in_isolated_world(realm, world_id, source);
+    if (result.is_error())
+        return WebIDL::OperationError::create("The script in the isolated world threw"_utf16);
+    auto& page_global = window().principal_realm().global_object();
+    MUST(page_global.create_data_property(Utf16FlyString::from_utf16(property_name.utf16_view()), result.value()));
+    return {};
 }
 
 u32 Internals::worker_agent_count() const

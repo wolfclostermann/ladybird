@@ -152,13 +152,16 @@ def write_impl_from(out: TextIO, includes: GeneratedIncludes, context: Generatio
     window_proxy_special_case = ""
     if interface.name in ("EventTarget", "Window"):
         window_proxy_special_case = """
-    if (auto* window_proxy = js_value.is_object() ? HTML::WindowProxy::from_object(js_value.as_object()) : nullptr; window_proxy && window_proxy->window())
+    if (auto* window_proxy = js_value.is_object() ? HTML::WindowProxy::from_object(js_value.as_object()) : nullptr; window_proxy && window_proxy->window()) {
+        TRY(Bindings::check_receiver_world(vm, js_value.as_object()));
         return window_proxy->window().ptr();
+    }
 """
 
     if interface_needs_wrapper(interface):
         includes.add("LibWeb/Bindings/Wrappable.h")
 
+    includes.add("LibWeb/Bindings/CrossWorld.h")
     includes.add("LibWeb/HTML/CrossOrigin/AbstractOperations.h")
     security_check = ""
     if not interface_needs_security_check(context, interface):
@@ -177,8 +180,10 @@ def write_impl_from(out: TextIO, includes: GeneratedIncludes, context: Generatio
 {{
 {window_proxy_special_case}
     if (js_value.is_object()) {{
-        if (auto* impl = {object_conversion})
+        if (auto* impl = {object_conversion}) {{
+            TRY(Bindings::check_receiver_world(vm, js_value.as_object()));
             return impl;
+        }}
     }}
 {security_check}
     return vm.throw_completion<JS::TypeError>(JS::ErrorType::NotAnObjectOfType, "{interface.namespaced_name}");
