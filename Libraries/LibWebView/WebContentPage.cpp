@@ -14,6 +14,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebCommon/Geolocation/GeolocationPositionErrorCode.h>
 #include <LibWebCommon/HTML/BrowsingContext.h>
+#include <LibWebCommon/HTML/SameDocumentURL.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 #include <LibWebCommon/WebDriver/Error.h>
@@ -2423,9 +2424,23 @@ void WebContentPage::did_request_key_event_for_testing(Web::KeyEvent event)
 void WebContentPage::request_history_operation(Web::HTML::CrossProcessId operation_id, Web::HistoryOperationParameters parameters)
 {
     // Only the process hosting a navigable's active document appends its synchronous navigation steps.
-    if (auto const* same_document = parameters.get_pointer<Web::FinalizeSameDocumentNavigationHistoryOperationParameters>(); same_document && !hosted_navigable(same_document->navigable_id).has_value()) {
-        async_complete_history_operation(operation_id, {}, traversable().session_history().size());
-        return;
+    if (auto const* same_document = parameters.get_pointer<Web::FinalizeSameDocumentNavigationHistoryOperationParameters>()) {
+        auto navigable = hosted_navigable(same_document->navigable_id);
+        if (!navigable.has_value()) {
+            async_complete_history_operation(operation_id, {}, traversable().session_history().size());
+            return;
+        }
+
+        // A document keeps its origin while its URL changes without a navigation, so the URL it reports is one of its
+        // origin: the tab's URL, history, and every part of the browser that goes by URLs believe it.
+        // FIXME: Terminate the process, once renderers are known never to report another honestly.
+        auto const& document = navigable->active_document();
+        auto const& target = same_document->target_entry.url;
+        if (!Web::HTML::may_change_url_within_document(document.origin(), document.creation_url(), navigable->active_session_history_entry()->url, target)) {
+            dbgln("Refusing a same-document navigation of document {} of origin {} to {}", document.id(), document.origin().serialize(), target);
+            async_complete_history_operation(operation_id, {}, traversable().session_history().size());
+            return;
+        }
     }
     traversable().enqueue_history_operation(operation_id, move(parameters), *this);
 }

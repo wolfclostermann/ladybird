@@ -1236,6 +1236,28 @@ def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
     print("PASS: the log tells which message got a renderer killed")
 
 
+# A renderer reports the URL a document takes without a navigation, which the browser believes only if it is one of the
+# document's origin.
+def check_same_document_urls(session, web_page, other_site_page, log, trust_id):
+    session.go(web_page)
+    session.wait_for("return document.readyState", lambda state: state == "complete", "the page to load")
+
+    def push(forged_url, fragment):
+        assert send_extension_ipc(session, "finalize_same_document", url=forged_url) == "undefined"
+        session.run("history.pushState(null, '', arguments[0])", fragment)
+        time.sleep(0.5)
+        return Path(log).read_text(errors="replace")
+
+    for forged in (other_site_page + "#forged", f"chrome-extension://{trust_id}/page.html", "file:///etc/passwd"):
+        text = push(forged, "#pushed")
+        assert f"to {forged}" in text and "Refusing a same-document navigation" in text, forged
+    # The page goes on, and its own same-document navigations are believed.
+    text = push(web_page + "?own#fragment", "#own")
+    assert f"to {web_page}?own#fragment" not in text
+    assert session.run("return location.hash") == "#own"
+    print("PASS: a same-document URL of another origin is refused")
+
+
 def check_document_claims(session, web_page, log, trust_id):
     session.go(web_page)
     session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
@@ -1374,6 +1396,7 @@ def main():
                 trust_id = extension_ids(session, 1)["trust"]
                 check_document_claims(session, web_page, log, trust_id)
                 check_ipc_harness(session, web_page, other_site_page, log, trust_id)
+                check_same_document_urls(session, web_page, other_site_page, log, trust_id)
 
             check_permissions_request_needs_ui_gesture(webdriver_binary, work)
 

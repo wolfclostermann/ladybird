@@ -10,6 +10,7 @@
 #include <AK/TemporaryChange.h>
 #include <LibCore/EventLoop.h>
 #include <LibURL/Site.h>
+#include <LibWebCommon/HTML/SameDocumentURL.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CanonicalBrowsingContext.h>
 #include <LibWebView/CanonicalBrowsingContextGroup.h>
@@ -2113,6 +2114,12 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
     if (!is_javascript_url_navigation) {
         if (!navigation->history_entry)
             return;
+        // NB: The browser fetched the entry's document from its URL, which the page that populated it can't change.
+        // FIXME: Terminate the process, once renderers are known never to report another honestly.
+        if (!history_entry_descriptor.url.equals(navigation->history_entry->url)) {
+            dbgln("Ignoring URL {} reported for the entry of {}, which a navigation populated", history_entry_descriptor.url, navigation->history_entry->url);
+            history_entry_descriptor.url = navigation->history_entry->url;
+        }
         if (history_entry_descriptor.document_state.id == navigation->history_entry->document_state->id
             && navigation->history_entry->update_from_descriptor(history_entry_descriptor).is_error()) {
             return;
@@ -2141,6 +2148,14 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
     // 4. If initiatorOrigin is not same origin-domain with targetNavigable's active document's origin, then return.
     if (!initiator_origin.has_value() || !initiator_origin->is_same_origin_domain(navigable->active_document().origin()))
         return;
+
+    // NB: newDocument has the URL of the entry it replaces, which its process reports. So it is a URL the active document
+    //     could have had.
+    // FIXME: Terminate the process, once renderers are known never to report another honestly.
+    if (auto const& active_document = navigable->active_document(); !Web::HTML::may_change_url_within_document(active_document.origin(), active_document.creation_url(), navigable->active_session_history_entry()->url, history_entry->url)) {
+        dbgln("Refusing the document of a javascript: URL with URL {} in place of {}", history_entry->url, navigable->active_session_history_entry()->url);
+        return;
+    }
 
     if (!parameters.document_id.has_value())
         return;
