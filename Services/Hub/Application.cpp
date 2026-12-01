@@ -337,6 +337,25 @@ void Application::did_answer_extension_permissions(u64 request_id, bool granted)
         (*promise)->resolve(granted);
 }
 
+NonnullRefPtr<Core::Promise<bool>> Application::ask_user_to_confirm_extension_install(WebView::ExtensionInstallPrompt const& prompt) const
+{
+    auto* ui = ConnectionFromUI::the();
+    if (!ui)
+        return WebView::Application::ask_user_to_confirm_extension_install(prompt);
+
+    auto promise = Core::Promise<bool>::construct();
+    auto request_id = m_next_ui_request_id++;
+    m_pending_extension_install_prompts.set(request_id, promise);
+    ui->async_app_ask_user_to_confirm_extension_install(request_id, prompt.name, prompt.id, prompt.version, prompt.installed_version, prompt.source, prompt.warnings);
+    return promise;
+}
+
+void Application::did_answer_extension_install(u64 request_id, bool accepted)
+{
+    if (auto promise = m_pending_extension_install_prompts.take(request_id); promise.has_value())
+        (*promise)->resolve(accepted);
+}
+
 void Application::display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const
 {
     if (auto* ui = ConnectionFromUI::the())

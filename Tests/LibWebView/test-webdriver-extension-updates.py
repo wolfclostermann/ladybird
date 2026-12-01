@@ -14,6 +14,7 @@ import http.server
 import json
 import runpy
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -24,7 +25,14 @@ from pathlib import Path
 tests = runpy.run_path(str(Path(__file__).with_name("test-webdriver-extensions.py")))
 make_crx = runpy.run_path(str(Path(__file__).parent / "Extensions" / "tools" / "make_crx.py"))
 EXTENSIONS = Path(__file__).parent / "Extensions" / "extensions"
-browser = tests["browser"]
+
+
+def browser(webdriver_binary, work, extensions, *arguments, prompt_answer="accept"):
+    # The browser asks the user before it installs an extension afresh, or one that would gain permissions. The tests
+    # answer for them.
+    return tests["browser"](webdriver_binary, work, extensions, *arguments, f"--extension-prompt-answer-for-tests={prompt_answer}")
+
+
 wait_until = tests["wait_until"]
 
 
@@ -331,6 +339,59 @@ def check_impostors(webdriver_binary, store, owner_key, other_key, extension_id)
             print("PASS: a folder --load-extension names does not take the ID of an installed extension")
 
 
+def check_install_prompt(webdriver_binary, store, owner_key, extension_id):
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        store_url = f"--extension-web-store-url={store.update_url}"
+        store.extensions[extension_id] = ("1.0", pack_version(work, "1.0", owner_key))
+
+        # Declined, a new extension is not installed, and nothing of it is left in the profile.
+        with browser(webdriver_binary, work, (), store_url, prompt_answer="decline") as session:
+            install_from_store(session, extension_id)
+            install_failure(session, "did not allow the extension to be installed")
+            assert row_text(session, extension_id) == ""
+            packed = work / "profile" / "data" / "Extensions" / "Packed"
+            assert not packed_folder(work, extension_id).exists()
+            assert not any(packed.glob(".unpacking-*")), list(packed.iterdir())
+            print("PASS: a new extension the user declines is not installed")
+
+        with browser(webdriver_binary, work, (), store_url) as session:
+            install_from_store(session, extension_id)
+            wait_for_version(session, extension_id, "1.0")
+
+        with browser(webdriver_binary, work, (), store_url, prompt_answer="decline") as session:
+            # The same files again ask for nothing new, so the user is not asked.
+            install_from_store(session, extension_id)
+            time.sleep(1)
+            session.wait_for(
+                "return document.querySelector('#install-progress').classList.contains('hidden')",
+                lambda hidden: hidden is True,
+                "the install to finish",
+            )
+            assert session.run("return document.querySelector('#install-failure').classList.contains('hidden')") is True
+
+            # A version that would gain a permission the user is warned of is asked about.
+            store.extensions[extension_id] = ("2.0", pack_version(work, "2.0", owner_key, ("storage", "tabs")))
+            install_from_store(session, extension_id)
+            install_failure(session, "did not allow the extension to be installed")
+            assert version_shown(session, extension_id) == "1.0"
+            print("PASS: installing an extension again asks only if it would gain permissions")
+
+
+def check_prompt_answer_needs_tests(work):
+    # An answer for the user on the command line is refused, unless the browser runs for tests.
+    ladybird = Path(webdriver_binary_path).with_name("Ladybird")
+    result = subprocess.run(
+        [str(ladybird), "--headless", f"--profile-path={work / 'answer-profile'}", "--extension-prompt-answer-for-tests=accept", "about:blank"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    assert result.returncode != 0, result.stdout[-2000:]
+    assert b"--extension-prompt-answer-for-tests requires --test-mode or WebDriver" in result.stdout, result.stdout[-2000:]
+    print("PASS: --extension-prompt-answer-for-tests is refused outside tests")
+
+
 def check_updates_while_running(session, store, owner_key, extension_id, work):
     # The background page never stops here, so an update waits and the extension is told of it.
     store.extensions[extension_id] = ("4.0", pack_version(work, "4.0", owner_key, ("storage", "history")))
@@ -383,6 +444,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("webdriver_binary")
     webdriver_binary = parser.parse_args().webdriver_binary
+    global webdriver_binary_path
+    webdriver_binary_path = webdriver_binary
 
     store = FakeWebStore()
     try:
@@ -395,6 +458,8 @@ def main():
             extension_id = make_crx["extension_id"](make_crx["public_key_der"](str(owner_key)))
 
             store_url = f"--extension-web-store-url={store.update_url}"
+            check_prompt_answer_needs_tests(work)
+            check_install_prompt(webdriver_binary, store, owner_key, extension_id)
             check_impostors(webdriver_binary, store, owner_key, other_key, extension_id)
 
             with browser(webdriver_binary, work, (), store_url, "--extension-background-idle-timeout=1") as session:

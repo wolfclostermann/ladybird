@@ -169,6 +169,23 @@ StringView extension_location_name(ExtensionLocation location)
     VERIFY_NOT_REACHED();
 }
 
+StringView describe_extension_location(ExtensionLocation location)
+{
+    switch (location) {
+    case ExtensionLocation::WebStore:
+        return "From the Chrome Web Store"sv;
+    case ExtensionLocation::CrxFile:
+        return "Installed from a .crx file"sv;
+    case ExtensionLocation::ZipFile:
+        return "Installed from a .zip file"sv;
+    case ExtensionLocation::Unpacked:
+        return "Loaded unpacked from a folder"sv;
+    case ExtensionLocation::CommandLine:
+        return "Loaded from a folder on the command line"sv;
+    }
+    VERIFY_NOT_REACHED();
+}
+
 Optional<ExtensionLocation> extension_location_from_name(StringView name)
 {
     for (auto location : { ExtensionLocation::WebStore, ExtensionLocation::CrxFile, ExtensionLocation::ZipFile, ExtensionLocation::Unpacked, ExtensionLocation::CommandLine }) {
@@ -730,6 +747,23 @@ String describe_extension_origin(StringView origin)
     if (host.starts_with("*."sv))
         return MUST(String::formatted("Read and change your data on all {} sites", extension_display_text(host.substring_view(2), maximum_extension_title_length)));
     return MUST(String::formatted("Read and change your data on {}", extension_display_text(host, maximum_extension_title_length)));
+}
+
+Vector<String> describe_extension_permissions(ExtensionPermissions const& permissions)
+{
+    Vector<String> descriptions;
+    auto describe = [&](String description) {
+        if (!descriptions.contains_slow(description))
+            descriptions.append(move(description));
+    };
+    for (auto const& origin : permissions.origins)
+        describe(describe_extension_origin(origin));
+    // NB: Like Chromium, the user is told only of the permissions it warns of.
+    for (auto const& permission : permissions.permissions) {
+        if (auto description = describe_extension_permission(permission); description.has_value())
+            describe(description.release_value());
+    }
+    return descriptions;
 }
 
 static bool is_shown_as_space(u32 code_point)

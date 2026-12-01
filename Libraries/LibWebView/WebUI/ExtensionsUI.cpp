@@ -350,17 +350,22 @@ void ExtensionsUI::install_extension(bool package)
         return;
 
     Application::the().ask_user_for_extension_path(package)->when_resolved([weak_this = make_weak_ptr<ExtensionsUI>(), package](ByteString const& path) {
-        auto result = package ? Application::the().install_extension_package(path) : Application::the().install_unpacked_extension(path);
-        auto self = weak_this.strong_ref();
-        if (!self)
-            return;
-        if (result.is_error()) {
-            JsonObject message;
-            message.set("directory"sv, String::from_utf8_with_replacement_character(path));
-            message.set("error"sv, MUST(String::formatted("{}", result.error())));
-            self->async_send_message("installFailed"sv, move(message));
-        }
-        self->load_extensions();
+        auto on_complete = [weak_this, path](ErrorOr<void> result) {
+            auto self = weak_this.strong_ref();
+            if (!self)
+                return;
+            if (result.is_error()) {
+                JsonObject message;
+                message.set("directory"sv, String::from_utf8_with_replacement_character(path));
+                message.set("error"sv, MUST(String::formatted("{}", result.error())));
+                self->async_send_message("installFailed"sv, move(message));
+            }
+            self->load_extensions();
+        };
+        if (package)
+            Application::the().install_extension_package(path, {}, move(on_complete));
+        else
+            Application::the().install_unpacked_extension(path, move(on_complete));
     });
 }
 

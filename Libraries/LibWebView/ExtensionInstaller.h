@@ -66,6 +66,20 @@ struct StagedExtension {
     Optional<String> expected_version;
 };
 
+// What the user is told when asked whether to install an extension.
+struct ExtensionInstallPrompt {
+    // Its name, as the browser shows text extensions give.
+    String name;
+    String id;
+    String version;
+    // The version installed, if this is another version of an installed extension.
+    Optional<String> installed_version;
+    // Where it comes from.
+    String source;
+    // What it may do that Chromium warns of, or would gain, for another version.
+    Vector<String> warnings;
+};
+
 // Decides whether the staged files may become the extension of their ID, which installed is, if there is one, and as
 // what. Nothing here installs, enables or turns on anything: an extension the user turned off stays off.
 WEBVIEW_API ErrorOr<InstallDecision> decide_install(Optional<InstalledExtension const&>, StagedExtension const&, InstallRequest);

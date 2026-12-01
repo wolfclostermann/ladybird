@@ -465,7 +465,9 @@ ErrorOr<StagedPackage> stage_extension_package(StringView package_path, StringVi
     StagedPackage staged {
         .id = folder_name,
         .location = crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile,
-        .staging_directory = LexicalPath::join(packages, ByteString::formatted(".unpacking-{}", folder_name)).string(),
+        // NB: Each install has a folder of its own, as another of the same extension may be staged while the user decides
+        //     whether to install one.
+        .staging_directory = LexicalPath::join(packages, ByteString::formatted(".unpacking-{}-{}", folder_name, new_zip_extension_id())).string(),
         .destination = LexicalPath::join(packages, folder_name).string(),
         .package_sha256 = {},
     };

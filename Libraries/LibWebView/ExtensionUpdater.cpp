@@ -456,7 +456,7 @@ void ExtensionUpdater::install_from_web_store(String id, Function<void(ErrorOr<v
 {
     auto url = web_store_download_url(m_web_store_update_url.value_or(default_web_store_update_url()), id);
     (void)ExtensionDownload::start(url, maximum_extension_download_size, [id, on_complete = move(on_complete)](ErrorOr<ByteBuffer> download) mutable {
-        auto install = [&]() -> ErrorOr<void> {
+        auto save = [&]() -> ErrorOr<ByteString> {
             auto contents = TRY(move(download));
             // The file has to be the extension asked for, signed with its key.
             auto crx = TRY(read_crx(contents));
@@ -465,15 +465,18 @@ void ExtensionUpdater::install_from_web_store(String id, Function<void(ErrorOr<v
 
             TRY(Core::Directory::create(updates_path(), Core::Directory::CreateDirectories::Yes));
             auto path = LexicalPath::join(updates_path(), ByteString::formatted(".download-{}.crx", id)).string();
-            {
-                auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
-                TRY(file->write_until_depleted(contents));
-            }
-            auto result = Application::the().install_extension_package(path, ExtensionLocation::WebStore);
-            (void)FileSystem::remove(path, FileSystem::RecursionMode::Disallowed);
-            return result;
+            auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
+            TRY(file->write_until_depleted(contents));
+            return path;
         };
-        on_complete(install());
+        auto path = save();
+        if (path.is_error()) {
+            on_complete(path.release_error());
+            return;
+        }
+        // NB: The package is unpacked before this returns, so the file is not needed while the user decides.
+        Application::the().install_extension_package(path.value(), ExtensionLocation::WebStore, move(on_complete));
+        (void)FileSystem::remove(path.value(), FileSystem::RecursionMode::Disallowed);
     });
 }
 

@@ -42,6 +42,8 @@ enum class ExtensionLocation : u8 {
     CommandLine,
 };
 WEBVIEW_API StringView extension_location_name(ExtensionLocation);
+// Where the user is told an extension came from.
+WEBVIEW_API StringView describe_extension_location(ExtensionLocation);
 WEBVIEW_API Optional<ExtensionLocation> extension_location_from_name(StringView);
 // Whether the browser unpacked the extension's files from a package.
 WEBVIEW_API bool is_package_location(ExtensionLocation);
@@ -176,6 +178,8 @@ WEBVIEW_API ExtensionPermissions optional_permissions_of(LoadedExtension const&)
 // Like Chromium, the browser warns of only some permissions, and says nothing of others or of names it doesn't know.
 WEBVIEW_API Optional<String> describe_extension_permission(StringView permission);
 WEBVIEW_API String describe_extension_origin(StringView origin);
+// What the user is told the permissions and host permissions give an extension, each once, host permissions first.
+WEBVIEW_API Vector<String> describe_extension_permissions(ExtensionPermissions const&);
 
 // How long the text extensions give, which the browser shows, may be, in grapheme clusters. Names are as long as
 // Chromium's Web Store and Firefox let them be.

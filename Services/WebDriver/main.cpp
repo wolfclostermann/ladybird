@@ -26,6 +26,7 @@ static Vector<ByteString> certificates;
 static Vector<ByteString> extension_paths;
 static Optional<u32> extension_background_idle_timeout;
 static StringView extension_web_store_url;
+static StringView extension_prompt_answer_for_tests;
 
 static ErrorOr<Core::Process> launch_process(StringView application, ReadonlySpan<ByteString> arguments)
 {
@@ -97,6 +98,8 @@ static Vector<ByteString> create_arguments(ByteString const& webdriver_endpoint,
         arguments.append(ByteString::formatted("--extension-background-idle-timeout={}", *extension_background_idle_timeout));
     if (!extension_web_store_url.is_empty())
         arguments.append(ByteString::formatted("--extension-web-store-url={}", extension_web_store_url));
+    if (!extension_prompt_answer_for_tests.is_empty())
+        arguments.append(ByteString::formatted("--extension-prompt-answer-for-tests={}", extension_prompt_answer_for_tests));
 
     arguments.append("about:blank"sv);
     return arguments;
@@ -135,6 +138,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     args_parser.add_option(extension_paths, "Load the unpacked extension in a folder into the browser", "load-extension", 0, "path");
     args_parser.add_option(extension_background_idle_timeout, "Stop an extension's background page after it has been idle this long", "extension-background-idle-timeout", 0, "seconds");
     args_parser.add_option(extension_web_store_url, "Where to download Chrome Web Store extensions and their updates from", "extension-web-store-url", 0, "url");
+    args_parser.add_option(extension_prompt_answer_for_tests, "Answer for the user whenever an extension is to be installed: accept or decline", "extension-prompt-answer-for-tests", 0, "answer");
     args_parser.add_option(expose_experimental_interfaces, "Expose experimental IDL interfaces", "expose-experimental-interfaces");
     args_parser.add_option(expose_internals_object, "Expose internals object", "expose-internals-object");
     args_parser.add_option(force_cpu_painting, "Launch browser with GPU painting disabled", "force-cpu-painting");

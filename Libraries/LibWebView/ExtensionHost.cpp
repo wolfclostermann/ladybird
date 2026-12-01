@@ -4001,18 +4001,7 @@ void ExtensionHost::permissions_call(LoadedExtension const& extension, StringVie
         if (new_permissions.is_empty() && new_origins.is_empty())
             return complete(result(true));
 
-        Vector<String> descriptions;
-        auto describe = [&](String description) {
-            if (!descriptions.contains_slow(description))
-                descriptions.append(move(description));
-        };
-        for (auto const& origin : new_origins)
-            describe(describe_extension_origin(origin));
-        // NB: Like Chromium, the user is told only of the permissions it warns of.
-        for (auto const& permission : new_permissions) {
-            if (auto description = describe_extension_permission(permission); description.has_value())
-                describe(description.release_value());
-        }
+        auto descriptions = describe_extension_permissions({ .permissions = new_permissions, .origins = new_origins });
 
         // NB: The extension may be turned off or removed while the user decides, so it is looked up again.
         Application::the().ask_user_to_grant_extension_permissions(extension_display_text(extension.name, maximum_extension_name_length, extension.id), descriptions)->when_resolved([this, extension_id = extension.id, new_permissions, new_origins, complete = move(complete)](bool granted) mutable {
