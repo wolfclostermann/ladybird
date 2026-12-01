@@ -260,6 +260,17 @@ if (NOT WIN32)
     if (APPLE)
         target_compile_definitions(TestLibWebView PRIVATE LADYBIRD_BINARY_PATH="$<TARGET_FILE_DIR:ladybird>")
     endif()
+
+    # The browser lets a renderer synthesize input in test mode and with the internals object, and those options are
+    # the process's. Tests of what only the user's own input may authorise need an executable that runs without them.
+    ladybird_test(TestPrivilegedUserActivation.cpp LibWebView
+        LIBS LibCrypto LibGamepad LibGC LibGfx LibIPC LibJS LibURL LibWeb LibWebCommon LibWebView)
+    target_sources(TestPrivilegedUserActivation PRIVATE HeadlessTest.cpp)
+    add_dependencies(TestPrivilegedUserActivation ladybird_build_resource_files ${ladybird_helper_processes})
+    set_tests_properties(TestPrivilegedUserActivation PROPERTIES TIMEOUT 300)
+    if (APPLE)
+        target_compile_definitions(TestPrivilegedUserActivation PRIVATE LADYBIRD_BINARY_PATH="$<TARGET_FILE_DIR:ladybird>")
+    endif()
 endif()
 
 if (BUILD_TESTING AND NOT WIN32)
