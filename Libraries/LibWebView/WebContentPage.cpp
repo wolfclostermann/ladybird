@@ -2975,7 +2975,7 @@ void WebContentPage::did_finish_navigation_params_creation(Web::HTML::CrossProce
     }
     ongoing_navigation->url = ongoing_navigation->history_entry->url;
 
-    acquiring_loader->acquire_response_body(client(), [page = NonnullRefPtr<WebContentPage>(*this), navigable_id, navigation_id = move(navigation_id)](bool succeeded) {
+    acquiring_loader->acquire_response_body(client(), *navigable, [page = NonnullRefPtr<WebContentPage>(*this), navigable_id, navigation_id = move(navigation_id)](bool succeeded) {
         // The page may have closed while the body was fetched; its navigation then has nothing left to finish.
         if (!page->is_open())
             return;

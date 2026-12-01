@@ -1884,6 +1884,28 @@ static ErrorOr<ExtensionNavigation, String> extension_navigation(LoadedExtension
     return ExtensionNavigation::create(extension, url, [](StringView id) { return Application::the().extension_with_id(id); });
 }
 
+// Private browsing shows nothing of an extension the user didn't allow there, and no extension's page as a tab's page.
+// A view opened for the extension has the privacy of the view it is opened from.
+static ErrorOr<void, String> may_open_extension_navigation(LoadedExtension const& extension, URL::URL const& url, IsPrivate is_private)
+{
+    if (!Application::the().extension_may_open_in_session(extension.id, url, is_private))
+        return "Cannot open this URL in private browsing"_string;
+    return {};
+}
+
+static ErrorOr<void, String> may_open_extension_navigation(LoadedExtension const& extension, URL::URL const& url, ViewImplementation const* source_view)
+{
+    return may_open_extension_navigation(extension, url, source_view ? source_view->is_private() : IsPrivate::No);
+}
+
+// Every navigation the extension chose is opened through here.
+static ErrorOr<void, String> open_extension_navigation(LoadedExtension const& extension, ViewImplementation& view, ExtensionNavigation const& navigation)
+{
+    TRY(may_open_extension_navigation(extension, navigation.url(), view.is_private()));
+    view.load_for_extension(navigation);
+    return {};
+}
+
 // https://developer.chrome.com/docs/extensions/reference/api/tabs
 void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& extension, StringView function, JsonArray const& arguments, Completion complete)
 {
@@ -1917,13 +1939,21 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         if (!source_view.has_value())
             source_view = active_tab_view();
 
+        auto const* source = source_view.has_value() ? &*source_view : nullptr;
+        if (auto allowed = may_open_extension_navigation(extension, navigation.has_value() ? navigation->url() : URL::about_blank(), source); allowed.is_error())
+            return complete(error(allowed.release_error()));
+
         auto activate = properties.get_bool("active"sv).value_or(true) ? Web::HTML::ActivateTab::Yes : Web::HTML::ActivateTab::No;
-        auto view = Application::the().open_blank_new_tab(activate, source_view.has_value() ? &*source_view : nullptr);
+        auto view = Application::the().open_blank_new_tab(activate, source);
         if (!view.has_value())
             return complete(error("Tabs cannot be created here"sv));
 
-        if (navigation.has_value())
-            view->load_for_extension(*navigation);
+        if (navigation.has_value()) {
+            if (auto opened = open_extension_navigation(extension, *view, *navigation); opened.is_error()) {
+                view->request_close();
+                return complete(error(opened.release_error()));
+            }
+        }
 
         auto tab = tab_object_with_id(static_cast<i64>(view->view_id())).value_or(tab_object_for(*view, 0));
         if (navigation.has_value())
@@ -2023,7 +2053,8 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             auto navigation = extension_navigation(extension, *url_string);
             if (navigation.is_error())
                 return complete(error(navigation.release_error()));
-            view->load_for_extension(navigation.value());
+            if (auto opened = open_extension_navigation(extension, *view, navigation.value()); opened.is_error())
+                return complete(error(opened.release_error()));
         }
         if (properties.get_bool("active"sv).value_or(false) || properties.get_bool("highlighted"sv).value_or(false)) {
             if (view->on_activate_tab)
@@ -2125,12 +2156,17 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
         if (!source_view.has_value())
             source_view = active_tab_view();
         auto const* source = source_view.has_value() ? &*source_view : nullptr;
+        if (auto allowed = may_open_extension_navigation(extension, navigation.value().url(), source); allowed.is_error())
+            return complete(error(allowed.release_error()));
         auto view = disposition == "NEW_TAB"sv
             ? Application::the().open_blank_new_tab(Web::HTML::ActivateTab::Yes, source)
             : Application::the().open_blank_new_window({}, source);
         if (!view.has_value())
             return complete(error("Tabs cannot be created here"sv));
-        view->load_for_extension(navigation.value());
+        if (auto opened = open_extension_navigation(extension, *view, navigation.value()); opened.is_error()) {
+            view->request_close();
+            return complete(error(opened.release_error()));
+        }
         return complete(undefined_result());
     }
 
@@ -2138,7 +2174,8 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
     auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : active_tab_view();
     if (!view.has_value())
         return complete(error(MUST(String::formatted("No tab with id: {}", tab_id.value_or(-1)))));
-    view->load_for_extension(navigation.value());
+    if (auto opened = open_extension_navigation(extension, *view, navigation.value()); opened.is_error())
+        return complete(error(opened.release_error()));
     complete(undefined_result());
 }
 
@@ -2977,16 +3014,24 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         auto source_view = tab_view_of_page(page);
         if (!source_view.has_value())
             source_view = active_tab_view();
-        auto view = Application::the().open_blank_new_window(hints, source_view.has_value() ? &*source_view : nullptr);
+        auto const* source = source_view.has_value() ? &*source_view : nullptr;
+        if (navigations.is_empty())
+            navigations.append(MUST(extension_navigation(extension, "about:blank"sv)));
+        for (auto const& navigation : navigations) {
+            if (auto allowed = may_open_extension_navigation(extension, navigation.url(), source); allowed.is_error())
+                return complete(error(allowed.release_error()));
+        }
+        auto view = Application::the().open_blank_new_window(hints, source);
         if (!view.has_value())
             return complete(error("Windows cannot be created here"sv));
+        if (auto opened = open_extension_navigation(extension, *view, navigations.first()); opened.is_error()) {
+            view->request_close();
+            return complete(error(opened.release_error()));
+        }
 
         // FIXME: Open every URL given, each in a tab of the window.
         auto id = m_next_window_id++;
         m_created_windows.set(id, { view->view_id(), type });
-        if (navigations.is_empty())
-            navigations.append(MUST(extension_navigation(extension, "about:blank"sv)));
-        view->load_for_extension(navigations.first());
 
         auto window = window_object(id, true).release_value();
         if (dispatches_events()) {

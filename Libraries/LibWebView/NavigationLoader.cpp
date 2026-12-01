@@ -38,6 +38,7 @@
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/RequestServerSiteBindings.h>
 #include <LibWebView/Utilities.h>
+#include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WorkerAgentManager.h>
@@ -405,7 +406,7 @@ void NavigationLoader::check_the_responses_adherence_to_its_embedder_policy(Cano
     m_result->navigation_params = Web::HTML::NavigationParamsNullOrError { "Blocked by Cross-Origin-Embedder-Policy"_utf16 };
 }
 
-void NavigationLoader::acquire_response_body(WebContentClient const& population_worker, Function<void(bool)> completion_steps)
+void NavigationLoader::acquire_response_body(WebContentClient const& population_worker, CanonicalNavigable const& navigable, Function<void(bool)> completion_steps)
 {
     VERIFY(m_result.has_value());
     VERIFY(!m_response_body_request);
@@ -425,7 +426,7 @@ void NavigationLoader::acquire_response_body(WebContentClient const& population_
             if (response_url.scheme() == "file"sv)
                 read_local_file_for_response();
             else
-                read_privileged_document_for_response();
+                read_privileged_document_for_response(population_worker, navigable);
             return;
         }
     }
@@ -590,10 +591,18 @@ void NavigationLoader::apply_content_security_policies_of_extension_page(HTTP::H
 //     own, ran the navigation's population steps for a source document that can be web content. It neither reads the
 //     file nor makes the page: a page of the browser's talks to the browser, and an extension's runs as the extension.
 //     The UI process reads them for the process creating the document.
-void NavigationLoader::read_privileged_document_for_response()
+void NavigationLoader::read_privileged_document_for_response(WebContentClient const& population_worker, CanonicalNavigable const& navigable)
 {
     auto read_document = [&] -> ErrorOr<ByteBuffer> {
         if (m_requested_url.scheme() == "chrome-extension"sv) {
+            // NB: A tab's processes share its session, but the tab is what decides it.
+            auto is_private = population_worker.is_private();
+            if (auto view = navigable.top_level_traversable().view(); view.has_value() && view->is_private() == IsPrivate::Yes)
+                is_private = IsPrivate::Yes;
+            auto is_top_level = navigable.is_top_level_traversable() ? Application::IsTopLevel::Yes : Application::IsTopLevel::No;
+            if (!Application::the().may_load_extension_document(m_requested_url, is_private, is_top_level))
+                return Error::from_errno(EACCES);
+
             Optional<URL::Origin> requesting_origin;
             auto requester = extension_file_requester_for(m_initiator, m_requested_url.serialized_host(), requesting_origin);
             auto file = TRY(Application::the().open_extension_file(m_requested_url, requester, requesting_origin));

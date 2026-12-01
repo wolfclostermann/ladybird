@@ -115,6 +115,16 @@ public:
     bool is_extension_allowed_in_private(StringView id) const;
     // Whether an extension may see and run in pages of a browsing session.
     bool extension_may_see_session(StringView id, IsPrivate) const;
+    // Whether a navigable of a browsing session may load a file of an extension as its document. Private browsing shows
+    // nothing of an extension the user didn't allow there, and no extension's page as a page of its own, not even one
+    // of an extension allowed there: as in Chromium, an extension's pages belong to the regular session.
+    enum class IsTopLevel : bool {
+        No,
+        Yes,
+    };
+    bool may_load_extension_document(URL::URL const&, IsPrivate, IsTopLevel) const;
+    // Whether an extension may open a URL as the page of a view of a browsing session.
+    bool extension_may_open_in_session(StringView id, URL::URL const&, IsPrivate) const;
     // Lets an extension run in private browsing, or keeps it out, for this run and later ones.
     ErrorOr<void> set_extension_allowed_in_private(StringView id, bool allowed);
     // Unloads an extension and deletes what it stored. One loaded with --load-extension comes back when Ladybird is

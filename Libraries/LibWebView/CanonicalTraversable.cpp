@@ -1442,7 +1442,7 @@ void CanonicalTraversable::did_finish_history_navigation_params_creation(WebCont
     changing_navigable->population = ChangingNavigable::AcquiringResponseBody { loader };
     loader->refuse_made_up_privileged_urls(source_page.client(), result);
     loader->did_finish_navigation_params_creation(move(result));
-    loader->acquire_response_body(source_page.client(), [this, operation_id, navigable_id](bool succeeded) {
+    loader->acquire_response_body(source_page.client(), changing_navigable->navigable(), [this, operation_id, navigable_id](bool succeeded) {
         auto* operation = find_history_operation(operation_id);
         auto* changing_navigable = operation ? operation->pending_changing_job(navigable_id) : nullptr;
         if (!changing_navigable)
