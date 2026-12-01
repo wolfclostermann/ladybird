@@ -65,6 +65,7 @@
 #include <LibWeb/DOM/NodeList.h>
 #include <LibWeb/DOM/ShadowRoot.h>
 #include <LibWeb/DOM/Text.h>
+#include <LibWeb/Extensions/ExtensionContext.h>
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/Dump.h>
 #include <LibWeb/Editing/SpellingMarkers.h>
@@ -1541,6 +1542,55 @@ WebIDL::ExceptionOr<void> Internals::send_bad_ipc_message_for_testing(Utf16Strin
 
     page().client().send_bad_ipc_message_for_testing(kind_utf8, window().associated_document().url());
     return {};
+}
+
+GC::Ref<WebIDL::Promise> Internals::send_extension_ipc_for_testing(Utf16String const& message, Utf16String const& fields_json)
+{
+    auto& realm = window().principal_realm();
+    auto& document = window().associated_document();
+
+    auto parsed_fields = JsonParser::parse(fields_json.to_well_formed_utf8());
+    if (parsed_fields.is_error() || !parsed_fields.value().is_object()) {
+        auto promise = WebIDL::create_promise(realm);
+        WebIDL::reject_promise(realm, promise, JS::PrimitiveString::create(vm(), "The fields must be a JSON object"_utf16));
+        return promise;
+    }
+    auto const& fields = parsed_fields.value().as_object();
+
+    if (message == u"did_call_extension_api"sv)
+        return Extensions::call_api_for_testing(document, realm, fields);
+
+    auto promise = WebIDL::create_promise(realm);
+    if (message == u"did_finish_extension_event"sv) {
+        // NB: A dispatch ID may be given as a string, as one may not fit in a double.
+        Optional<u64> dispatch_id;
+        if (auto id = fields.get_string("dispatch_id"sv); id.has_value())
+            dispatch_id = id->to_number<u64>();
+        else
+            dispatch_id = fields.get_integer<u64>("dispatch_id"sv);
+        if (!dispatch_id.has_value()) {
+            WebIDL::reject_promise(realm, promise, JS::PrimitiveString::create(vm(), "A dispatch_id is needed"_utf16));
+            return promise;
+        }
+        page().client().page_did_finish_extension_event_for_testing(*dispatch_id, fields.get_bool("has_response"sv).value_or(true), fields.get_string("response"sv).value_or({}));
+    } else if (message == u"finalize_same_document"sv) {
+        auto url = URL::Parser::basic_parse(fields.get_string("url"sv).value_or({}));
+        if (!url.has_value()) {
+            WebIDL::reject_promise(realm, promise, JS::PrimitiveString::create(vm(), "A valid url is needed"_utf16));
+            return promise;
+        }
+        page().set_same_document_url_override_for_testing(url.release_value());
+    } else {
+        WebIDL::reject_promise(realm, promise, JS::PrimitiveString::create(vm(), Utf16String::formatted("Unknown extension IPC message: '{}'", message)));
+        return promise;
+    }
+    WebIDL::resolve_promise(realm, promise, JS::js_undefined());
+    return promise;
+}
+
+Utf16String Internals::extension_events_received_for_testing()
+{
+    return Utf16String::from_utf8(Extensions::received_extension_ipc_for_testing());
 }
 
 WebIDL::ExceptionOr<void> Internals::set_content_blockers(Utf16String const& patterns_source)

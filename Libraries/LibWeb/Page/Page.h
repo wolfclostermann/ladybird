@@ -254,6 +254,10 @@ public:
     CSSPixelRect web_exposed_available_screen_area() const;
     CSS::PreferredColorScheme preferred_color_scheme() const;
     void set_preferred_color_scheme_override_for_testing(Optional<CSS::PreferredColorScheme> color_scheme) { m_preferred_color_scheme_override_for_testing = color_scheme; }
+
+    // For tests of the UI process's checks: the URL the next same-document navigation reports in place of its own.
+    void set_same_document_url_override_for_testing(Optional<URL::URL> url) { m_same_document_url_override_for_testing = move(url); }
+    Optional<URL::URL> take_same_document_url_override_for_testing() { return exchange(m_same_document_url_override_for_testing, {}); }
     CSS::PreferredContrast preferred_contrast() const;
     CSS::PreferredMotion preferred_motion() const;
 
@@ -731,6 +735,7 @@ private:
     bool m_listen_for_dom_mutations { false };
     bool m_accessibility_interested { false };
     Optional<CSS::PreferredColorScheme> m_preferred_color_scheme_override_for_testing;
+    Optional<URL::URL> m_same_document_url_override_for_testing;
     bool m_force_dark_for_local_roots { false };
 
     // The chain of containers above a document leaves this process at a hosted root, and the process holding the
@@ -995,6 +1000,8 @@ public:
     virtual void request_file(FileRequest) = 0;
     // A context of an extension calls one of the extension APIs, which the UI process carries out.
     virtual void page_did_call_extension_api([[maybe_unused]] String const& extension_id, [[maybe_unused]] String const& context_json, [[maybe_unused]] String const& api, [[maybe_unused]] String const& arguments_json, [[maybe_unused]] u64 call_id) { }
+    // For tests of the UI process's checks: answers an extension event as a renderer would, with whatever dispatch ID.
+    virtual void page_did_finish_extension_event_for_testing([[maybe_unused]] u64 dispatch_id, [[maybe_unused]] bool has_response, [[maybe_unused]] String const& response_json) { }
     // The path of the request is the chrome-extension: URL of a file of an extension. The origin is that of what made
     // the request, which decides whether the extension lets it read the file.
     virtual void request_extension_file(FileRequest request, [[maybe_unused]] Optional<URL::Origin> const& requesting_origin) { request.on_file_request_finish(Error::from_errno(ENOENT)); }

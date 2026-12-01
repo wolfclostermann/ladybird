@@ -618,6 +618,15 @@ static String context_json_for(DOM::Document const& document, ExtensionContext::
     return context.serialized();
 }
 
+static u64 send_api_call(DOM::Document& document, JS::Realm& realm, WebIDL::Promise& promise, String const& extension_id, String const& context_json, String const& api, String const& arguments_json)
+{
+    static u64 s_next_call_id = 0;
+    auto call_id = ++s_next_call_id;
+    pending_calls().set(call_id, { GC::make_root(promise), GC::make_root(realm) });
+    document.page().client().page_did_call_extension_api(extension_id, context_json, api, arguments_json, call_id);
+    return call_id;
+}
+
 // Whether document is the page that runs an extension's Manifest V3 service worker, as a classic script.
 static bool is_classic_service_worker_page(DOM::Document const& document, Extension const& extension)
 {
@@ -714,10 +723,7 @@ GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::
                 return promise->promise();
             }
 
-            static u64 s_next_call_id = 0;
-            auto call_id = ++s_next_call_id;
-            pending_calls().set(call_id, { GC::make_root(promise), GC::make_root(realm) });
-            document->page().client().page_did_call_extension_api(extension_id, context_json_for(*document, type), api, arguments_json, call_id);
+            send_api_call(*document, realm, promise, extension_id, context_json_for(*document, type), api, arguments_json);
             return promise->promise();
         }),
         2, "call"_utf16_fly_string, &realm);
@@ -797,6 +803,48 @@ void ExtensionContext::dispatch_event(String const& event, String const& argumen
             function({});
         }
     }
+}
+
+GC::Ref<WebIDL::Promise> call_api_for_testing(DOM::Document& document, JS::Realm& realm, JsonObject const& fields)
+{
+    auto promise = WebIDL::create_promise(realm);
+    if (!document.navigable()) {
+        WebIDL::reject_promise(realm, promise, JS::Error::create(realm, "The document has no navigable"_utf16));
+        return promise;
+    }
+
+    auto context = MUST(JsonParser::parse(context_json_for(document, ExtensionContext::Type::ContentScript))).as_object();
+    if (auto overrides = fields.get_object("context"sv); overrides.has_value()) {
+        overrides->for_each_member([&](auto const& name, auto const& value) {
+            if (value.is_null())
+                context.remove(name);
+            else
+                context.set(name, value);
+        });
+    }
+
+    send_api_call(document, realm, promise,
+        fields.get_string("extension_id"sv).value_or({}),
+        context.serialized(),
+        fields.get_string("api"sv).value_or({}),
+        fields.get_string("arguments"sv).value_or("[]"_string));
+    return promise;
+}
+
+static JsonArray& received_extension_ipc()
+{
+    static auto& received = *new JsonArray;
+    return received;
+}
+
+void record_received_extension_ipc_for_testing(JsonObject message)
+{
+    received_extension_ipc().must_append(move(message));
+}
+
+String received_extension_ipc_for_testing()
+{
+    return received_extension_ipc().serialized();
 }
 
 void complete_api_call(u64 call_id, bool is_error, String const& payload)

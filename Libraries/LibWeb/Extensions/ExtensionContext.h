@@ -65,4 +65,15 @@ WEB_API void dispatch_event(Page&, String const& extension_id, String const& tar
 // The ID by which the extension APIs name a document's frame: 0 for that of a top-level traversable.
 u64 frame_id_of(DOM::Document const&);
 
+// For tests of the UI process's checks, with the internals object: sends a call to the extension APIs from document as
+// a renderer that lies would. fields may set "extension_id", "api", "arguments" (the JSON text of the arguments) and
+// "context", whose members replace those of the context a content script in document would claim (null removes one).
+// The promise settles with the call's result as that of a context's call would, in realm.
+WEB_API GC::Ref<WebIDL::Promise> call_api_for_testing(DOM::Document&, JS::Realm&, JsonObject const& fields);
+
+// For tests of what the UI process sends where, with the internals object: each extension event and injection that this
+// process received, as a JSON array.
+WEB_API void record_received_extension_ipc_for_testing(JsonObject);
+WEB_API String received_extension_ipc_for_testing();
+
 }

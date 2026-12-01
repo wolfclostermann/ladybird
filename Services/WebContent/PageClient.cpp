@@ -2180,6 +2180,11 @@ void PageClient::page_did_call_extension_api(String const& extension_id, String 
     client().async_did_call_extension_api(m_id, extension_id, context_json, api, arguments_json, call_id);
 }
 
+void PageClient::page_did_finish_extension_event_for_testing(u64 dispatch_id, bool has_response, String const& response_json)
+{
+    client().async_did_finish_extension_event(m_id, dispatch_id, has_response, response_json);
+}
+
 void PageClient::request_file_for_webdriver(u64 command_id, Web::FileRequest file_request)
 {
     client().request_file_for_webdriver(m_id, command_id, move(file_request));

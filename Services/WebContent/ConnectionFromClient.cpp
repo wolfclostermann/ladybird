@@ -3495,8 +3495,26 @@ void ConnectionFromClient::complete_extension_api_call(Web::PageId, u64 call_id,
     Web::Extensions::complete_api_call(call_id, is_error, payload);
 }
 
+// NB: Tests of what the UI process sends where read this back through the internals object.
+static void record_received_extension_ipc(StringView message, Web::PageId page_id, String const& extension_id, String const& target_json, Optional<String const&> event, u64 dispatch_id)
+{
+    if (!Web::HTML::Window::is_internals_object_exposed())
+        return;
+    JsonObject record;
+    record.set("message"sv, message);
+    record.set("pageId"sv, page_id.value());
+    record.set("extensionId"sv, extension_id);
+    record.set("target"sv, target_json);
+    if (event.has_value())
+        record.set("event"sv, *event);
+    // NB: As a string, as a dispatch ID may not fit in a double.
+    record.set("dispatchId"sv, String::number(dispatch_id));
+    Web::Extensions::record_received_extension_ipc_for_testing(move(record));
+}
+
 void ConnectionFromClient::dispatch_extension_event(Web::PageId page_id, String extension_id, String target_json, String event, String arguments_json, u64 dispatch_id)
 {
+    record_received_extension_ipc("dispatch_extension_event"sv, page_id, extension_id, target_json, event, dispatch_id);
     auto page = this->page(page_id);
     if (!page.has_value()) {
         async_did_finish_extension_event(page_id, dispatch_id, false, String {});
@@ -3511,6 +3529,7 @@ void ConnectionFromClient::dispatch_extension_event(Web::PageId page_id, String 
 
 void ConnectionFromClient::inject_into_extension_frames(Web::PageId page_id, String extension_id, String target_json, String details_json, u64 dispatch_id)
 {
+    record_received_extension_ipc("inject_into_extension_frames"sv, page_id, extension_id, target_json, {}, dispatch_id);
     auto page = this->page(page_id);
     if (!page.has_value()) {
         async_did_finish_extension_event(page_id, dispatch_id, true, "[]"_string);

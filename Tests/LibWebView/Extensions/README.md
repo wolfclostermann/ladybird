@@ -52,6 +52,10 @@ repeated.
   - `notify-ext`: `chrome.notifications`. `page.html` has buttons for basic, list and progress notifications, an
     update and Clear all; the background page logs clicks and closings as `NOTIFY ...` lines. Needs the Qt UI (no
     notifications show headless).
+  - `trust-ext`: "Trust". A target for the tests that send the browser extension messages with chosen fields, through
+    `internals.sendExtensionIpcForTesting()`, as a renderer that lies would. Its content script runs on
+    `http://127.0.0.1` only; its background answers messages and changes storage when asked, and `frame.html` may be
+    embedded by any page. `test-webdriver-extensions.py` uses it.
   - `mv3-ext`: the APIs Manifest V3 extensions such as Bitwarden start with. Its service worker uses `importScripts()`
     and its name comes from `_locales/en`; `test-webdriver-extensions.py` runs its checks of `i18n`, `alarms`, `idle`,
     `offscreen`, `runtime.getContexts`, `contextMenus`, registered content scripts and CORS-free fetches in `page.html`.

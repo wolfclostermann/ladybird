@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import http.server
 import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -1013,14 +1014,79 @@ def check_idle_timeout_zero(session, idle_id):
     print("PASS: with a timeout of 0, the background keeps running")
 
 
+# Sends the browser a message of the extension APIs with chosen fields, as a renderer that lies would, and answers with
+# the call's result, or "error <message>".
+SEND_EXTENSION_IPC = """
+const [message, fields, done] = arguments;
+internals.sendExtensionIpcForTesting(message, JSON.stringify(fields)).then(
+    result => done(result === undefined ? "undefined" : result),
+    error => done("error " + (error?.message ?? error)));
+"""
+
+
+def send_extension_ipc(session, message, **fields):
+    return session.run_async(SEND_EXTENSION_IPC, message, fields)
+
+
+# The extension events and injections that the renderer of the current page received.
+def extension_events_received(session):
+    return json.loads(session.run("return internals.extensionEventsReceivedForTesting()"))
+
+
+# Waits for the browser to log that it killed a renderer for a message it sent, and returns the log line.
+def expect_kill(log, message_name):
+    pattern = re.compile(rf"terminating helper process \d+: {re.escape(message_name)} rejected: [^\n]*")
+    deadline = time.monotonic() + helpers["EVENT_TIMEOUT_SECONDS"]
+    while True:
+        if match := pattern.search(Path(log).read_text(errors="replace")):
+            return match.group(0)
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"The browser killed no renderer for {message_name}")
+        time.sleep(0.1)
+
+
+def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
+    session.go(web_page)
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+
+    # The page's renderer, which hosts Trust's content script, may call what a content script may.
+    result = send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.set", arguments='[{"value": "harness"}]')
+    assert not result.startswith("error"), result
+    session.wait_for("return document.documentElement.dataset.trustStorage", lambda value: value == 'local "harness"', "storage.onChanged in the content script")
+    received = extension_events_received(session)
+    assert any(r["message"] == "dispatch_extension_event" and r["extensionId"] == trust_id and r["event"] == "storage.onChanged" for r in received), received
+    print("PASS: internals sends extension API calls and lists the events its renderer received")
+
+    # A renderer that hosts none of Trust's contexts can't call for it.
+    session.go(other_site_page)
+    result = send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.get", arguments='["value"]')
+    assert result.startswith("error"), result
+    assert extension_events_received(session) == [], "a renderer with no context of Trust received its events"
+    print("PASS: a call for an extension that the page hosts no context of is refused")
+
+    # The other messages are sent as asked, which the checks to come decide on.
+    assert send_extension_ipc(session, "finalize_same_document", url=other_site_page + "#harness") == "undefined"
+    assert send_extension_ipc(session, "did_finish_extension_event", dispatch_id=str(2**62), has_response=False) == "undefined"
+    assert send_extension_ipc(session, "unknown_message").startswith("error")
+
+    # The browser's log says when it kills a renderer for a message it sent.
+    # NB: The renderer dies while it runs the script, so the command fails.
+    helpers["request"](session.port, "POST", f"/session/{session.id}/execute/sync", {"script": "internals.sendBadIpcMessageForTesting('cookie-request-unknown-page-id')", "args": []})
+    expect_kill(log, "did_request_cookie")
+    print("PASS: the log tells which message got a renderer killed")
+
+
 @contextlib.contextmanager
-def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments):
+def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments, log=None):
+    # With a log, the browser's output goes there, where expect_kill() looks for the renderers it killed.
+    output = open(log, "w+b") if log is not None else None
     process, port = helpers["launch_webdriver"](
         webdriver_binary,
         "--headless",
         f"--profile-path={work / 'profile'}",
         *(f"--load-extension={work / name}" for name in extensions),
         *arguments,
+        **({"output": output, "stderr": subprocess.STDOUT} if output is not None else {}),
     )
     session = None
     try:
@@ -1037,6 +1103,8 @@ def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *argumen
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+            if output is not None:
+                output.close()
 
 
 def main():
@@ -1060,6 +1128,7 @@ def main():
                 "idle-ext",
                 "persistent-ext",
                 "event-page-ext",
+                "trust-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1096,6 +1165,12 @@ def main():
                 check_context_menu(session, web_page, mv3_id)
                 check_windows(session, web_page, mv3_id)
                 check_webauthn_interfaces(session, web_page)
+
+            # Trust's content script runs on 127.0.0.1 only, so localhost is a page of another site that hosts none.
+            other_site_page = f"http://localhost:{server.server_address[1]}/"
+            log = work / "trust.log"
+            with browser(webdriver_binary, work, ("trust-ext",), "--expose-internals-object", log=log) as session:
+                check_ipc_harness(session, web_page, other_site_page, log, extension_ids(session, 1)["trust"])
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
                 check_idle_background(session, extension_ids(session, 1)["idle"])

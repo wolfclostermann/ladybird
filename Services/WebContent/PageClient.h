@@ -370,6 +370,7 @@ private:
     virtual void request_file(Web::FileRequest) override;
     virtual void request_extension_file(Web::FileRequest, Optional<URL::Origin> const& requesting_origin) override;
     virtual void page_did_call_extension_api(String const& extension_id, String const& context_json, String const& api, String const& arguments_json, u64 call_id) override;
+    virtual void page_did_finish_extension_event_for_testing(u64 dispatch_id, bool has_response, String const& response_json) override;
     virtual URL::BlobURLEntry::Token page_did_add_blob_url_entry(Web::HTML::EnvironmentSettingsObject const&, Utf16String const& url, Web::FileAPI::SerializedBlobURLEntry const&) override;
     virtual void page_did_remove_blob_url_entries(Web::HTML::EnvironmentSettingsObject const&, Vector<Utf16String> const& urls) override;
     virtual void page_did_retain_blob_url_token(Web::HTML::CrossProcessId navigable_id, URL::BlobURLEntry::Token) override;
