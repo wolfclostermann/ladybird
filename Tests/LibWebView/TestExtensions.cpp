@@ -685,6 +685,34 @@ TEST_CASE(invalid_exclude_matches_fail_the_load)
     }
 }
 
+// Like Chromium, an extension whose manifest lets its pages run script from elsewhere, or inline script, does not load;
+// in Manifest V2, what is insecure is taken out of the policy instead, with a warning.
+TEST_CASE(manifest_policies_that_allow_remote_script_fail_the_load)
+{
+    Test::TemporaryDirectory directory { "TestExtensions"sv };
+    auto load_with = [&](StringView manifest) {
+        write_file(directory.path().append("manifest.json"sv), manifest.bytes());
+        return WebView::load_unpacked_extension(directory.path().string());
+    };
+
+    EXPECT(load_with(R"({ "manifest_version": 3, "name": "Remote", "version": "1",
+        "content_security_policy": { "extension_pages": "script-src 'self' https://example.com; object-src 'self'" } })"sv)
+            .is_error());
+    EXPECT(load_with(R"({ "manifest_version": 3, "name": "Same origin", "version": "1",
+        "content_security_policy": { "sandbox": "sandbox allow-scripts allow-same-origin" } })"sv)
+            .is_error());
+
+    auto extension = MUST(load_with(R"({ "manifest_version": 3, "name": "Secure", "version": "1",
+        "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" } })"sv));
+    EXPECT_EQ(extension.content_security_policy.extension_pages, "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"sv);
+    EXPECT(extension.load_warnings.is_empty());
+
+    extension = MUST(load_with(R"({ "manifest_version": 2, "name": "Remote", "version": "1",
+        "content_security_policy": "script-src 'self' http://example.com; object-src 'self'" })"sv));
+    EXPECT_EQ(extension.content_security_policy.extension_pages, "script-src 'self'; object-src 'self';"sv);
+    EXPECT_EQ(extension.load_warnings.size(), 1u);
+}
+
 // Like Chromium, a version is one to four integers from 0 to 65535, separated by dots, none of them but 0 starting with
 // a 0, so that comparing two versions can never be fooled by what one says.
 // https://developer.chrome.com/docs/extensions/reference/manifest/version

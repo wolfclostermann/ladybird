@@ -18,6 +18,7 @@
 #include <AK/Vector.h>
 #include <LibIPC/File.h>
 #include <LibURL/Forward.h>
+#include <LibWebCommon/Extensions/ContentSecurityPolicy.h>
 #include <LibWebCommon/Extensions/InjectionPolicy.h>
 #include <LibWebCommon/Extensions/ResourcePath.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
@@ -72,6 +73,11 @@ struct LoadedExtension {
     Vector<String> granted_origins;
 
     ExtensionLocation location { ExtensionLocation::Unpacked };
+
+    // The Content Security Policies its manifest asks for, checked.
+    Web::Extensions::ManifestContentSecurityPolicy content_security_policy {};
+    // What was wrong with its manifest that did not keep it from loading, as Chromium warns of it.
+    Vector<String> load_warnings {};
 };
 
 // An extension that could not be loaded, and why.

@@ -87,6 +87,12 @@
                 overflow-wrap: anywhere;
             }
 
+            .extension-warning {
+                grid-column: 2 / span 2;
+                color: var(--secondary-text-color);
+                overflow-wrap: anywhere;
+            }
+
             .extension-description {
                 overflow-wrap: anywhere;
             }
@@ -671,6 +677,7 @@
                     actions,
                     element("div", "extension-description", extension.description)
                 );
+                for (const warning of extension.warnings ?? []) row.append(element("div", "extension-warning", warning));
                 if (extension.update) row.append(renderUpdate(extension));
                 if (failure && failure.id === extension.id)
                     row.append(element("div", "extension-failure", failure.error));

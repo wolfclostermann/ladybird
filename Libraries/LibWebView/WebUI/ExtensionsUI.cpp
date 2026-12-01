@@ -219,6 +219,11 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         serialized.set("backgroundInactive"sv, is_inactive);
     }
 
+    JsonArray warnings;
+    for (auto const& warning : extension.load_warnings)
+        warnings.must_append(extension_display_text(warning, maximum_extension_title_length));
+    serialized.set("warnings"sv, move(warnings));
+
     // An update that waits for the extension to go idle, or for the user to agree to what it asks for.
     if (auto pending = Application::the().extension_updater().pending_update(extension.id); pending.has_value()) {
         JsonObject update;

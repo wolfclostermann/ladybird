@@ -270,6 +270,16 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Exte
         return Error::from_string_literal("manifest.json has no valid version");
     }
 
+    // NB: Like Chromium, an extension whose pages could run script from elsewhere, or inline script, does not load.
+    auto content_security_policy = Web::Extensions::manifest_content_security_policy(manifest, extension.load_warnings);
+    if (content_security_policy.is_error()) {
+        dbgln("Extension in {}: {}", directory, content_security_policy.error());
+        return Error::from_string_literal("manifest.json has a content_security_policy that lets the extension's pages run script from elsewhere, or inline script");
+    }
+    extension.content_security_policy = content_security_policy.release_value();
+    for (auto const& warning : extension.load_warnings)
+        warnln("Extension in {}: {}", directory, warning);
+
     extension.id = TRY(extension_id_for(manifest, directory, location, package_id));
     extension.name = manifest.get_string("name"sv).value_or(extension.id);
     extension.version = version.release_value();

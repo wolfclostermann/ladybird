@@ -6,6 +6,7 @@ set(SOURCES
     CSS/PreferredColorScheme.cpp
     CSS/StyleSheetIdentifier.cpp
     CSS/SystemColor.cpp
+    Extensions/ContentSecurityPolicy.cpp
     Extensions/DocumentTarget.cpp
     Extensions/InjectionPolicy.cpp
     Extensions/MatchPattern.cpp
