@@ -905,6 +905,16 @@ void ViewImplementation::load_url(URL::URL const& url, NavigationInitiator initi
 // source is still that page.
 void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation, NavigationInitiator initiator, LocalFileAccess local_file_access)
 {
+    begin_load(move(navigation), move(initiator), move(local_file_access), ShowsURLBeforeCommit::Yes);
+}
+
+void ViewImplementation::load_for_extension(ExtensionNavigation const& navigation, Web::Bindings::NavigationHistoryBehavior history_handling)
+{
+    begin_load(traversable().prepare_navigation_for_extension(navigation, history_handling), navigation.initiator(), navigation.local_file_access(), ShowsURLBeforeCommit::No);
+}
+
+void ViewImplementation::begin_load(Web::HTML::PreparedNavigationDescriptor navigation, NavigationInitiator initiator, LocalFileAccess local_file_access, ShowsURLBeforeCommit shows_url_before_commit)
+{
     if (on_before_browser_initiated_navigation)
         on_before_browser_initiated_navigation();
 
@@ -915,7 +925,10 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
     if (navigation.url.scheme() != "javascript"sv) {
         if (navigation.url.fragment().has_value() && navigation.url.fragment()->contains(":~:"sv))
             m_text_fragment_indication_is_visible = true;
-        m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url };
+        if (shows_url_before_commit == ShowsURLBeforeCommit::Yes)
+            m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url };
+        else
+            m_browser_ui_load.clear();
     }
     traversable().begin_navigation(move(navigation), move(initiator), {}, move(local_file_access));
     if (traversable().has_uncommitted_navigation())

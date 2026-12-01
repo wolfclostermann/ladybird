@@ -2,7 +2,8 @@
 
 # Code acting for an extension must start its navigations as the extension (NavigationInitiator::Extension), never as
 # the browser's UI, which grants what only the user may: a folder of local files, a pending URL in the address bar, and
-# the right to run javascript: URLs in WebUI documents.
+# the right to run javascript: URLs in WebUI documents. A URL the extension chose is loaded only through an
+# ExtensionNavigation, with ViewImplementation::load_for_extension().
 
 import pathlib
 import re
@@ -10,7 +11,9 @@ import sys
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CHECKED_GLOB = "Libraries/LibWebView/Extension*.cpp"
-FORBIDDEN = re.compile(r"\bload_from_browser_ui\s*\(|NavigationInitiator::BrowserUI\b")
+FORBIDDEN = re.compile(
+    r"\bload_from_browser_ui\s*\(|\bload_url\s*\(|\bopen_url_in_new_(tab|window)\s*\(|NavigationInitiator::BrowserUI\b"
+)
 
 
 def main() -> int:

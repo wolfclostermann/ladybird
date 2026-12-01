@@ -1916,7 +1916,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             return complete(error("Tabs cannot be created here"sv));
 
         if (navigation.has_value())
-            view->load_url(navigation->url(), navigation->initiator());
+            view->load_for_extension(*navigation);
 
         auto tab = tab_object_with_id(static_cast<i64>(view->view_id())).value_or(tab_object_for(*view, 0));
         if (navigation.has_value())
@@ -2016,7 +2016,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             auto navigation = extension_navigation(extension, *url_string);
             if (navigation.is_error())
                 return complete(error(navigation.release_error()));
-            view->load_url(navigation.value().url(), navigation.value().initiator());
+            view->load_for_extension(navigation.value());
         }
         if (properties.get_bool("active"sv).value_or(false) || properties.get_bool("highlighted"sv).value_or(false)) {
             if (view->on_activate_tab)
@@ -2123,7 +2123,7 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
             : Application::the().open_blank_new_window({}, source);
         if (!view.has_value())
             return complete(error("Tabs cannot be created here"sv));
-        view->load_url(navigation.value().url(), navigation.value().initiator());
+        view->load_for_extension(navigation.value());
         return complete(undefined_result());
     }
 
@@ -2131,7 +2131,7 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
     auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : active_tab_view();
     if (!view.has_value())
         return complete(error(MUST(String::formatted("No tab with id: {}", tab_id.value_or(-1)))));
-    view->load_url(navigation.value().url(), navigation.value().initiator());
+    view->load_for_extension(navigation.value());
     complete(undefined_result());
 }
 
@@ -2978,9 +2978,8 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         auto id = m_next_window_id++;
         m_created_windows.set(id, { view->view_id(), type });
         if (navigations.is_empty())
-            view->load_url(URL::about_blank(), NavigationInitiator::Extension { extension.id });
-        else
-            view->load_url(navigations.first().url(), navigations.first().initiator());
+            navigations.append(MUST(extension_navigation(extension, "about:blank"sv)));
+        view->load_for_extension(navigations.first());
 
         auto window = window_object(id, true).release_value();
         if (dispatches_events()) {

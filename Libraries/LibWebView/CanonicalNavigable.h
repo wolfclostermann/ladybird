@@ -48,6 +48,8 @@
 
 namespace WebView {
 
+class ExtensionNavigation;
+
 class WEBVIEW_API CanonicalNavigable
     : public Weakable<CanonicalNavigable> {
 public:
@@ -122,6 +124,7 @@ public:
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
     void navigate(URL::URL, NavigationInitiator, Web::HTML::DocumentResource = {}, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
     Web::HTML::PreparedNavigationDescriptor prepare_navigation(URL::URL, Web::HTML::DocumentResource = {}, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
+    Web::HTML::PreparedNavigationDescriptor prepare_navigation_for_extension(ExtensionNavigation const&, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
     // The initiator is who started the navigation, which the UI code path that starts it must say.
     void begin_navigation(Web::HTML::PreparedNavigationDescriptor, NavigationInitiator, RefPtr<WebContentPage> source_page = {}, LocalFileAccess = {});
 

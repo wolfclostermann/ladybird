@@ -74,6 +74,7 @@
 #include <LibWebView/ContentBlocking.h>
 #include <LibWebView/ContextMenuRequest.h>
 #include <LibWebView/DiscardBlockers.h>
+#include <LibWebView/ExtensionNavigation.h>
 #include <LibWebView/ExternalURLHandler.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/HistoryVisitTransition.h>
@@ -293,6 +294,10 @@ public:
     // FIXME: Every initiator gets the semantics of the browser's UI, and its folder grant for a file: URL, until each
     //        policy that depends on who started a navigation reads the initiator.
     void load_url(URL::URL const&, NavigationInitiator, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
+    // A URL an extension chose to open, which it starts as a document of its own would. It reads no more of local files
+    // than the navigation allows, and the address bar shows the URL only once its document commits, so that an
+    // extension can't show the user one URL while the tab still shows another page.
+    void load_for_extension(ExtensionNavigation const&, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
 
     // Shown by about:certificate so only the user, never a web page, can answer it.
     struct CertificateWarning {
@@ -1021,6 +1026,12 @@ protected:
     NonnullRefPtr<BrowsingSession> m_session;
 
     // A load the browser's UI started, whose URL the address bar shows while it is the ongoing navigation.
+    enum class ShowsURLBeforeCommit : u8 {
+        No,
+        Yes,
+    };
+    void begin_load(Web::HTML::PreparedNavigationDescriptor, NavigationInitiator, LocalFileAccess, ShowsURLBeforeCommit);
+
     struct BrowserUILoad {
         Utf16String navigation_id;
         URL::URL url;

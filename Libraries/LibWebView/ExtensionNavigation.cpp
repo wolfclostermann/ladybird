@@ -99,4 +99,23 @@ ErrorOr<ExtensionNavigation, String> ExtensionNavigation::create(LoadedExtension
     VERIFY_NOT_REACHED();
 }
 
+URL::URL ExtensionNavigation::initiator_base_url() const
+{
+    return URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/", m_extension_id))).release_value();
+}
+
+URL::Origin ExtensionNavigation::initiator_origin() const
+{
+    return initiator_base_url().origin();
+}
+
+LocalFileAccess ExtensionNavigation::local_file_access() const
+{
+    // NB: The root names the file by the path the URL gives. A file that path does not name canonically, as through a
+    //     symbolic link, is not covered by it, and is not read.
+    if (m_url.scheme() == "file"sv)
+        return Vector { LocalFileRoot { m_url.file_path(), LocalFileRoot::Scope::File } };
+    return Empty {};
+}
+
 }

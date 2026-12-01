@@ -5,6 +5,7 @@
  */
 
 #include <LibWebView/CanonicalNavigable.h>
+#include <LibWebView/ExtensionNavigation.h>
 
 #include <AK/AnyOf.h>
 #include <AK/Random.h>
@@ -180,6 +181,20 @@ Web::HTML::PreparedNavigationDescriptor CanonicalNavigable::prepare_navigation(U
         .initiator_origin_snapshot = move(initiator_origin_snapshot),
         .initiator_base_url_snapshot = move(initiator_base_url_snapshot),
     };
+}
+
+// AD-HOC: An extension that opens a URL through the extension APIs has no document that navigates, so the navigation is
+//         prepared as the browser's UI prepares one, but with the extension's origin and root as the initiator's, as
+//         Chromium starts such navigations with the extension as their initiator. An about:blank document it opens is
+//         then the extension's, as a document of its own would make one. The user's involvement stays "browser UI",
+//         which the renderer assumes of a navigation without a source document; who started it is told by the
+//         NavigationInitiator, which the policies that depend on it read.
+Web::HTML::PreparedNavigationDescriptor CanonicalNavigable::prepare_navigation_for_extension(ExtensionNavigation const& extension_navigation, Web::Bindings::NavigationHistoryBehavior history_handling)
+{
+    auto navigation = prepare_navigation(extension_navigation.url(), {}, history_handling);
+    navigation.initiator_origin_snapshot = extension_navigation.initiator_origin();
+    navigation.initiator_base_url_snapshot = extension_navigation.initiator_base_url();
+    return navigation;
 }
 
 // Continue the navigate algorithm at step 9 with the values prepared by steps 1-7.

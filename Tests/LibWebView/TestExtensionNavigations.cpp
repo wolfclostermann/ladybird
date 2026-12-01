@@ -11,10 +11,12 @@
 #include <LibCore/File.h>
 #include <LibCore/Socket.h>
 #include <LibCore/TCPServer.h>
+#include <LibCore/Timer.h>
 #include <LibGfx/SystemTheme.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/ExtensionNavigation.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/Utilities.h>
 #include <LibWebView/WebContentClient.h>
@@ -60,6 +62,31 @@ private:
     RefPtr<Core::TCPServer> m_server;
     Vector<NonnullOwnPtr<Core::TCPSocket>> m_connections;
 };
+
+// Takes every connection and never answers, so that a navigation to it stays pending.
+class SilentWebServer {
+public:
+    SilentWebServer()
+    {
+        m_server = MUST(Core::TCPServer::try_create());
+        MUST(m_server->listen(IPv4Address { 127, 0, 0, 1 }, 0));
+        m_server->on_ready_to_accept = [this] { m_connections.append(MUST(m_server->accept())); };
+    }
+
+    URL::URL url() const { return URL::Parser::basic_parse(ByteString::formatted("http://127.0.0.1:{}/pending", *m_server->local_port())).release_value(); }
+
+private:
+    RefPtr<Core::TCPServer> m_server;
+    Vector<NonnullOwnPtr<Core::TCPSocket>> m_connections;
+};
+
+void wait_for(AK::Duration duration)
+{
+    bool waited = false;
+    auto timer = Core::Timer::create_single_shot(duration, [&] { waited = true; });
+    timer->start();
+    Core::EventLoop::current().spin_until([&] { return waited; });
+}
 
 ErrorOr<void> write_file(ByteString const& path, StringView contents)
 {
@@ -201,4 +228,49 @@ TEST_CASE(sandboxed_pages_of_an_extension_load_its_files)
         return IterationDecision::Continue;
     });
     EXPECT_EQ(processes_of_sandboxed_pages, 1u);
+}
+
+// A URL an extension opens in a tab is opened as the extension: the address bar keeps showing the page the tab shows
+// until the URL's document commits, so that the extension can't show the user its URL over another site's page, and an
+// about:blank document it opens is the extension's own, in a process of the extension's.
+TEST_CASE(extensions_open_urls_as_themselves)
+{
+    Test::HeadlessTestEnvironment environment { "TestExtensionNavigations"sv };
+
+    auto extension_directory = LexicalPath::join(environment.directory(), "opening-ext"sv).string();
+    TRY_OR_FAIL(Core::Directory::create(extension_directory, Core::Directory::CreateDirectories::Yes));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "manifest.json"sv).string(), R"({"manifest_version": 3, "name": "Opening", "version": "1"})"sv));
+
+    auto profile_path = ByteString::formatted("--profile-path={}", LexicalPath::join(environment.directory(), "profile"sv).string());
+    auto load_extension = ByteString::formatted("--load-extension={}", extension_directory);
+    StringView arguments[] = { profile_path.view(), load_extension.view() };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>(arguments));
+    VERIFY(app->extensions().size() == 1);
+    auto const& extension = app->extensions().first();
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto view = WebView::HeadlessWebView::create(TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string())), { 800, 600 });
+    Optional<URL::URL> loaded_url;
+    view->on_load_finish = [&](auto const& url) { loaded_url = url; };
+
+    TestWebServer server;
+    auto web_page_url = server.url();
+    view->load_from_browser_ui(web_page_url);
+    Core::EventLoop::current().spin_until([&] { return loaded_url == web_page_url; });
+
+    SilentWebServer silent_server;
+    auto pending = WebView::ExtensionNavigation::create(extension, silent_server.url(), [&](StringView id) { return app->extension_with_id(id); });
+    VERIFY(!pending.is_error());
+    view->load_for_extension(pending.value());
+    wait_for(AK::Duration::from_milliseconds(500));
+    EXPECT(view->traversable().has_uncommitted_navigation());
+    EXPECT_EQ(view->displayed_url(), web_page_url);
+
+    loaded_url = {};
+    auto blank = WebView::ExtensionNavigation::create(extension, "about:blank"sv, [&](StringView id) { return app->extension_with_id(id); });
+    VERIFY(!blank.is_error());
+    view->load_for_extension(blank.value());
+    Core::EventLoop::current().spin_until([&] { return loaded_url == URL::about_blank(); });
+    EXPECT_EQ(view->traversable().active_document().origin(), blank.value().initiator_origin());
+    EXPECT(view->page().client().may_speak_for_extension(extension.id));
 }

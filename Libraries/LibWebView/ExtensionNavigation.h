@@ -13,6 +13,7 @@
 #include <LibURL/URL.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Extensions.h>
+#include <LibWebView/LocalFileRoot.h>
 #include <LibWebView/NavigationInitiator.h>
 
 // Where the URLs an extension asks the browser to open may go: tabs.create, tabs.update, windows.create and
@@ -55,6 +56,12 @@ public:
 
     URL::URL const& url() const { return m_url; }
     NavigationInitiator::Extension initiator() const { return { m_extension_id }; }
+    // The origin and base URL of the extension, which starts the navigation as a document of its own would.
+    URL::Origin initiator_origin() const;
+    URL::URL initiator_base_url() const;
+    // What the navigation may read of local files: a file: URL, which only an extension that may reach file: URLs
+    // opens, reads only that file, never the folder around it as a file the user chose does. Nothing else does.
+    LocalFileAccess local_file_access() const;
 
 private:
     ExtensionNavigation(URL::URL url, String extension_id)
