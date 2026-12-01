@@ -15,13 +15,13 @@ namespace WebView {
 
 void CertificateUI::register_interfaces()
 {
-    register_interface("loadCertificateWarning"sv, [this](auto const&) {
+    register_interface("loadCertificateWarning"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_certificate_warning();
     });
-    register_interface("trustCertificate"sv, [this](auto const& data) {
+    register_interface("trustCertificate"_string, WebUIActivation::Consumed, [this](auto const& data) {
         answer_certificate_warning(data, true);
     });
-    register_interface("rejectCertificate"sv, [this](auto const& data) {
+    register_interface("rejectCertificate"_string, WebUIActivation::Needed, [this](auto const& data) {
         answer_certificate_warning(data, false);
     });
 }

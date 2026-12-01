@@ -67,9 +67,8 @@ private:
     virtual void set_extension_pinned(String extension_id, bool pinned) override;
     virtual void move_pinned_extension(String extension_id, u32 index) override;
     virtual void remove_extension(String extension_id) override;
-    virtual void add_web_ui_page(String host, String title) override;
+    virtual void add_web_ui_page(String host, String title, WebView::WebUIInterfaceActivations interfaces) override;
     virtual void send_web_ui_message(u64 web_ui_id, String name, JsonValue data) override;
-    virtual Messages::HubServer::WebUiConsumeUserActivationResponse web_ui_consume_user_activation(u64 web_ui_id) override;
     virtual void fetch_search_suggestions(u64 request_id, String engine_name, String query, WebView::IsPrivate is_private) override;
     virtual void post_report(u64 request_id, URL::URL url, Vector<HTTP::Header> headers, ByteString body) override;
     void start_request(u64 request_id, ByteString const& method, URL::URL const&, HTTP::HeaderList const& headers, ByteString const& body, HTTP::CacheMode, HTTP::Cookie::IncludeCredentials, WebView::IsPrivate, ReadonlySpan<StringView> response_header_names);

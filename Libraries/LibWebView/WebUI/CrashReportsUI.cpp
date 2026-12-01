@@ -47,16 +47,16 @@ static Optional<String> website_host(String const& website)
 
 void CrashReportsUI::register_interfaces()
 {
-    register_interface("loadReports"sv, [this](auto const&) {
+    register_interface("loadReports"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_reports();
     });
-    register_interface("sendReports"sv, [this](auto const& data) {
+    register_interface("sendReports"_string, WebUIActivation::Consumed, [this](auto const& data) {
         send_reports(data);
     });
-    register_interface("deleteReports"sv, [this](auto const& data) {
+    register_interface("deleteReports"_string, WebUIActivation::Consumed, [this](auto const& data) {
         delete_reports(data);
     });
-    register_interface("showReport"sv, [this](auto const& data) {
+    register_interface("showReport"_string, WebUIActivation::NotNeeded, [this](auto const& data) {
         show_report(data);
     });
 }

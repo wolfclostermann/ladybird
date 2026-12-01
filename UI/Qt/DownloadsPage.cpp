@@ -189,8 +189,6 @@ void DownloadsPage::open_download(JsonValue const& data)
     if (download->status != FileDownloader::DownloadStatus::Completed)
         return;
 
-    if (!consume_user_activation())
-        return;
     RemoteDownloads::the().open(download->id);
 }
 
@@ -203,8 +201,6 @@ void DownloadsPage::show_download_in_folder(JsonValue const& data)
     if (download->status != FileDownloader::DownloadStatus::Completed)
         return;
 
-    if (!consume_user_activation())
-        return;
     RemoteDownloads::the().show_in_folder(download->id);
 }
 

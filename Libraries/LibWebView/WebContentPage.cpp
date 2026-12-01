@@ -1591,6 +1591,16 @@ bool WebContentPage::consume_user_gesture_for_privileged_action(Web::HTML::Cross
     return true;
 }
 
+void WebContentPage::give_user_gesture_for_privileged_action_to_web_ui_documents()
+{
+    auto now = MonotonicTime::now();
+    for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        if (auto& document = navigable.active_document(); document.web_ui_host().has_value())
+            document.set_last_privileged_user_activation(now);
+        return IterationDecision::Continue;
+    });
+}
+
 void WebContentPage::did_consume_user_activation(Web::HTML::UserActivationConsumption consumption)
 {
     auto& page_host = this->traversable();

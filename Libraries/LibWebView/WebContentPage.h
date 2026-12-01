@@ -163,6 +163,10 @@ public:
     // for every document of the tab.
     [[nodiscard]] bool has_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id) const;
     [[nodiscard]] bool consume_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id);
+    // The user picked something in a file picker or select dropdown that the UI drew for the page, or accepted a confirm()
+    // dialog. The WebUI documents the page hosts take that as the user's input, as the choice can come long after the
+    // click that opened the picker or dialog.
+    void give_user_gesture_for_privileged_action_to_web_ui_documents();
 
     bool needs_beforeunload_check() const { return m_needs_beforeunload_check; }
     bool had_user_edits() const { return m_had_user_edits; }

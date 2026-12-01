@@ -92,6 +92,65 @@ def create_session(webdriver_port):
     return session_id
 
 
+# A page of the browser's own, such as about:settings, changes what only the user may change only in answer to the
+# user's input in it. So tests that drive such a page by script run that script from a button that they click, as the
+# user would.
+# NB: The button takes no focus, so a click on it leaves an edit in progress as it was.
+CLICK_TO_RUN_BUTTON = """
+const [args, reply] = arguments;
+document.getElementById("webdriver-click-to-run")?.remove();
+const button = document.createElement("button");
+button.id = "webdriver-click-to-run";
+button.tabIndex = -1;
+button.textContent = "run";
+button.style = "position: fixed; top: 0; left: 0; z-index: 2147483647; width: 120px; height: 40px";
+button.addEventListener("mousedown", event => event.preventDefault());
+button.addEventListener("click", () => {
+    button.remove();
+    (function () {
+ACTION
+    }).apply(null, args);
+});
+window.webDriverWebUIReply = reply === null ? null : new Promise(resolve => {
+    document.addEventListener("WebUIMessage", function listener(event) {
+        if (event.detail.name !== reply) return;
+        document.removeEventListener("WebUIMessage", listener);
+        resolve(event.detail.data);
+    });
+});
+// NB: A modal dialog makes the rest of the page inert, so the button goes in the dialog then.
+([...document.querySelectorAll("dialog[open]")].pop() ?? document.body).append(button);
+"""
+
+
+def click_to_run(webdriver_port, session_id, action, args=(), reply=None):
+    """Runs the script action, with args as its arguments, in the page from a click on it. With a reply, returns the data
+    of the next WebUI message of that name the page gets."""
+
+    def command(path, body):
+        status, payload, response_body = request(webdriver_port, "POST", f"/session/{session_id}/{path}", body)
+        assert status == 200, response_body
+        return payload["value"]
+
+    command("execute/sync", {"script": CLICK_TO_RUN_BUTTON.replace("ACTION", action), "args": [list(args), reply]})
+    element = command("element", {"using": "css selector", "value": "#webdriver-click-to-run"})
+    command(f"element/{next(iter(element.values()))}/click", {})
+    if reply is None:
+        return None
+    return command("execute/async", {"script": "window.webDriverWebUIReply.then(arguments[0]);", "args": []})
+
+
+def send_web_ui_messages_with_click(webdriver_port, session_id, messages, reply=None):
+    """Sends [name, data] pairs from the page with one click."""
+    return click_to_run(
+        webdriver_port,
+        session_id,
+        "for (const [name, data] of arguments[0]) ladybird.sendMessage(name, data);",
+        [[list(message) for message in messages]],
+        reply,
+    )
+
+
 def wait_for_compositor(webdriver_port, session_id):
     # The Compositor takes a screenshot, so once one succeeds, the Compositor is done starting up and waiting in its
     # event loop. A signal sent while it's still starting can land in a system library built without frame pointers,

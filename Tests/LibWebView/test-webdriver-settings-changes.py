@@ -51,21 +51,7 @@ def run_test(webdriver_binary):
                 return command("execute/sync", {"script": source, "args": list(args)})
 
             def change(name, data):
-                return command(
-                    "execute/async",
-                    {
-                        "script": """
-                        const [name, data, done] = arguments;
-                        document.addEventListener('WebUIMessage', function listener(event) {
-                            if (event.detail.name !== 'loadSettings') return;
-                            document.removeEventListener('WebUIMessage', listener);
-                            done(event.detail.data);
-                        });
-                        ladybird.sendMessage(name, data);
-                    """,
-                        "args": [name, data],
-                    },
-                )
+                return helpers["send_web_ui_messages_with_click"](port, session, [[name, data]], "loadSettings")
 
             command("url", {"url": "about:settings#advanced"})
             command(
@@ -102,13 +88,13 @@ def run_test(webdriver_binary):
             """), "An unrelated update replaced an unfinished edit"
 
             # No enabled lists means no download starts, and no loadSettings message is needed.
+            helpers["send_web_ui_messages_with_click"](port, session, [["updateContentBlockerLists", None]])
             assert command(
                 "execute/async",
                 {
                     "script": """
                     const done = arguments[0];
                     const button = document.querySelector('#update-content-blocker-lists');
-                    button.click();
                     setTimeout(() => done(!button.disabled && button.textContent === 'Update enabled lists'), 100);
                 """,
                     "args": [],

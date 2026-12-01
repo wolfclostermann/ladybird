@@ -12,6 +12,7 @@
 #include <AK/NonnullOwnPtr.h>
 #include <AK/String.h>
 #include <LibWebView/Forward.h>
+#include <LibWebView/WebUIActivation.h>
 
 namespace Ladybird {
 
@@ -34,9 +35,6 @@ protected:
     u64 web_ui_id() const { return m_web_ui_id; }
     void send_message(String name, JsonValue data) const;
 
-    // Whether the user clicked in the page just now. This uses up the click, so only one action follows from it.
-    bool consume_user_activation() const;
-
 private:
     u64 m_web_ui_id { 0 };
 };
@@ -48,8 +46,9 @@ public:
 
     using Factory = Function<NonnullOwnPtr<WebUIPage>(u64 web_ui_id, WebView::IsPrivate)>;
 
-    // Makes about:<host> a page of the UI, which opens with a page made by the factory.
-    void register_page(String host, String title, Factory);
+    // Makes about:<host> a page of the UI, which opens with a page made by the factory. The page gets only the messages
+    // given, each only with the user's input that it is given with, which LibWebView checks before the page gets it.
+    void register_page(String host, String title, WebView::WebUIInterfaceActivations, Factory);
 
     void page_opened(u64 web_ui_id, String const& host, WebView::IsPrivate);
     void page_received_message(u64 web_ui_id, String const& name, JsonValue const& data);

@@ -71,6 +71,11 @@ class Session:
     def run(self, script, *args):
         return self.request("POST", "/execute/sync", {"script": script, "args": list(args)})
 
+    # Runs script from a click in the page, as a page of the browser's own, such as about:extensions, changes what only
+    # the user may change only in answer to the user's input.
+    def user_run(self, script, *args):
+        helpers["click_to_run"](self.port, self.id, script, args)
+
     # Runs script with a callback as its last argument, which it calls with the result.
     def run_async(self, script, *args):
         return self.request("POST", "/execute/async", {"script": script, "args": list(args)})
@@ -147,7 +152,7 @@ def check_content_scripts(session, web_page, marker_id):
 
     # Turning the extension off keeps its content scripts out of pages loaded afterwards.
     session.go("about:extensions")
-    session.run(
+    session.user_run(
         "document.querySelector(`.extension[data-id='${arguments[0]}'] input[switch]`).click()",
         marker_id,
     )
@@ -162,7 +167,7 @@ def check_content_scripts(session, web_page, marker_id):
     assert marker is None, f"Marker's content script ran while it was off: {marker!r}"
 
     session.go("about:extensions")
-    session.run(
+    session.user_run(
         "document.querySelector(`.extension[data-id='${arguments[0]}'] input[switch]`).click()",
         marker_id,
     )
@@ -303,7 +308,7 @@ def set_enabled(session, extension_id, enabled):
         f"return document.querySelector(`{row}`) !== null", lambda found: found, "the extension on about:extensions"
     )
     if session.run(f"return document.querySelector(`{row} input[switch]`).checked") != enabled:
-        session.run(f"document.querySelector(`{row} input[switch]`).click()")
+        session.user_run(f"document.querySelector(`{row} input[switch]`).click()")
     session.wait_for(
         f"return document.querySelector(`{row}`).classList.contains('disabled')",
         lambda disabled: disabled is not enabled,
@@ -325,7 +330,7 @@ def click_row_button(session, extension_id, text):
         lambda found: found,
         f"the {text} button on about:extensions",
     )
-    session.run(
+    session.user_run(
         f"[...document.querySelectorAll(`.extension[data-id='{extension_id}'] button`)].find(b => b.textContent === arguments[0]).click()",
         text,
     )
@@ -383,7 +388,7 @@ def check_reload_and_remove(session, web_page, work, marker_id):
     session.go("about:extensions")
     click_row_button(session, marker_id, "Remove")
     assert session.run("return document.querySelector('#remove-dialog').open") is True, "No dialog asked to confirm"
-    session.run("document.querySelector('#remove-dialog button[value=remove]').click()")
+    session.user_run("document.querySelector('#remove-dialog button[value=remove]').click()")
     session.wait_for(
         f"return document.querySelector(`.extension[data-id='{marker_id}']`) === null",
         lambda gone: gone,
@@ -420,7 +425,7 @@ def load_errors(session):
 
 
 def click_load_error_button(session, directory, text):
-    session.run(
+    session.user_run(
         "const row = [...document.querySelectorAll('.load-error')].find(row => row.querySelector('.load-error-directory').textContent === arguments[0]);"
         "[...row.querySelectorAll('button')].find(button => button.textContent === arguments[1]).click()",
         directory,
@@ -497,7 +502,7 @@ def check_installed_folders(session, web_page, work, installed, gone):
     # Removing it says nothing of --load-extension, and it isn't loaded from its folder again.
     click_row_button(session, installed_id, "Remove")
     assert session.run("return document.querySelector('#remove-dialog-command-line').hidden") is True
-    session.run("document.querySelector('#remove-dialog button[value=remove]').click()")
+    session.user_run("document.querySelector('#remove-dialog button[value=remove]').click()")
     session.wait_for(
         f"return document.querySelector(`.extension[data-id='{installed_id}']`) === null",
         lambda removed: removed,
@@ -650,7 +655,7 @@ def check_changing_shortcuts(session, web_page, commands_id):
         lambda found: found,
         "the list of shortcuts",
     )
-    session.run(
+    session.user_run(
         f"document.querySelector(`.shortcuts-extension[data-id='{commands_id}'] .shortcut-row[data-command='_execute_action'] .shortcut-clear`).click()"
     )
     session.wait_for(

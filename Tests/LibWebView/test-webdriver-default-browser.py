@@ -13,27 +13,37 @@ from pathlib import Path
 
 helpers = runpy.run_path(str(Path(__file__).with_name("test-webdriver-delete-session.py")))
 
-# Clicks a part of the row, and resolves with what that sent to the browser. A click that asks the browser to become
-# the default waits for the browser's answer, and tells whether the button was disabled until then and after it.
-CLICK = """
-    const done = arguments[arguments.length - 1];
-    const [target, button] = Array.from(arguments).slice(0, 2).map(selector => document.querySelector(selector));
-    const sent = [];
+# Watches what a click on a part of the row sends to the browser. A click that asks the browser to become the default
+# waits for the browser's answer, and tells whether the button was disabled until then and after it.
+# NB: The click is the user's, through WebDriver, as the page asks the browser only in answer to the user's input.
+WATCH_CLICK = """
+    const button = document.querySelector(arguments[0]);
     const sendMessage = ladybird.sendMessage;
+    const record = window.clickRecord = {sent: []};
     ladybird.sendMessage = (name, data) => {
-        sent.push(name);
+        record.sent.push(name);
+        // NB: The page disables the button in the same click handler.
+        queueMicrotask(() => record.waited = button.disabled);
         sendMessage.call(ladybird, name, data);
     };
-    target.click();
-    ladybird.sendMessage = sendMessage;
-
-    if (sent.length === 0) return done({sent});
-    const waited = button.disabled;
-    document.addEventListener('WebUIMessage', function listener(event) {
-        if (event.detail.name !== 'defaultBrowserResult') return;
-        document.removeEventListener('WebUIMessage', listener);
-        done({sent, waited, waiting: button.disabled});
+    record.restore = () => ladybird.sendMessage = sendMessage;
+    record.answered = new Promise(resolve => {
+        document.addEventListener('WebUIMessage', function listener(event) {
+            if (event.detail.name !== 'defaultBrowserResult') return;
+            document.removeEventListener('WebUIMessage', listener);
+            resolve(button.disabled);
+        });
     });
+"""
+
+CLICK_RESULT = """
+    const done = arguments[0];
+    const record = window.clickRecord;
+    setTimeout(() => {
+        record.restore();
+        if (record.sent.length === 0) return done({sent: record.sent});
+        record.answered.then(waiting => done({sent: record.sent, waited: record.waited, waiting}));
+    }, 100);
 """
 
 # What a headless browser answers, as it has no UI to ask the system.
@@ -88,7 +98,10 @@ def run_test(webdriver_binary):
                 )
 
             def click(selectors, target):
-                return command("execute/async", {"script": CLICK, "args": [selectors[target], selectors["button"]]})
+                script(WATCH_CLICK, selectors["button"])
+                element = command("element", {"using": "css selector", "value": selectors[target]})
+                command(f"element/{next(iter(element.values()))}/click", {})
+                return command("execute/async", {"script": CLICK_RESULT, "args": []})
 
             settings_row = {
                 "group": "#default-browser-group",

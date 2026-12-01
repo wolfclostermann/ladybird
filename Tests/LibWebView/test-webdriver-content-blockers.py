@@ -91,11 +91,14 @@ with tempfile.TemporaryDirectory() as directory:
             return payload["value"]
 
         def settings(name="loadCurrentSettings", data=None, wait_for_idle=True):
+            # NB: A change needs the user's click in the page.
+            if name != "loadCurrentSettings":
+                helpers["send_web_ui_messages_with_click"](port, session, [[name, data]])
             return command(
                 "execute/async",
                 {
                     "script": """
-                const [name, data, waitForIdle, done] = arguments;
+                const [waitForIdle, done] = arguments;
                 const receive = event => {
                     if (event.detail.name !== 'loadSettings') return;
                     // Wait for the requested full snapshot rather than a partial broadcast.
@@ -108,10 +111,9 @@ with tempfile.TemporaryDirectory() as directory:
                     done(event.detail.data);
                 };
                 document.addEventListener('WebUIMessage', receive);
-                ladybird.sendMessage(name, data);
-                if (name !== 'loadCurrentSettings') ladybird.sendMessage('loadCurrentSettings');
+                ladybird.sendMessage('loadCurrentSettings');
             """,
-                    "args": [name, data, wait_for_idle],
+                    "args": [wait_for_idle],
                 },
             )
 
@@ -213,17 +215,15 @@ with tempfile.TemporaryDirectory() as directory:
             )
             == "unsaved rules"
         )
-        command(
-            "execute/sync",
-            {
-                "script": """
+        helpers["click_to_run"](
+            port,
+            session,
+            """
                 document.querySelector('#save-custom-content-blocker-filters').click();
                 const editor = document.querySelector('#custom-content-blocker-filters');
                 editor.value = 'edits made while saving';
                 editor.dispatchEvent(new Event('input', {bubbles: true}));
             """,
-                "args": [],
-            },
         )
         assert settings()["contentBlockers"]["customFilters"] == "unsaved rules"
 
@@ -265,27 +265,38 @@ with tempfile.TemporaryDirectory() as directory:
             ("\f", 11 * 1024 * 1024),
             ("!", 1),
         ):
-            status = command(
-                "execute/async",
+            # NB: The user picks the file, which counts as the user's input. Here a click stands in for that.
+            command(
+                "execute/sync",
                 {
                     "script": """
-                const [character, count, done] = arguments;
                 const status = document.querySelector('#local-content-blocker-list-status');
                 status.textContent = '';
-                const observer = new MutationObserver(() => {
-                    observer.disconnect();
-                    done(status.textContent);
+                window.importStatus = new Promise(resolve => {
+                    const observer = new MutationObserver(() => {
+                        observer.disconnect();
+                        resolve(status.textContent);
+                    });
+                    observer.observe(status, {childList: true, characterData: true, subtree: true});
                 });
-                observer.observe(status, {childList: true, characterData: true, subtree: true});
+            """,
+                    "args": [],
+                },
+            )
+            helpers["click_to_run"](
+                port,
+                session,
+                """
+                const [character, count] = arguments;
                 const files = new DataTransfer();
                 files.items.add(new File([character.repeat(count)], 'import.txt'));
                 const picker = document.querySelector('#local-content-blocker-list-picker');
                 picker.files = files.files;
                 picker.dispatchEvent(new Event('change'));
             """,
-                    "args": [character, count],
-                },
+                [character, count],
             )
+            status = command("execute/async", {"script": "window.importStatus.then(arguments[0]);", "args": []})
             assert status == ("import.txt imported." if count == 1 else "The encoded list is too large to import."), (
                 status
             )

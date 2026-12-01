@@ -1323,15 +1323,35 @@ void Application::create_platform_actions()
 #endif
     m_web_ui_pages = make<WebUIPages>();
     m_bookmarks = make<Bookmarks>(*m_bookmark_store);
-    m_web_ui_pages->register_page("history"_string, "History"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
-        return make<HistoryPage>(web_ui_id, is_private);
-    });
-    m_web_ui_pages->register_page("downloads"_string, "Downloads"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
-        return make<DownloadsPage>(web_ui_id, is_private);
-    });
-    m_web_ui_pages->register_page("version"_string, "Version"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
-        return make<VersionPage>(web_ui_id);
-    });
+    m_web_ui_pages->register_page("history"_string, "History"_string,
+        {
+            { "loadHistoryEntries"_string, WebView::WebUIActivation::NotNeeded },
+            { "removeHistoryEntry"_string, WebView::WebUIActivation::Consumed },
+            { "forgetHistorySite"_string, WebView::WebUIActivation::Consumed },
+        },
+        [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
+            return make<HistoryPage>(web_ui_id, is_private);
+        });
+    m_web_ui_pages->register_page("downloads"_string, "Downloads"_string,
+        {
+            { "loadDownloads"_string, WebView::WebUIActivation::NotNeeded },
+            { "pruneInactiveDownloads"_string, WebView::WebUIActivation::Needed },
+            { "cancelDownload"_string, WebView::WebUIActivation::Needed },
+            { "pauseDownload"_string, WebView::WebUIActivation::Needed },
+            { "resumeDownload"_string, WebView::WebUIActivation::Needed },
+            { "openDownload"_string, WebView::WebUIActivation::Consumed },
+            { "showDownloadInFolder"_string, WebView::WebUIActivation::Consumed },
+        },
+        [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
+            return make<DownloadsPage>(web_ui_id, is_private);
+        });
+    m_web_ui_pages->register_page("version"_string, "Version"_string,
+        {
+            { "loadVersionInfo"_string, WebView::WebUIActivation::NotNeeded },
+        },
+        [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
+            return make<VersionPage>(web_ui_id);
+        });
 
     m_open_task_manager_action = Action::create("Open Task Manager"sv, ActionID::OpenTaskManager, [this]() {
         show_process_manager();

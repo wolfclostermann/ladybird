@@ -28,6 +28,7 @@
 #include <LibWebView/MicrophoneAuthorizer.h>
 #include <LibWebView/ProcessSnapshot.h>
 #include <LibWebView/SessionHistory.h>
+#include <LibWebView/WebUIActivation.h>
 #include <LibWebView/Translator.h>
 #include <LibWebView/UpdateCheck.h>
 #include <LibWebView/ViewImplementation.h>
@@ -131,9 +132,8 @@ endpoint HubServer
     create_view(Hub::NewViewRequest request) => (u64 view_id, Hub::ViewState state)
     view_description(u64 view_id) => (Hub::ViewState state)
     ui_did_start() =|
-    add_web_ui_page(String host, String title) =|
+    add_web_ui_page(String host, String title, WebView::WebUIInterfaceActivations interfaces) =|
     send_web_ui_message(u64 web_ui_id, String name, JsonValue data) =|
-    web_ui_consume_user_activation(u64 web_ui_id) => (bool consumed)
     fetch_search_suggestions(u64 request_id, String engine_name, String query, WebView::IsPrivate is_private) =|
     post_report(u64 request_id, URL::URL url, Vector<HTTP::Header> headers, ByteString body) =|
     stop_request(u64 request_id) =|

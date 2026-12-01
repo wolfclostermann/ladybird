@@ -21,7 +21,7 @@ SupportUI::~SupportUI()
 void SupportUI::register_interfaces()
 {
     s_open_pages->set(this);
-    register_interface("loadPlatformFeatures"sv, [this](auto const&) {
+    register_interface("loadPlatformFeatures"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_platform_features();
     });
 }

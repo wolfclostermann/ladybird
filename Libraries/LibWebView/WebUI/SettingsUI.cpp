@@ -82,60 +82,60 @@ void SettingsUI::register_interfaces()
 {
     m_site_permissions_observer = make<SettingsUISitePermissionsObserver>(*this);
 
-    register_interface("loadFeatures"sv, [this](auto const&) {
+    register_interface("loadFeatures"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_features();
     });
-    register_interface("loadCurrentSettings"sv, [this](auto const&) {
+    register_interface("loadCurrentSettings"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_current_settings();
     });
-    register_interface("refreshSettings"sv, [this](auto const&) {
+    register_interface("refreshSettings"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         broadcast_settings_change();
     });
-    register_interface("loadAvailableEngines"sv, [this](auto const&) {
+    register_interface("loadAvailableEngines"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_available_engines();
     });
 
-    register_interface("setTabSettings"sv, [this](auto const& data) {
+    register_interface("setTabSettings"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_tab_settings(data);
     });
-    register_interface("setSearchEngineSettings"sv, [this](auto const& data) {
+    register_interface("setSearchEngineSettings"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_search_engine_settings(data);
     });
-    register_interface("setContentBlockerEnabled"sv, [this](auto const& data) {
+    register_interface("setContentBlockerEnabled"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_content_blocker_enabled(data);
     });
-    register_interface("setContentBlockerEnabledForSite"sv, [this](auto const& data) {
+    register_interface("setContentBlockerEnabledForSite"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_content_blocker_enabled_for_site(data);
     });
-    register_interface("setContentBlockerListEnabled"sv, [this](auto const& data) {
+    register_interface("setContentBlockerListEnabled"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_content_blocker_list_enabled(data);
     });
-    register_interface("setFilterListUpdatesEnabled"sv, [this](auto const& data) {
+    register_interface("setFilterListUpdatesEnabled"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_filter_list_updates_enabled(data);
     });
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
-    register_interface("setUpdateChecksEnabled"sv, [this](auto const& data) {
+    register_interface("setUpdateChecksEnabled"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_update_checks_enabled(data);
     });
 #endif
-    register_interface("setAppearance"sv, [this](auto const& data) {
+    register_interface("setAppearance"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_appearance(data);
     });
-    register_interface("makeDefaultBrowser"sv, [this](auto const& data) {
+    register_interface("makeDefaultBrowser"_string, WebUIActivation::Consumed, [this](auto const& data) {
         make_default_browser(data);
     });
 
     if (host() == "welcome"sv) {
-        register_interface("completeFirstRun"sv, [this](auto const& data) {
+        register_interface("completeFirstRun"_string, WebUIActivation::Needed, [this](auto const& data) {
             complete_first_run(data);
         });
         return;
     }
 
-    register_interface("loadCrashReportsWaiting"sv, [this](auto const&) {
+    register_interface("loadCrashReportsWaiting"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         crash_reports_changed();
     });
-    register_interface("showCrashReports"sv, [this](auto const&) {
+    register_interface("showCrashReports"_string, WebUIActivation::Consumed, [this](auto const&) {
         if (!CrashReport::is_supported()) {
             async_send_message("crashReportsStatus"sv, "Crash reporting is not available on this platform yet."_string);
             return;
@@ -144,84 +144,84 @@ void SettingsUI::register_interfaces()
         async_send_message("crashReportsStatus"sv, result.is_error() ? "Could not open the crash reports folder."_string : String {});
     });
 
-    register_interface("setNewTabPageURL"sv, [this](auto const& data) {
+    register_interface("setNewTabPageURL"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_new_tab_page_url(data);
     });
-    register_interface("setRestorePreviousSession"sv, [this](auto const& data) {
+    register_interface("setRestorePreviousSession"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_restore_previous_session(data);
     });
-    register_interface("setLanguages"sv, [this](auto const& data) {
+    register_interface("setLanguages"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_languages(data);
     });
-    register_interface("resetHostSetting"sv, [this](auto const& data) {
+    register_interface("resetHostSetting"_string, WebUIActivation::Needed, [this](auto const& data) {
         reset_host_setting(data);
     });
-    register_interface("setContentSettings"sv, [this](auto const& data) {
+    register_interface("setContentSettings"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_content_settings(data);
     });
-    register_interface("setBrowsingBehavior"sv, [this](auto const& data) {
+    register_interface("setBrowsingBehavior"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_browsing_behavior(data);
     });
-    register_interface("setConfigVariable"sv, [this](auto const& data) {
+    register_interface("setConfigVariable"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_config_variable(data);
     });
 
-    register_interface("addCustomSearchEngine"sv, [this](auto const& data) {
+    register_interface("addCustomSearchEngine"_string, WebUIActivation::Needed, [this](auto const& data) {
         add_custom_search_engine(data);
     });
-    register_interface("removeCustomSearchEngine"sv, [this](auto const& data) {
+    register_interface("removeCustomSearchEngine"_string, WebUIActivation::Consumed, [this](auto const& data) {
         remove_custom_search_engine(data);
     });
 
-    register_interface("loadForciblyEnabledSiteSettings"sv, [this](auto const&) {
+    register_interface("loadForciblyEnabledSiteSettings"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_forcibly_enabled_site_settings();
     });
-    register_interface("setSiteSettingPolicy"sv, [this](auto const& data) {
+    register_interface("setSiteSettingPolicy"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_site_setting_policy(data);
     });
-    register_interface("addSiteSettingFilter"sv, [this](auto const& data) {
+    register_interface("addSiteSettingFilter"_string, WebUIActivation::Needed, [this](auto const& data) {
         add_site_setting_filter(data);
     });
-    register_interface("removeSiteSettingFilter"sv, [this](auto const& data) {
+    register_interface("removeSiteSettingFilter"_string, WebUIActivation::Needed, [this](auto const& data) {
         remove_site_setting_filter(data);
     });
-    register_interface("removeAllSiteSettingFilters"sv, [this](auto const& data) {
+    register_interface("removeAllSiteSettingFilters"_string, WebUIActivation::Needed, [this](auto const& data) {
         remove_all_site_setting_filters(data);
     });
 
-    register_interface("estimateBrowsingDataSizes"sv, [this](auto const& data) {
+    register_interface("estimateBrowsingDataSizes"_string, WebUIActivation::NotNeeded, [this](auto const& data) {
         estimate_browsing_data_sizes(data);
     });
-    register_interface("clearBrowsingData"sv, [this](auto const& data) {
+    register_interface("clearBrowsingData"_string, WebUIActivation::Consumed, [this](auto const& data) {
         clear_browsing_data(data);
     });
-    register_interface("setGlobalPrivacyControl"sv, [this](auto const& data) {
+    register_interface("setGlobalPrivacyControl"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_global_privacy_control(data);
     });
-    register_interface("setCrashReportSending"sv, [this](auto const& data) {
+    register_interface("setCrashReportSending"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_crash_report_sending(data);
     });
 
-    register_interface("setServicesNetworkAccessEnabled"sv, [this](auto const& data) {
+    register_interface("setServicesNetworkAccessEnabled"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_services_network_access_enabled(data);
     });
-    register_interface("updateContentBlockerLists"sv, [this](auto const& data) {
+    register_interface("updateContentBlockerLists"_string, WebUIActivation::Needed, [this](auto const& data) {
         update_content_blocker_lists(data);
     });
-    register_interface("addCustomContentBlockerSubscription"sv, [this](auto const& data) {
+    register_interface("addCustomContentBlockerSubscription"_string, WebUIActivation::Needed, [this](auto const& data) {
         add_custom_content_blocker_subscription(data);
     });
-    register_interface("removeContentBlockerList"sv, [this](auto const& data) {
+    register_interface("removeContentBlockerList"_string, WebUIActivation::Needed, [this](auto const& data) {
         remove_content_blocker_list(data);
     });
-    register_interface("importLocalContentBlockerList"sv, [this](auto const& data) {
+    register_interface("importLocalContentBlockerList"_string, WebUIActivation::Needed, [this](auto const& data) {
         import_local_content_blocker_list(data);
     });
-    register_interface("setCustomContentBlockerFilters"sv, [this](auto const& data) {
+    register_interface("setCustomContentBlockerFilters"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_custom_content_blocker_filters(data);
     });
 
-    register_interface("setDNSSettings"sv, [this](auto const& data) {
+    register_interface("setDNSSettings"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_dns_settings(data);
     });
 }

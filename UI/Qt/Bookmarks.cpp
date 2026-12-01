@@ -29,9 +29,20 @@ Bookmarks::Bookmarks(BookmarkStore& store)
     create_menus();
     create_context_menus();
 
-    Application::web_ui_pages().register_page("bookmarks"_string, "Bookmarks"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
-        return make<BookmarksPage>(web_ui_id);
-    });
+    // NB: A bookmark is moved where the user drops it, which can be long after the press that began the drag.
+    //     Importing follows the file the user picked, which counts as the user's input.
+    Application::web_ui_pages().register_page("bookmarks"_string, "Bookmarks"_string,
+        {
+            { "loadBookmarks"_string, WebView::WebUIActivation::NotNeeded },
+            { "moveItem"_string, WebView::WebUIActivation::NotNeeded },
+            { "newFolder"_string, WebView::WebUIActivation::Needed },
+            { "showContextMenu"_string, WebView::WebUIActivation::Needed },
+            { "importBookmarks"_string, WebView::WebUIActivation::Needed },
+            { "exportBookmarks"_string, WebView::WebUIActivation::Consumed },
+        },
+        [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
+            return make<BookmarksPage>(web_ui_id);
+        });
 
     HashTable<String> favicon_hashes;
     for (auto const& favicon_hash : m_store.favicon_hashes())

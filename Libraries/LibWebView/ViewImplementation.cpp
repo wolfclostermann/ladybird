@@ -3382,6 +3382,8 @@ void ViewImplementation::before_unload_closed(bool accepted)
 void ViewImplementation::confirm_closed(bool accepted)
 {
     traversable().for_each_hosting_page([&](WebContentPage& page) {
+        if (accepted)
+            page.give_user_gesture_for_privileged_action_to_web_ui_documents();
         page.async_confirm_closed(accepted);
     });
 }
@@ -3450,6 +3452,8 @@ void ViewImplementation::file_picker_closed(Vector<Web::HTML::SelectedFile> sele
 {
     NonnullRefPtr<WebContentPage> target = m_file_picker_page ? *m_file_picker_page : page();
     m_file_picker_page.clear();
+    if (!selected_files.is_empty())
+        target->give_user_gesture_for_privileged_action_to_web_ui_documents();
     target->async_file_picker_closed(move(selected_files));
 }
 
@@ -3468,6 +3472,8 @@ void ViewImplementation::select_dropdown_closed(Optional<u32> const& selected_it
 {
     NonnullRefPtr<WebContentPage> target = m_select_dropdown_page ? *m_select_dropdown_page : page();
     m_select_dropdown_page.clear();
+    if (selected_item_id.has_value())
+        target->give_user_gesture_for_privileged_action_to_web_ui_documents();
     target->async_select_dropdown_closed(selected_item_id);
 }
 

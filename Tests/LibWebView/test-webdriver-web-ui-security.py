@@ -10,6 +10,7 @@
 # NB: This runs without --expose-internals-object, which would let script fake the user's input.
 
 import argparse
+import contextlib
 import http.server
 import runpy
 import subprocess
@@ -115,6 +116,96 @@ def check_web_ui_only_for_the_user(session, web_page):
     print("PASS: WebUI pages still link to each other, and the user may go back to one")
 
 
+# The settings that about:settings has, which loadCurrentSettings answers with.
+CURRENT_SETTINGS = """
+const done = arguments[0];
+document.addEventListener("WebUIMessage", function listener(event) {
+    if (event.detail.name !== "loadSettings") return;
+    document.removeEventListener("WebUIMessage", listener);
+    done(event.detail.data);
+});
+ladybird.sendMessage("loadCurrentSettings");
+"""
+
+def new_tab_page_url(session):
+    return session.run_async(CURRENT_SETTINGS)["newTabPageURL"]
+
+
+def custom_search_engines(session):
+    return sorted(engine["name"] for engine in session.run_async(CURRENT_SETTINGS)["searchEngine"].get("custom", []))
+
+
+def click_to_send(session, messages):
+    helpers["send_web_ui_messages_with_click"](session.port, session.id, messages)
+
+
+def search_engine(name):
+    return {"name": name, "url": f"https://{name}.example/?q=%s", "suggestionsUrl": ""}
+
+
+# A WebUI page changes what the user may change only in answer to the user's own input: script that sends a setter
+# by itself changes nothing, even where the internals object would let it claim the user's activation. A click may
+# change several settings, but makes only one change that can't be undone, such as removing a search engine.
+def check_privileged_messages_need_a_gesture(session, has_internals):
+    session.go("about:settings")
+    wait_for_web_ui_bridge(session, "the bridge of about:settings")
+    original = new_tab_page_url(session)
+
+    session.run("ladybird.sendMessage('setNewTabPageURL', 'https://scripted.example/')")
+    time.sleep(0.5)
+    assert new_tab_page_url(session) == original, "script changed the new tab page without the user's input"
+
+    if has_internals:
+        session.run("internals.grantTransientActivation(); ladybird.sendMessage('setNewTabPageURL', 'https://internals.example/')")
+        time.sleep(0.5)
+        assert new_tab_page_url(session) == original, "the internals object's activation changed the new tab page"
+        print("PASS: the internals object's activation changes no setting")
+
+    click_to_send(session, [["setNewTabPageURL", "https://clicked.example/"], ["setNewTabPageURL", "https://twice.example/"]])
+    session.wait_for("return 1", lambda _: new_tab_page_url(session) == "https://twice.example/", "a click that changes the new tab page twice")
+    click_to_send(session, [["setNewTabPageURL", original]])
+    session.wait_for("return 1", lambda _: new_tab_page_url(session) == original, "the click to restore the new tab page")
+
+    click_to_send(session, [["addCustomSearchEngine", search_engine("first")], ["addCustomSearchEngine", search_engine("second")]])
+    session.wait_for("return 1", lambda _: custom_search_engines(session) == ["first", "second"], "a click that adds two search engines")
+    # NB: The click's activation lasts the transient activation duration of five seconds.
+    time.sleep(5.5)
+    session.run("ladybird.sendMessage('removeCustomSearchEngine', arguments[0])", search_engine("first"))
+    time.sleep(0.5)
+    assert custom_search_engines(session) == ["first", "second"], "script removed a search engine without the user's input"
+
+    click_to_send(session, [["removeCustomSearchEngine", search_engine("first")], ["removeCustomSearchEngine", search_engine("second")]])
+    session.wait_for("return 1", lambda _: len(custom_search_engines(session)) < 2, "a click that removes a search engine")
+    time.sleep(0.5)
+    assert custom_search_engines(session) == ["second"], "one click removed two search engines"
+    click_to_send(session, [["removeCustomSearchEngine", search_engine("second")]])
+    session.wait_for("return 1", lambda _: custom_search_engines(session) == [], "the click to remove the other search engine")
+    print("PASS: a WebUI page changes settings only in answer to a click, and makes one change that can't be undone per click")
+
+    # The user's answer to a dialog the page shows counts as the user's input, however long the user takes to answer.
+    if not has_internals:
+        for accept in (False, True):
+            time.sleep(5.5)
+            session.run("setTimeout(() => { if (confirm('Change it?')) ladybird.sendMessage('setNewTabPageURL', 'https://confirmed.example/'); });")
+            wait_until_alert_open(session)
+            session.request("POST", "/alert/accept" if accept else "/alert/dismiss", {})
+            time.sleep(0.5)
+            expected = "https://confirmed.example/" if accept else original
+            session.wait_for("return 1", lambda _: new_tab_page_url(session) == expected, f"the new tab page after the dialog was {'accepted' if accept else 'dismissed'}")
+        click_to_send(session, [["setNewTabPageURL", original]])
+        session.wait_for("return 1", lambda _: new_tab_page_url(session) == original, "the click to restore the new tab page")
+        print("PASS: accepting a dialog of a WebUI page counts as the user's input")
+
+
+def wait_until_alert_open(session):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        status, _, _ = helpers["request"](session.port, "GET", f"/session/{session.id}/alert/text")
+        if status == 200:
+            return
+        time.sleep(0.05)
+    raise AssertionError("The dialog never opened")
+
 # A javascript: URL that the address bar, WebDriver or an extension sends a page of the browser's does not run in it,
 # nor one that the page navigates itself to.
 def check_no_javascript_urls(session):
@@ -135,25 +226,42 @@ def run_test(webdriver_binary):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), WebPageHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     web_page = f"http://127.0.0.1:{server.server_address[1]}/"
+    try:
+        with browser(webdriver_binary) as session:
+            check_no_javascript_urls(session)
+            check_web_ui_only_for_the_user(session, web_page)
+            check_privileged_messages_need_a_gesture(session, has_internals=False)
+
+        # NB: The internals object lets script claim the user's activation, which must not count for WebUI pages either.
+        with browser(webdriver_binary, "--expose-internals-object") as session:
+            check_privileged_messages_need_a_gesture(session, has_internals=True)
+    finally:
+        server.shutdown()
+
+
+@contextlib.contextmanager
+def browser(webdriver_binary, *arguments):
     with tempfile.TemporaryDirectory() as directory:
-        process, port = helpers["launch_webdriver"](webdriver_binary, "--headless", "--profile-path", directory)
+        process, port = helpers["launch_webdriver"](webdriver_binary, "--headless", "--profile-path", directory, *arguments)
         session = None
         try:
             session = Session(port, helpers["create_session"](port))
-            check_no_javascript_urls(session)
-            check_web_ui_only_for_the_user(session, web_page)
+            yield session
         finally:
-            try:
-                if session is not None:
-                    helpers["request"](port, "DELETE", f"/session/{session.id}")
-            finally:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                server.shutdown()
+            stop(port, session, process)
+
+
+def stop(port, session, process):
+    try:
+        if session is not None:
+            helpers["request"](port, "DELETE", f"/session/{session.id}")
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 if __name__ == "__main__":
