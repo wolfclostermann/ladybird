@@ -116,7 +116,7 @@ ErrorOr<struct statfs> statfs(StringView path)
         return Error::from_syscall("statfs"sv, EFAULT);
 
     struct statfs file_system = {};
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "statfs"sv));
     if (::statfs(path_string.characters(), &file_system) < 0)
         return Error::from_syscall("statfs"sv, errno);
     return file_system;
@@ -137,7 +137,7 @@ ErrorOr<struct stat> fstatat(int fd, StringView path, int flags)
         return Error::from_syscall("fstatat"sv, EFAULT);
 
     struct stat st = {};
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "fstatat"sv));
 
     if (::fstatat(fd, path_string.characters(), &st, flags) < 0)
         return Error::from_syscall("fstat"sv, errno);
@@ -338,7 +338,7 @@ ErrorOr<int> openat(int fd, StringView path, int options, mode_t mode)
         return Error::from_syscall("open"sv, EFAULT);
 
     // NOTE: We have to ensure that the path is null-terminated.
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "open"sv));
     int rc = ::openat(fd, path_string.characters(), options, mode);
     if (rc < 0)
         return Error::from_syscall("open"sv, errno);
@@ -366,7 +366,7 @@ ErrorOr<struct stat> stat(StringView path)
 
     struct stat st = {};
 
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "stat"sv));
     if (::stat(path_string.characters(), &st) < 0)
         return Error::from_syscall("stat"sv, errno);
     return st;
@@ -379,7 +379,7 @@ ErrorOr<struct stat> lstat(StringView path)
 
     struct stat st = {};
 
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "lstat"sv));
     if (::lstat(path_string.characters(), &st) < 0)
         return Error::from_syscall("lstat"sv, errno);
     return st;
@@ -474,7 +474,7 @@ ErrorOr<void> chmod(StringView pathname, mode_t mode)
     if (!pathname.characters_without_null_termination())
         return Error::from_syscall("chmod"sv, EFAULT);
 
-    ByteString path = pathname;
+    auto path = TRY(path_for_syscall(pathname, "chmod"sv));
     if (::chmod(path.characters(), mode) < 0)
         return Error::from_syscall("chmod"sv, errno);
     return {};
@@ -499,7 +499,7 @@ ErrorOr<void> chown(StringView pathname, uid_t uid, gid_t gid)
     if (!pathname.characters_without_null_termination())
         return Error::from_syscall("chown"sv, EFAULT);
 
-    ByteString path = pathname;
+    auto path = TRY(path_for_syscall(pathname, "chown"sv));
     if (::lchown(path.characters(), uid, gid) < 0)
         return Error::from_syscall("lchown"sv, errno);
     return {};
@@ -508,7 +508,8 @@ ErrorOr<void> chown(StringView pathname, uid_t uid, gid_t gid)
 static ALWAYS_INLINE ErrorOr<pid_t> posix_spawn_wrapper(StringView path, posix_spawn_file_actions_t const* file_actions, posix_spawnattr_t const* attr, char* const arguments[], char* const envp[], StringView function_name, decltype(::posix_spawn) spawn_function)
 {
     pid_t child_pid;
-    if ((errno = spawn_function(&child_pid, path.to_byte_string().characters(), file_actions, attr, arguments, envp)))
+    auto path_string = TRY(path_for_syscall(path, function_name));
+    if ((errno = spawn_function(&child_pid, path_string.characters(), file_actions, attr, arguments, envp)))
         return Error::from_syscall(function_name, errno);
     return child_pid;
 }
@@ -564,8 +565,8 @@ ErrorOr<void> enable_ansi_escape_sequence_processing(int)
 
 ErrorOr<void> link(StringView old_path, StringView new_path)
 {
-    ByteString old_path_string = old_path;
-    ByteString new_path_string = new_path;
+    auto old_path_string = TRY(path_for_syscall(old_path, "link"sv));
+    auto new_path_string = TRY(path_for_syscall(new_path, "link"sv));
     if (::link(old_path_string.characters(), new_path_string.characters()) < 0)
         return Error::from_syscall("link"sv, errno);
     return {};
@@ -573,8 +574,8 @@ ErrorOr<void> link(StringView old_path, StringView new_path)
 
 ErrorOr<void> symlink(StringView target, StringView link_path)
 {
-    ByteString target_string = target;
-    ByteString link_path_string = link_path;
+    auto target_string = TRY(path_for_syscall(target, "symlink"sv));
+    auto link_path_string = TRY(path_for_syscall(link_path, "symlink"sv));
     if (::symlink(target_string.characters(), link_path_string.characters()) < 0)
         return Error::from_syscall("symlink"sv, errno);
     return {};
@@ -582,7 +583,7 @@ ErrorOr<void> symlink(StringView target, StringView link_path)
 
 ErrorOr<void> mkdir(StringView path, mode_t mode)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "mkdir"sv));
     if (::mkdir(path_string.characters(), mode) < 0)
         return Error::from_syscall("mkdir"sv, errno);
     return {};
@@ -590,7 +591,7 @@ ErrorOr<void> mkdir(StringView path, mode_t mode)
 
 ErrorOr<void> chdir(StringView path)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "chdir"sv));
     if (::chdir(path_string.characters()) < 0)
         return Error::from_syscall("chdir"sv, errno);
     return {};
@@ -598,7 +599,7 @@ ErrorOr<void> chdir(StringView path)
 
 ErrorOr<void> rmdir(StringView path)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "rmdir"sv));
     if (::rmdir(path_string.characters()) < 0)
         return Error::from_syscall("rmdir"sv, errno);
     return {};
@@ -614,8 +615,8 @@ ErrorOr<int> mkstemp(Span<char> pattern)
 
 ErrorOr<void> rename(StringView old_path, StringView new_path)
 {
-    ByteString old_path_string = old_path;
-    ByteString new_path_string = new_path;
+    auto old_path_string = TRY(path_for_syscall(old_path, "rename"sv));
+    auto new_path_string = TRY(path_for_syscall(new_path, "rename"sv));
     if (::rename(old_path_string.characters(), new_path_string.characters()) < 0)
         return Error::from_syscall("rename"sv, errno);
     return {};
@@ -623,8 +624,8 @@ ErrorOr<void> rename(StringView old_path, StringView new_path)
 
 ErrorOr<void> renameat(int old_directory_fd, StringView old_path, int new_directory_fd, StringView new_path)
 {
-    ByteString old_path_string = old_path;
-    ByteString new_path_string = new_path;
+    auto old_path_string = TRY(path_for_syscall(old_path, "renameat"sv));
+    auto new_path_string = TRY(path_for_syscall(new_path, "renameat"sv));
     if (::renameat(old_directory_fd, old_path_string.characters(), new_directory_fd, new_path_string.characters()) < 0)
         return Error::from_syscall("renameat"sv, errno);
     return {};
@@ -632,7 +633,7 @@ ErrorOr<void> renameat(int old_directory_fd, StringView old_path, int new_direct
 
 ErrorOr<void> unlink(StringView path)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "unlink"sv));
     if (::unlink(path_string.characters()) < 0)
         return Error::from_syscall("unlink"sv, errno);
     return {};
@@ -640,7 +641,7 @@ ErrorOr<void> unlink(StringView path)
 
 ErrorOr<void> utimensat(int fd, StringView path, struct timespec const times[2], int flag)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "utimensat"sv));
     if (::utimensat(fd, path_string.characters(), times, flag) < 0)
         return Error::from_syscall("utimensat"sv, errno);
     return {};
@@ -836,7 +837,7 @@ ErrorOr<Array<int, 2>> pipe2(int flags, PipeReadEnd)
 
 ErrorOr<void> access(StringView pathname, int mode, int flags)
 {
-    ByteString path_string = pathname;
+    auto path_string = TRY(path_for_syscall(pathname, "access"sv));
     (void)flags;
 
     if (::access(path_string.characters(), mode) < 0)
@@ -857,7 +858,7 @@ ErrorOr<ByteString> readlink(StringView pathname)
     return ByteString::copy(buffer);
 #else
     char data[PATH_MAX];
-    ByteString path_string = pathname;
+    auto path_string = TRY(path_for_syscall(pathname, "readlink"sv));
     int rc = ::readlink(path_string.characters(), data, sizeof(data));
     if (rc == -1)
         return Error::from_syscall("readlink"sv, errno);

@@ -27,6 +27,7 @@ if (APPLE OR LINUX)
         TestLibCoreFile.cpp
         TestLibCoreProcess.cpp
         TestLibCoreStandardPaths.cpp
+        TestLibCoreSystem.cpp
     )
 endif()
 

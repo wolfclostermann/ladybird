@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <AK/ByteString.h>
 #include <AK/Error.h>
 #include <AK/StringView.h>
 #include <LibCore/AddressInfoVector.h>
@@ -66,6 +67,16 @@ struct sockaddr;
 #endif
 
 namespace Core::System {
+
+// A path as the system takes it: a C string, which ends at the first NUL byte. A path with a NUL byte in it would name
+// one file to its caller and another to the system, so it is refused with EINVAL, as if the syscall had refused it.
+// Every path that reaches the system goes through this.
+inline ErrorOr<ByteString> path_for_syscall(StringView path, StringView syscall_name)
+{
+    if (path.contains('\0'))
+        return Error::from_syscall(syscall_name, EINVAL);
+    return ByteString { path };
+}
 
 #if !defined(AK_OS_WINDOWS)
 

@@ -9,6 +9,7 @@
 #include <AK/Debug.h>
 #include <AK/LexicalPath.h>
 #include <LibCore/Notifier.h>
+#include <LibCore/System.h>
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
@@ -144,7 +145,8 @@ ErrorOr<bool> FileWatcherBase::add_watch(ByteString path, FileWatcherEvent::Type
     if (has_flag(event_mask, FileWatcherEvent::Type::DoNotFollowLink))
         inotify_mask |= IN_DONT_FOLLOW;
 
-    int watch_descriptor = ::inotify_add_watch(m_watcher_fd, path.characters(), inotify_mask);
+    auto path_string = TRY(System::path_for_syscall(path, "inotify_add_watch"sv));
+    int watch_descriptor = ::inotify_add_watch(m_watcher_fd, path_string.characters(), inotify_mask);
     if (watch_descriptor < 0)
         return Error::from_errno(errno);
 
