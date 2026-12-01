@@ -30,13 +30,28 @@ EXTENSIONS = Path(__file__).parent / "Extensions" / "extensions"
 WEB_PAGE = b"<!doctype html><title>web page</title><p>A page for content scripts"
 
 
+# A button whose click handler dispatches 8 synthetic ctrl/cmd-clicks on links to open in new tabs.
+CTRL_CLICKS_PAGE = b"""<!doctype html><title>ctrl-clicks</title><button id="go">go</button><script>
+document.getElementById("go").addEventListener("click", () => {
+    for (let i = 0; i < 8; i++) {
+        const link = document.createElement("a");
+        link.href = "/opened-" + i;
+        link.target = "_blank";
+        document.body.append(link);
+        link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, metaKey: true }));
+    }
+});
+</script>"""
+
+
 class WebPageHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        body = CTRL_CLICKS_PAGE if self.path == "/ctrl-clicks" else WEB_PAGE
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(WEB_PAGE)))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(WEB_PAGE)
+        self.wfile.write(body)
 
     def log_message(self, format, *args):
         pass
@@ -1032,6 +1047,24 @@ def check_idle_timeout_zero(session, idle_id):
     print("PASS: with a timeout of 0, the background keeps running")
 
 
+# A click gives the page one press, which opens one link in a new tab however many clicks its script dispatches. That
+# holds for WebDriver's clicks as it does for the user's.
+def check_synthetic_ctrl_clicks(session, web_page):
+    original = session.request("GET", "/window")
+    session.go(web_page + "ctrl-clicks")
+    before = set(session.handles())
+    session.click("#go")
+    time.sleep(2)
+    opened = set(session.handles()) - before
+    assert len(opened) == 1, f"One click opened {len(opened)} tabs"
+
+    for handle in opened:
+        session.switch_to(handle)
+        session.request("DELETE", "/window")
+    session.switch_to(original)
+    print("PASS: a click opens one link in a new tab however many clicks its script dispatches")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments):
     process, port = helpers["launch_webdriver"](
@@ -1137,6 +1170,7 @@ def main():
             (display / "manifest.json").write_text(json.dumps(manifest))
             with browser(webdriver_binary, work, ("display-ext",)) as session:
                 check_display_text(session)
+                check_synthetic_ctrl_clicks(session, web_page)
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"
