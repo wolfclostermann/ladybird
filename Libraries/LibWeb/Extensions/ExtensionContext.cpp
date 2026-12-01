@@ -22,6 +22,7 @@
 #include <LibJS/Runtime/VM.h>
 #include <LibJS/ScriptCompilation.h>
 #include <LibJS/SourceCode.h>
+#include <LibWeb/Bindings/WrapperWorld.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Extensions/ContentScripts.h>
 #include <LibWeb/Extensions/ExtensionContext.h>
@@ -868,6 +869,10 @@ void complete_api_call(u64 call_id, bool is_error, String const& payload)
 
     auto& realm = *call->realm;
     HTML::queue_global_task(HTML::Task::Source::DOMManipulation, realm.global_object(), GC::create_function<void()>(realm.heap(), GC::captures(call->realm, call->promise, is_error, payload), [](auto& realm, auto& promise, auto& is_error, auto& payload) {
+        // A content script's world goes away with its document. The window may outlive it, as an initial about:blank
+        // document's window does for the document that replaces it, so the task runs, but nothing may run in the world.
+        if (Bindings::host_defined_wrapper_world(*realm).is_detached())
+            return;
         HTML::TemporaryExecutionContext execution_context { *realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
         if (is_error)
             WebIDL::reject_promise(*realm, *promise, JS::Error::create(*realm, Utf16String::from_utf8(payload)));
