@@ -933,11 +933,9 @@ void Window::run_activation_notification_steps(DOM::Document& document)
 
     // NB: Only the windows of the navigables this page hosts are notified here, and the UI process notifies those that
     //     other pages host.
-    auto reaches_navigables_other_pages_host = false;
-    auto active_window_of_hosted_navigable = [&](HTML::Navigable& navigable) -> GC::Ptr<Window> {
+    auto active_window_of_hosted_navigable = [](HTML::Navigable& navigable) -> GC::Ptr<Window> {
         if (auto* local_navigable = as_if<LocalNavigable>(navigable))
             return local_navigable->active_window();
-        reaches_navigables_other_pages_host = true;
         return nullptr;
     };
 
@@ -962,8 +960,9 @@ void Window::run_activation_notification_steps(DOM::Document& document)
         window->notify_about_user_activation();
     }
 
-    if (reaches_navigables_other_pages_host)
-        document.page().client().page_did_notify_about_user_activation(document.id());
+    // NB: The UI process is told even when no other page hosts a window to notify: it keeps, per document, the
+    //     activation from input it delivered that may authorise privileged browser actions.
+    document.page().client().page_did_notify_about_user_activation(document.id());
 }
 
 // https://html.spec.whatwg.org/multipage/interaction.html#consume-user-activation

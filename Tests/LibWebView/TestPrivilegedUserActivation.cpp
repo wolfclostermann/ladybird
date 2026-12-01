@@ -14,6 +14,8 @@
 #include <LibTest/TestCase.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/CanonicalDocument.h>
+#include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/Utilities.h>
 
@@ -44,6 +46,25 @@ public:
 
 // NB: Outside test mode, the application would open the user's own profile.
 constexpr Array temporary_profile_arguments { "--temporary-profile"sv };
+
+// The same application with the internals object, which lets a renderer synthesize input, as some tests need. It must not
+// let the renderer authorise privileged browser actions.
+class InternalsTestApplication : public Test::HeadlessApplication {
+    WEB_VIEW_APPLICATION(InternalsTestApplication)
+
+public:
+    explicit InternalsTestApplication(Optional<ByteString> ladybird_binary_path)
+        : Test::HeadlessApplication(move(ladybird_binary_path))
+    {
+    }
+
+    virtual void create_platform_options(WebView::BrowserOptions& browser_options, WebView::RequestServerOptions&, WebView::WebContentOptions& web_content_options) override
+    {
+        browser_options.headless_mode = WebView::HeadlessMode::Test;
+        browser_options.disable_sql_database = WebView::DisableSQLDatabase::Yes;
+        web_content_options.expose_internals_object = WebView::ExposeInternalsObject::Yes;
+    }
+};
 
 size_t view_count()
 {
@@ -125,4 +146,65 @@ TEST_CASE(script_ctrl_clicks_open_one_tab_per_press)
     // NB: Give the renderer's other requests time to reach the UI process; none of them may open another tab.
     spin_for(AK::Duration::from_milliseconds(1000));
     EXPECT_EQ(view_count(), views_before_click + 1);
+}
+
+static constexpr auto button_page = "<!DOCTYPE html><button style=\"position:fixed;left:0;top:0;width:800px;height:600px\">Go</button>"sv;
+
+// Runs script in the view's page and waits for it to set the title, which it does after anything it sent the UI process.
+static void run_and_wait_for_title(WebView::HeadlessWebView& view, StringView script)
+{
+    bool title_changed = false;
+    view.on_title_change = [&](auto const&) { title_changed = true; };
+    view.run_javascript(MUST(String::formatted("{}; document.title = 'ran ' + Math.random();", script)));
+    Core::EventLoop::current().spin_until([&] { return title_changed; });
+    view.on_title_change = nullptr;
+}
+
+// A click the user makes gives the document one gesture that may authorise a privileged browser action, which checking
+// leaves and consuming uses up for the whole tab.
+TEST_CASE(privileged_gesture_needs_ui_input)
+{
+    Test::HeadlessTestEnvironment environment { "TestPrivilegedUserActivation"sv };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>(temporary_profile_arguments));
+
+    auto view = create_view_with_html(button_page);
+    auto& page = view->page();
+    auto document_id = view->traversable().active_document().id();
+
+    EXPECT(!page.has_user_gesture_for_privileged_action(document_id));
+    EXPECT(!page.consume_user_gesture_for_privileged_action(document_id));
+
+    click(*view, { 400, 300 });
+    Core::EventLoop::current().spin_until([&] { return page.has_user_gesture_for_privileged_action(document_id); });
+    EXPECT(page.has_user_gesture_for_privileged_action(document_id));
+
+    // Another document's ID is not this one's gesture.
+    EXPECT(!page.has_user_gesture_for_privileged_action({ document_id.namespace_id, document_id.local_id + 1000 }));
+
+    EXPECT(page.consume_user_gesture_for_privileged_action(document_id));
+    EXPECT(!page.has_user_gesture_for_privileged_action(document_id));
+    EXPECT(!page.consume_user_gesture_for_privileged_action(document_id));
+}
+
+// With the internals object, a renderer may claim activation for input it made up. That counts for the web platform, not
+// for privileged browser actions; input that internals sends through the UI process does.
+TEST_CASE(privileged_gesture_ignores_input_internals_synthesizes)
+{
+    Test::HeadlessTestEnvironment environment { "TestPrivilegedUserActivation"sv };
+    auto app = TRY_OR_FAIL(environment.create_application<InternalsTestApplication>(temporary_profile_arguments));
+
+    auto view = create_view_with_html(button_page);
+    auto& page = view->page();
+    auto document_id = view->traversable().active_document().id();
+
+    EXPECT(page.has_transient_user_activation());
+    EXPECT(!page.has_user_gesture_for_privileged_action(document_id));
+
+    run_and_wait_for_title(*view, "internals.click(400, 300)"sv);
+    EXPECT(!page.has_user_gesture_for_privileged_action(document_id));
+    EXPECT(!page.consume_user_gesture_for_privileged_action(document_id));
+
+    view->run_javascript("internals.clickThroughUIProcess(400, 300)"_string);
+    Core::EventLoop::current().spin_until([&] { return page.has_user_gesture_for_privileged_action(document_id); });
+    EXPECT(page.consume_user_gesture_for_privileged_action(document_id));
 }

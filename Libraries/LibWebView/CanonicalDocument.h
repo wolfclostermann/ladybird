@@ -9,6 +9,7 @@
 #include <AK/NonnullRefPtr.h>
 #include <AK/RefCounted.h>
 #include <AK/RefPtr.h>
+#include <AK/Time.h>
 #include <AK/Weakable.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
@@ -115,6 +116,12 @@ public:
 
     void make_active();
 
+    // When input that the user produced, and that the UI process saw, last gave this document activation. Unlike the
+    // activation a renderer may claim under test mode, the internals object or for any input, this may authorise a
+    // privileged browser action. See WebContentPage::has_user_gesture_for_privileged_action().
+    Optional<MonotonicTime> const& last_privileged_user_activation() const { return m_last_privileged_user_activation; }
+    void set_last_privileged_user_activation(Optional<MonotonicTime> time) { m_last_privileged_user_activation = time; }
+
 private:
     CanonicalDocument(Web::HTML::CrossProcessId id, URL::URL creation_url, URL::Origin, NonnullRefPtr<CanonicalBrowsingContext>, NonnullRefPtr<CanonicalWindow>, Web::HTML::SandboxingFlagSet active_sandboxing_flag_set, IsInitialAboutBlank);
 
@@ -132,6 +139,7 @@ private:
     u32 m_unload_counter { 0 };
     Optional<LocalFileRoot> m_local_file_root;
     Optional<String> m_web_ui_host;
+    Optional<MonotonicTime> m_last_privileged_user_activation;
     RefPtr<WebContentPage> m_host;
 };
 

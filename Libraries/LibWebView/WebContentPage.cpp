@@ -1541,6 +1541,39 @@ bool WebContentPage::consume_transient_user_activation()
     return true;
 }
 
+// NB: Like transient activation, a gesture lasts for the transient activation duration, and consuming it consumes it for
+//     every document of the tab.
+static CanonicalDocument* document_with_privileged_user_gesture(WebContentPage const& page, Web::HTML::CrossProcessId document_id)
+{
+    CanonicalDocument* found = nullptr;
+    page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        auto& document = navigable.active_document();
+        if (document.id() != document_id)
+            return IterationDecision::Continue;
+        if (auto const& time = document.last_privileged_user_activation(); time.has_value() && MonotonicTime::now() - *time < transient_activation_duration)
+            found = &document;
+        return IterationDecision::Break;
+    });
+    return found;
+}
+
+bool WebContentPage::has_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id) const
+{
+    return document_with_privileged_user_gesture(*this, document_id) != nullptr;
+}
+
+bool WebContentPage::consume_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id)
+{
+    if (!document_with_privileged_user_gesture(*this, document_id))
+        return false;
+    traversable().top_level_traversable().for_each_in_inclusive_subtree([](CanonicalNavigable& navigable) {
+        if (navigable.active_session_history_entry())
+            navigable.active_document().set_last_privileged_user_activation({});
+        return IterationDecision::Continue;
+    });
+    return true;
+}
+
 void WebContentPage::did_consume_user_activation(Web::HTML::UserActivationConsumption consumption)
 {
     auto& page_host = this->traversable();
@@ -1559,11 +1592,13 @@ void WebContentPage::did_notify_about_user_activation(Web::HTML::CrossProcessId 
     // NB: The renderer runs the steps for input the view is delivering to it, and it sends this before it reports that
     //     it finished handling that input. So any other claim is a renderer handing out activation for input it never
     //     got, unless automation lets it synthesize input.
-    if (!may_synthesize_input(*this)) {
-        auto view = traversable().view();
-        if (!view.has_value() || !view->is_delivering_user_activation_to(*this))
-            return;
-    }
+    // NB: Only the input that the UI process is delivering, or that a WebDriver input command produces, may authorise a
+    //     privileged browser action. Test mode and the internals object let a renderer claim activation for input it
+    //     made up, which counts for the web platform only.
+    auto view = traversable().view();
+    auto is_privileged_user_gesture = view.has_value() && (view->is_delivering_user_activation_to(*this) || view->is_running_webdriver_input_command_in(*this));
+    if (!is_privileged_user_gesture && !may_synthesize_input(*this))
+        return;
 
     HashTable<Web::HTML::CrossProcessId> notified_document_ids;
     CanonicalNavigable const* navigable = nullptr;
@@ -1575,7 +1610,7 @@ void WebContentPage::did_notify_about_user_activation(Web::HTML::CrossProcessId 
         return IterationDecision::Continue;
     });
     if (navigable)
-        navigable->run_activation_notification_steps_for_active_document(notified_document_ids);
+        navigable->run_activation_notification_steps_for_active_document(notified_document_ids, is_privileged_user_gesture ? CanonicalNavigable::IsPrivilegedUserGesture::Yes : CanonicalNavigable::IsPrivilegedUserGesture::No);
 }
 
 void WebContentPage::webdriver_user_prompt_handling_complete(u64 request_id, Web::WebDriver::Response response)

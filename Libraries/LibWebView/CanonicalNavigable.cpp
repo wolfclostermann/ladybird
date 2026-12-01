@@ -582,12 +582,12 @@ bool CanonicalNavigable::active_document_is_fully_active_descendant_of_a_top_lev
 }
 
 // https://html.spec.whatwg.org/multipage/interaction.html#activation-notification
-void CanonicalNavigable::run_activation_notification_steps_for_active_document(HashTable<Web::HTML::CrossProcessId>& notified_document_ids) const
+void CanonicalNavigable::run_activation_notification_steps_for_active_document(HashTable<Web::HTML::CrossProcessId>& notified_document_ids, IsPrivilegedUserGesture is_privileged_user_gesture) const
 {
-    auto const& document = active_document();
+    auto& document = active_document();
 
     // 2. Let windows be « document's relevant global object ».
-    Vector<NonnullRefPtr<CanonicalDocument const>> windows { document };
+    Vector<NonnullRefPtr<CanonicalDocument>> windows { document };
 
     // 3. Extend windows with the active window of each of document's ancestor navigables.
     for (auto const* ancestor = parent(); ancestor; ancestor = ancestor->parent())
@@ -596,7 +596,7 @@ void CanonicalNavigable::run_activation_notification_steps_for_active_document(H
     // 4. Extend windows with the active window of each of document's descendant navigables, filtered to include only
     //    those navigables whose active document's origin is same origin with document's origin.
     for_each_in_subtree([&](CanonicalNavigable const& descendant) {
-        auto const& descendant_document = descendant.active_document();
+        auto& descendant_document = descendant.active_document();
         if (descendant_document.origin().is_same_origin(document.origin()))
             windows.append(descendant_document);
         return IterationDecision::Continue;
@@ -606,6 +606,10 @@ void CanonicalNavigable::run_activation_notification_steps_for_active_document(H
     // NB: The page hosting the window's document runs steps 5.1 and 5.2. Running them again for the same input changes
     //     nothing, so a window already notified for it is skipped.
     for (auto const& window : windows) {
+        // NB: The UI process keeps the activation that may authorise privileged browser actions itself, for every window,
+        //     including those whose page ran the steps.
+        if (is_privileged_user_gesture == IsPrivilegedUserGesture::Yes)
+            window->set_last_privileged_user_activation(MonotonicTime::now());
         if (notified_document_ids.set(window->id()) != HashSetResult::InsertedNewEntry)
             continue;
         if (auto const& host = window->host())
