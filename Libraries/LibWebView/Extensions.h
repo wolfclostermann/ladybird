@@ -101,6 +101,8 @@ struct ContentScriptDeclaration {
     bool match_about_blank { false };
     // "ISOLATED", the extension's own world, or "MAIN", the page's.
     String world;
+    // A script registered with chrome.scripting runs only where the extension has host access.
+    Web::Extensions::ContentScriptSource source { Web::Extensions::ContentScriptSource::Manifest };
 };
 // The content script with the sources of its files, as the WebContent processes take it. A file it names by a path that
 // is not one of the extension's files fails it.

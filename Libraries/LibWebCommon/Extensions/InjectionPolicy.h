@@ -91,8 +91,9 @@ WEBCOMMON_API Optional<URL::URL> url_for_matching(FrameInfo const& self, bool ma
 // not a web page or a local file, or one framed by another extension's page or a page of the browser's own.
 WEBCOMMON_API bool is_restricted_for_injection(InjectionTarget const&, StringView extension_id);
 
-// Whether a content script runs in target.
-// FIXME: Hold file: URLs to file_access, and dynamic scripts to the extension's host permissions.
+// Whether a content script runs in target. One registered with chrome.scripting runs only where the extension has host
+// access.
+// FIXME: Hold file: URLs to file_access.
 WEBCOMMON_API bool content_script_matches(ContentScriptMatcher const&, ExtensionAccess const&, InjectionTarget const&);
 
 // Whether chrome.scripting may inject into target, for an extension with access, and an activeTab grant for the

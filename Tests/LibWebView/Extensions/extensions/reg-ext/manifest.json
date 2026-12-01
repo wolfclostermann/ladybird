@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Registrar",
+  "version": "1.0",
+  "description": "Registers content scripts for every site with only the scripting permission, and asks for a host later.",
+  "permissions": ["scripting"],
+  "optional_host_permissions": ["http://127.0.0.1/*"]
+}

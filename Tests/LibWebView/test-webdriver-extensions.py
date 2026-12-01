@@ -1589,6 +1589,57 @@ def check_content_scripts_may_not_name_extension_pages(session):
     print("PASS: an extension whose content scripts name extension pages does not load")
 
 
+REGISTRAR_MARKERS = "return [document.documentElement.dataset.registrarIsolated ?? null, document.documentElement.dataset.registrarMain ?? null]"
+
+# Calls a chrome.scripting function with the arguments given, and says what it gave.
+SCRIPTING_CALL = """
+const [name, argument, done] = arguments;
+chrome.scripting[name](argument).then(value => done(value === undefined ? "ok" : value), error => done("error " + error.message));
+"""
+
+
+# An extension with only the scripting permission may register content scripts for any pattern, as it may be granted
+# the hosts later, but they run only where it has host access: otherwise it would need no host permission to read and
+# change every page. Patterns of schemes content scripts may not run in are refused, and the call changes nothing.
+def check_registered_content_scripts_need_host_access(session, web_page, registrar_id):
+    page = f"chrome-extension://{registrar_id}/page.html"
+    session.go(page)
+    register = lambda scripts: session.run_async(SCRIPTING_CALL, "registerContentScripts", scripts)
+    registered_ids = lambda: [script["id"] for script in session.run_async(SCRIPTING_CALL, "getRegisteredContentScripts", None)]
+
+    assert register([{"id": "isolated", "matches": ["<all_urls>"], "js": ["spy.js"]}]) == "ok"
+    assert register([{"id": "main", "matches": ["<all_urls>"], "js": ["main-spy.js"], "world": "MAIN"}]) == "ok"
+    for pattern in ("chrome-extension://*/*", f"chrome-extension://{registrar_id}/*", "data:*", "about:blank"):
+        outcome = register([{"id": "valid", "matches": ["http://127.0.0.1/*"], "js": ["spy.js"]}, {"id": "bad", "matches": [pattern], "js": ["spy.js"]}])
+        assert outcome == f"error Invalid url pattern '{pattern}'", (pattern, outcome)
+    outcome = register([{"id": "bad", "matches": ["http://127.0.0.1/*"], "excludeMatches": ["chrome-extension://*/*"], "js": ["spy.js"]}])
+    assert outcome == "error Invalid url pattern 'chrome-extension://*/*'", outcome
+    outcome = session.run_async(SCRIPTING_CALL, "updateContentScripts", [{"id": "isolated", "matches": ["chrome-extension://*/*"]}])
+    assert outcome == "error Invalid url pattern 'chrome-extension://*/*'", outcome
+    assert registered_ids() == ["isolated", "main"], registered_ids()
+
+    session.go(web_page)
+    time.sleep(1)
+    assert session.run(REGISTRAR_MARKERS) == [None, None], "Registrar's content scripts ran without host access"
+
+    # Narrowing the patterns to the very host it may ask for gives it no access either.
+    session.go(page)
+    outcome = session.run_async(SCRIPTING_CALL, "updateContentScripts", [{"id": "isolated", "matches": ["http://127.0.0.1/*"]}])
+    assert outcome == "ok", outcome
+    session.go(web_page)
+    time.sleep(1)
+    assert session.run(REGISTRAR_MARKERS) == [None, None], "Registrar's content scripts ran without host access"
+    print("PASS: registered content scripts run only with host access, and may not name extension pages or data:")
+
+    # Once the user grants the host, both run there.
+    session.go(page)
+    session.run(REQUEST_BUTTON)
+    assert click_request(session, {"origins": ["http://127.0.0.1/*"]}, 1) == {"granted": True}
+    session.go(web_page)
+    session.wait_for(REGISTRAR_MARKERS, lambda markers: markers == ["ran", "ran"], "Registrar's content scripts once granted the host")
+    print("PASS: registered content scripts run once the user grants the host")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments, log=None):
     # With a log, the browser's output goes there, where expect_kill() looks for the renderers it killed.
@@ -1648,6 +1699,7 @@ def main():
                 "nav-ext",
                 "xext-ext",
                 "xext-bad-ext",
+                "reg-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1711,6 +1763,9 @@ def main():
                 ids = extension_ids(session, 2)
                 check_content_scripts_may_not_name_extension_pages(session)
                 check_extension_pages_are_kept_from_extensions(session, web_page, ids["cross"], ids["war"])
+
+            with browser(webdriver_binary, work, ("reg-ext",), "--extension-prompt-answer-for-tests=accept") as session:
+                check_registered_content_scripts_need_host_access(session, web_page, extension_ids(session, 1)["registrar"])
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
                 check_idle_background(session, extension_ids(session, 1)["idle"])

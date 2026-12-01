@@ -2302,9 +2302,20 @@ static ExtensionHost::CallResult registered_content_scripts_call(LoadedExtension
             .all_frames = registration.get_bool("allFrames"sv).value_or(false),
             .match_about_blank = registration.get_bool("matchOriginAsFallback"sv).value_or(false),
             .world = registration.get_string("world"sv).value_or("ISOLATED"_string),
+            .source = Web::Extensions::ContentScriptSource::Dynamic,
         };
         if (declaration.matches.is_empty())
             return error(MUST(String::formatted("Script with ID '{}' must specify 'matches'", *id)));
+        // NB: As in Chromium, a pattern is checked as a pattern, not against the extension's host permissions, which
+        //     it may be granted later. The script runs only where it has them, when it would run.
+        for (auto const& pattern : declaration.matches) {
+            if (Web::Extensions::MatchPattern::parse(pattern, Web::Extensions::MatchPatternKind::ContentScript).is_error())
+                return error(MUST(String::formatted("Invalid url pattern '{}'", pattern)));
+        }
+        for (auto const& pattern : declaration.exclude_matches) {
+            if (Web::Extensions::MatchPattern::parse(pattern, Web::Extensions::MatchPatternKind::ContentScript).is_error())
+                return error(MUST(String::formatted("Invalid url pattern '{}'", pattern)));
+        }
         if (declaration.js.is_empty() && declaration.css.is_empty())
             return error(MUST(String::formatted("Script with ID '{}' must specify at least one 'css' or 'js' file", *id)));
 

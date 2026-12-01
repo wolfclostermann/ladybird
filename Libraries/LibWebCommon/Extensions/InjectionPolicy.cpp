@@ -142,6 +142,10 @@ bool content_script_matches(ContentScriptMatcher const& matcher, ExtensionAccess
         return false;
     if (!target.url_for_matching.has_value())
         return false;
+    // A script registered with chrome.scripting runs only where the extension has host access, unlike one in its
+    // manifest, whose patterns the user saw as it was installed. Otherwise it could register a script for any page.
+    if (matcher.source == ContentScriptSource::Dynamic && !access.has_host_access(*target.url_for_matching))
+        return false;
     return matcher.url_is_matched(*target.url_for_matching);
 }
 

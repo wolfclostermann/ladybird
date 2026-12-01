@@ -268,3 +268,33 @@ TEST_CASE(scripting_reaches_no_extension_page)
     EXPECT(!may_inject_programmatically(access, AncestorChain { { frame("data:text/html,x"sv) } }.target(), true));
     EXPECT(may_inject_programmatically(access, AncestorChain { { frame("https://a.test/"sv) } }.target(), false));
 }
+
+// A script registered with chrome.scripting runs only where the extension has host access, whatever its patterns, in
+// both worlds, and starts to once the user grants it. One in the manifest needs no host access.
+TEST_CASE(registered_content_scripts_need_host_access)
+{
+    auto id = String::from_utf8_without_validation(own_id.bytes());
+    auto manifest = json(R"({"manifest_version": 3, "host_permissions": ["https://a.test/*"]})"sv);
+    auto access = ExtensionAccess::from(id, manifest, {});
+    auto granted = ExtensionAccess::from(id, manifest, Vector { "https://b.test/*"_string });
+
+    auto isolated = MUST(ContentScriptMatcher::from_json(json(R"({"matches": ["<all_urls>"], "all_frames": true, "match_about_blank": true, "source": "dynamic"})"sv)));
+    auto main = MUST(ContentScriptMatcher::from_json(json(R"({"matches": ["<all_urls>"], "world": "MAIN", "source": "dynamic"})"sv)));
+    auto from_manifest = MUST(ContentScriptMatcher::from_json(json(R"({"matches": ["<all_urls>"]})"sv)));
+    EXPECT(isolated.source == ContentScriptSource::Dynamic);
+    EXPECT(main.source == ContentScriptSource::Dynamic);
+
+    auto permitted = AncestorChain { { frame("https://a.test/"sv) } }.target();
+    auto other_site = AncestorChain { { frame("https://b.test/"sv) } }.target();
+    auto blank_in_permitted = AncestorChain { { frame_of_origin("about:blank"sv, "https://a.test/"sv), frame("https://a.test/"sv) } }.target();
+    auto blank_in_other_site = AncestorChain { { frame_of_origin("about:blank"sv, "https://b.test/"sv), frame("https://b.test/"sv) } }.target();
+
+    for (auto const* matcher : { &isolated, &main }) {
+        EXPECT(content_script_matches(*matcher, access, permitted));
+        EXPECT(!content_script_matches(*matcher, access, other_site));
+        EXPECT(content_script_matches(*matcher, granted, other_site));
+    }
+    EXPECT(content_script_matches(isolated, access, blank_in_permitted));
+    EXPECT(!content_script_matches(isolated, access, blank_in_other_site));
+    EXPECT(content_script_matches(from_manifest, access, other_site));
+}

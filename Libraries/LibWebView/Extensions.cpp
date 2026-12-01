@@ -229,6 +229,8 @@ ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension const& extens
     serialized.set("all_frames"sv, declaration.all_frames);
     serialized.set("match_about_blank"sv, declaration.match_about_blank);
     serialized.set("world"sv, declaration.world == "MAIN"sv ? "MAIN"sv : "ISOLATED"sv);
+    if (declaration.source == Web::Extensions::ContentScriptSource::Dynamic)
+        serialized.set("source"sv, "dynamic"sv);
 
     JsonArray js;
     for (auto const& path : declaration.js) {

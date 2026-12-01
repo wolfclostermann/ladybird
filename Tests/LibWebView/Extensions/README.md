@@ -79,6 +79,9 @@ repeated.
     run in its own pages, in `war-ext`'s, in web pages those frame, or in `data:` documents, that `scripting` can't
     reach any extension's page and that `webNavigation.getAllFrames` leaves out other extensions' frames.
     `xext-bad-ext` ("Crossbad") names `chrome-extension://*/*` in its content script's matches and must fail to load.
+  - `reg-ext`: "Registrar". Only `scripting`, with `http://127.0.0.1/*` as an optional host permission.
+    `test-webdriver-extensions.py` registers content scripts for `<all_urls>` from its page, which must not run until
+    the host is granted, and patterns that name extension pages or `data:`, which must be refused.
   - `key-ext`, `log-ext`, `diag-ext`: synthetic key events, content script `console.log`, general diagnostics.
   - `broken-ext` (invalid JSON), `bad-ext` (unsupported manifest version), `nothing-ext` (a manifest and nothing
     else): load failures and the about:extensions layout.
