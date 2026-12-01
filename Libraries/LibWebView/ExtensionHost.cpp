@@ -10,6 +10,7 @@
 #include <AK/Random.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
+#include <LibCore/Timer.h>
 #include <LibDatabase/Database.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
@@ -23,8 +24,9 @@
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionAlarms.h>
-#include <LibWebView/ExtensionHost.h>
+#include <LibWebView/ExtensionBackgroundLifetimes.h>
 #include <LibWebView/ExtensionContextMenus.h>
+#include <LibWebView/ExtensionHost.h>
 #include <LibWebView/ExtensionIdle.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/HistoryStore.h>
@@ -236,7 +238,6 @@ static Optional<JsonObject> window_object(i64 id, bool with_tabs)
     return window;
 }
 
-
 // https://developer.chrome.com/docs/extensions/reference/api/runtime#type-ExtensionContext
 // The contexts of an extension that runtime.getContexts tells of: its background, its popup and its pages in tabs and in
 // their frames. Like Chromium's service worker, a Manifest V3 extension's background has no document to tell of.
@@ -309,7 +310,8 @@ static JsonArray extension_contexts(LoadedExtension const& extension, JsonObject
                 context.set("frameId"sv, static_cast<i64>(frame_id_of(navigable)));
             }
             context.set("tabId"sv, is_tab ? static_cast<i64>(view.view_id()) : -1);
-            context.set("windowId"sv, is_tab ? window_id_of_view(view) : is_popup ? window_id : -1);
+            context.set("windowId"sv, is_tab ? window_id_of_view(view) : is_popup ? window_id
+                                                                                  : -1);
             add(move(context));
             return IterationDecision::Continue;
         });
@@ -530,7 +532,16 @@ bool ExtensionHost::content_script_may_call(LoadedExtension const& extension, St
 
 void ExtensionHost::handle_api_call(WebContentPage& page, String const& extension_id, String const& context_json, String const& api, String const& arguments_json, u64 call_id)
 {
-    auto complete = [page = NonnullRefPtr { page }, call_id](CallResult result) {
+    // A call that a background page is waiting for keeps it from stopping, as Firefox keeps an event page while it
+    // waits for permissions.request.
+    Optional<u64> call_in_flight;
+    if (Application::the().is_extension_background_view(page.view())) {
+        call_in_flight = ++m_next_background_call_id;
+        m_background_calls_in_flight.set(*call_in_flight, { .view_id = page.view().view_id(), .started = MonotonicTime::now_coarse() });
+    }
+    auto complete = [this, page = NonnullRefPtr { page }, call_id, call_in_flight](CallResult result) {
+        if (call_in_flight.has_value())
+            m_background_calls_in_flight.remove(*call_in_flight);
         page->async_complete_extension_api_call(call_id, result.is_error, result.payload);
     };
 
@@ -544,6 +555,22 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
     if (!caller.has_value()) {
         dbgln("Extension API: refused {} for extension {} from a page that hosts none of its contexts", api, extension_id);
         complete(error("This page has no context of the extension"sv));
+        return;
+    }
+
+    // Like Chromium since version 110, a call to an extension API keeps the background page that made it from stopping.
+    note_background_activity(page, ExtensionBackgroundLifetimes::Activity::ApiCall);
+
+    // The background page tells which events it listens for, which start it again once it has stopped.
+    if (api == "_background.setListening"sv) {
+        auto parsed = JsonParser::parse(arguments_json);
+        if (*caller != Caller::ContentScript && Application::the().extension_background_view(extension_id) == &page.view()
+            && !parsed.is_error() && parsed.value().is_array() && parsed.value().as_array().size() == 2) {
+            auto const& listening_arguments = parsed.value().as_array();
+            if (listening_arguments.at(0).is_string() && listening_arguments.at(1).is_bool())
+                m_background_lifetimes->set_listening(extension_id, listening_arguments.at(0).as_string(), listening_arguments.at(1).as_bool());
+        }
+        complete(undefined_result());
         return;
     }
 
@@ -874,7 +901,8 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
 
     if (api.starts_with("alarms."sv)) {
         auto alarms_result = m_alarms->call(extension.id, api.substring_view(7), arguments);
-        return complete(alarms_result.is_error ? error(alarms_result.error) : alarms_result.value.is_null() ? undefined_result() : result(alarms_result.value));
+        return complete(alarms_result.is_error ? error(alarms_result.error) : alarms_result.value.is_null() ? undefined_result()
+                                                                                                            : result(alarms_result.value));
     }
     if (api.starts_with("contextMenus."sv)) {
         auto menus_result = m_context_menus->call(extension.id, api.substring_view(13), arguments);
@@ -882,7 +910,8 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
     }
     if (api.starts_with("idle."sv)) {
         auto idle_result = m_idle->call(extension.id, api.substring_view(5), arguments);
-        return complete(idle_result.is_error ? error(idle_result.error) : idle_result.value.is_null() ? undefined_result() : result(idle_result.value));
+        return complete(idle_result.is_error ? error(idle_result.error) : idle_result.value.is_null() ? undefined_result()
+                                                                                                      : result(idle_result.value));
     }
 
     // https://developer.chrome.com/docs/extensions/reference/api/permissions
@@ -967,7 +996,7 @@ void ExtensionHost::runtime_send_message(WebContentPage& page, LoadedExtension c
             complete({ .is_error = false, .payload = response.release_value() });
         });
     };
-    if (Application::the().extension_background_view(extension.id) && !m_loaded_background_pages.contains(extension.id)) {
+    if (wake_background_page_for(extension.id, "runtime.onMessage"sv)) {
         m_waiting_for_background_page.ensure(extension.id).append(move(send));
         return;
     }
@@ -981,6 +1010,17 @@ void ExtensionHost::background_page_did_load(LoadedExtension const& extension)
     if (m_loaded_background_pages.contains(extension.id))
         return;
     m_loaded_background_pages.set(extension.id);
+    if (background_page_may_stop(extension))
+        m_background_lifetimes->background_did_start(extension.id);
+
+    // A page started again after it stopped while idle isn't told of the installation or the browser's start again,
+    // as Chromium and Firefox don't. Only the events that waited for it go.
+    if (m_started_background_pages.contains(extension.id)) {
+        for (auto& send : m_waiting_for_background_page.take(extension.id).value_or({}))
+            send();
+        return;
+    }
+    m_started_background_pages.set(extension.id);
 
     // An extension is installed when the profile first runs it, and updated when it runs with another version.
     auto path = LexicalPath::join(Application::profile().paths().data, "Extensions"sv, extension.id, "installed.json"sv).string();
@@ -1015,6 +1055,196 @@ void ExtensionHost::background_page_did_load(LoadedExtension const& extension)
     // The messages that waited go once the listeners of the event have run, as the event was dispatched first.
     for (auto& send : m_waiting_for_background_page.take(extension.id).value_or({}))
         send();
+}
+
+// https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle
+// Like Chromium's service workers and Firefox's event pages, a Manifest V3 extension's background stops once idle. So
+// does a Manifest V2 event page ("persistent": false); other Manifest V2 background pages run as long as the extension.
+bool ExtensionHost::background_page_may_stop(LoadedExtension const& extension)
+{
+    auto background = extension.manifest.get_object("background"sv);
+    if (!background.has_value())
+        return false;
+    if (extension.manifest.get_integer<i64>("manifest_version"sv).value_or(2) >= 3)
+        return true;
+    return background->get_bool("persistent"sv) == false;
+}
+
+void ExtensionHost::set_background_idle_timeout(AK::Duration timeout)
+{
+    m_background_lifetimes->set_idle_timeout(timeout);
+}
+
+bool ExtensionHost::is_background_page_stopped(String const& extension_id) const
+{
+    return m_background_lifetimes->is_stopped(extension_id);
+}
+
+void ExtensionHost::note_background_activity(WebContentPage const& page, ExtensionBackgroundLifetimes::Activity activity)
+{
+    if (!Application::the().is_extension_background_view(page.view()))
+        return;
+    for (auto const& extension : Application::the().extensions()) {
+        if (Application::the().extension_background_view(extension.id) == &page.view()) {
+            m_background_lifetimes->note_activity(extension.id, activity);
+            return;
+        }
+    }
+}
+
+// Like Chromium, which lets an event's listener take up to five minutes to respond before the service worker may stop.
+static constexpr auto longest_wait_for_a_listener = AK::Duration::from_seconds(5 * 60);
+
+bool ExtensionHost::is_background_page_busy(ViewImplementation const& view, MonotonicTime started_before) const
+{
+    auto now = MonotonicTime::now_coarse();
+    auto counts = [&](u64 view_id, MonotonicTime started) {
+        return view_id == view.view_id() && started < started_before && now - started < longest_wait_for_a_listener;
+    };
+    for (auto const& [id, dispatch] : m_pending_dispatches) {
+        if (counts(dispatch.view_id, dispatch.started))
+            return true;
+    }
+    for (auto const& [id, call] : m_background_calls_in_flight) {
+        if (counts(call.view_id, call.started))
+            return true;
+    }
+    return false;
+}
+
+// Like Firefox, which waits up to five seconds for runtime.onSuspend's listeners.
+static constexpr auto longest_wait_for_on_suspend = AK::Duration::from_seconds(5);
+
+// https://developer.chrome.com/docs/extensions/reference/api/runtime#event-onSuspend
+void ExtensionHost::background_page_became_idle(String const& extension_id)
+{
+    auto const* extension = Application::the().extension_with_id(extension_id);
+    auto* view = Application::the().extension_background_view(extension_id);
+    if (!m_dispatches_events || !extension || !view || !background_page_may_stop(*extension) || !m_loaded_background_pages.contains(extension_id))
+        return;
+
+    // A listener that hasn't responded yet, or a call the page waits for, keeps it running, so that nothing is lost.
+    if (is_background_page_busy(*view, MonotonicTime::now_coarse())) {
+        m_background_lifetimes->background_did_start(extension_id);
+        return;
+    }
+
+    // The page is told it is about to stop, and stops once its listeners have run, or after a while if they hang. If an
+    // event comes for it meanwhile, it stays, and is told so. What it does itself meanwhile doesn't keep it, nor do
+    // the events that answer it (the responses its listeners give).
+    struct Suspension : RefCounted<Suspension> {
+        String extension_id;
+        u64 event_count { 0 };
+        MonotonicTime started { MonotonicTime::now_coarse() };
+        RefPtr<Core::Timer> timeout;
+        bool is_decided { false };
+    };
+    auto suspension = make_ref_counted<Suspension>();
+    suspension->extension_id = extension_id;
+    suspension->event_count = m_background_lifetimes->event_count(extension_id);
+
+    auto decide = [this](Suspension& suspension) {
+        if (suspension.is_decided)
+            return;
+        suspension.is_decided = true;
+        if (suspension.timeout) {
+            suspension.timeout->stop();
+            // NB: The timer's handler holds the suspension, which holds the timer, until now.
+            suspension.timeout = nullptr;
+        }
+
+        auto const& extension_id = suspension.extension_id;
+        auto* view = Application::the().extension_background_view(extension_id);
+        if (!view || !m_loaded_background_pages.contains(extension_id) || m_background_lifetimes->is_stopped(extension_id))
+            return;
+        // NB: The calls that its listeners of runtime.onSuspend made reached the host before they finished running, and
+        //     neither those calls nor their answers keep it, as in Firefox.
+        if (m_background_lifetimes->event_count(extension_id) != suspension.event_count || is_background_page_busy(*view, suspension.started)) {
+            m_background_lifetimes->background_did_start(extension_id);
+            JsonObject target;
+            target.set("contextType"sv, "extension_page"sv);
+            dispatch_event(*view, extension_id, target, "runtime.onSuspendCanceled"sv, {}, [](auto) { });
+            return;
+        }
+        stop_background_page(extension_id);
+    };
+
+    suspension->timeout = Core::Timer::create_single_shot(longest_wait_for_on_suspend, [suspension, decide] {
+        decide(*suspension);
+    });
+    suspension->timeout->start();
+
+    JsonObject target;
+    target.set("contextType"sv, "extension_page"sv);
+    dispatch_event(*view, extension_id, target, "runtime.onSuspend"sv, {}, [suspension, decide](auto) {
+        decide(*suspension);
+    });
+}
+
+void ExtensionHost::stop_background_page(String const& extension_id)
+{
+    auto* view = Application::the().extension_background_view(extension_id);
+    if (!view)
+        return;
+    auto view_id = view->view_id();
+
+    m_loaded_background_pages.remove(extension_id);
+    m_background_lifetimes->background_did_stop(extension_id);
+
+    // Its ends of ports close, as Chromium closes them when a service worker stops.
+    close_ports_matching([&](Port const& port, PortEnd const& end) {
+        return port.extension_id == extension_id && end.view_id == view_id;
+    });
+
+    // Listeners that never responded never will.
+    Vector<u64> abandoned;
+    for (auto const& [id, dispatch] : m_pending_dispatches) {
+        if (dispatch.view_id == view_id)
+            abandoned.append(id);
+    }
+    for (auto id : abandoned) {
+        auto on_complete = move(m_pending_dispatches.take(id)->on_complete);
+        on_complete({});
+    }
+
+    // NB: This may run while the view's own messages are handled, so the view goes once they have been.
+    Core::deferred_invoke([extension_id] {
+        if (Application::the().extension_host().is_background_page_stopped(extension_id))
+            Application::the().stop_extension_background_page(extension_id);
+    });
+}
+
+bool ExtensionHost::wake_background_page_for(String const& extension_id, StringView event)
+{
+    if (Application::the().extension_background_view(extension_id) && m_background_lifetimes->is_stopped(extension_id)) {
+        // It stopped a moment ago and its view hasn't gone yet; it goes now, and a new one starts.
+        Application::the().stop_extension_background_page(extension_id);
+    }
+
+    if (!Application::the().extension_background_view(extension_id)) {
+        if (!m_background_lifetimes->is_stopped(extension_id) || !m_background_lifetimes->listens_for(extension_id, event))
+            return false;
+        // The page adds its listeners again as it starts, and the events it no longer listens for stop starting it.
+        m_background_lifetimes->forget_listeners(extension_id);
+        m_background_lifetimes->background_will_start(extension_id);
+        Application::the().restart_extension_background_page(extension_id);
+        if (!Application::the().extension_background_view(extension_id))
+            return false;
+    }
+    return !m_loaded_background_pages.contains(extension_id);
+}
+
+void ExtensionHost::dispatch_event_to_background_page(String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments)
+{
+    auto dispatch = [this, extension_id, target, event = String::from_utf8_without_validation(event.bytes()), arguments] {
+        if (auto* view = Application::the().extension_background_view(extension_id); view && m_loaded_background_pages.contains(extension_id))
+            dispatch_event(*view, extension_id, target, event, arguments, [](auto) { });
+    };
+    if (wake_background_page_for(extension_id, event)) {
+        m_waiting_for_background_page.ensure(extension_id).append(move(dispatch));
+        return;
+    }
+    dispatch();
 }
 
 bool ExtensionHost::PortEnd::contains(u64 other_view_id, StringView other_context_type, u64 other_frame_id) const
@@ -1117,8 +1347,14 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
     complete(undefined_result());
 
     // The background page may still be loading, as for runtime.sendMessage.
-    if (api == "runtime.connect"sv && Application::the().extension_background_view(extension.id) && !m_loaded_background_pages.contains(extension.id)) {
+    if (api == "runtime.connect"sv && wake_background_page_for(extension.id, "runtime.onConnect"sv)) {
         m_waiting_for_background_page.ensure(extension.id).append([this, port_id, sender = move(sender)]() mutable {
+            // The background page wasn't there to be offered the port when it was opened.
+            auto port = m_ports.get(port_id);
+            auto* background_view = port.has_value() ? Application::the().extension_background_view(port->extension_id) : nullptr;
+            if (background_view && !port->receivers.first_matching([&](PortEnd const& end) { return end.view_id == background_view->view_id(); }).has_value()) {
+                port->receivers.append({ .view_id = background_view->view_id(), .context_type = "extension_page"_string, .frame_id = {}, .excluded_frame_id = {} });
+            }
             connect_port(port_id, move(sender));
         });
         return;
@@ -1472,7 +1708,12 @@ void ExtensionHost::storage_call(LoadedExtension const& extension, StringView ar
 void ExtensionHost::dispatch_event_to_page(WebContentPage& page, String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete)
 {
     auto dispatch_id = ++m_next_dispatch_id;
-    m_pending_dispatches.set(dispatch_id, { .page = &page, .on_complete = move(on_complete) });
+    m_pending_dispatches.set(dispatch_id, { .page = &page, .view_id = page.view().view_id(), .started = MonotonicTime::now_coarse(), .on_complete = move(on_complete) });
+    // An event for a background page keeps it from stopping, as in Chromium, if the page listens for it (the ones about
+    // its stopping aside). Messages on its ports do too.
+    if (!event.is_one_of("runtime.onSuspend"sv, "runtime.onSuspendCanceled"sv)
+        && (event.starts_with("runtime.port."sv) || m_background_lifetimes->listens_for(extension_id, event)))
+        note_background_activity(page, ExtensionBackgroundLifetimes::Activity::Event);
     page.async_dispatch_extension_event(extension_id, target.serialized(), MUST(String::from_utf8(event)), arguments.serialized(), dispatch_id);
 }
 
@@ -1540,18 +1781,24 @@ void ExtensionHost::did_finish_event(WebContentPage const& page, u64 dispatch_id
     if (!pending.has_value() || pending->page != &page)
         return;
     auto on_complete = move(m_pending_dispatches.take(dispatch_id)->on_complete);
+    // A listener that responded late kept its page busy until it did.
+    note_background_activity(page, ExtensionBackgroundLifetimes::Activity::ApiCall);
     on_complete(move(response_json));
 }
 
 void ExtensionHost::broadcast_event(String const& extension_id, StringView event, JsonArray const& arguments)
 {
+    // The background page gets the event once it has loaded, and is started again for it if it stopped while idle.
+    auto const* background_view = Application::the().extension_background_view(extension_id);
     Vector<ViewImplementation&> views;
     ViewImplementation::for_each_view([&](ViewImplementation& view) {
-        views.append(view);
+        if (&view != background_view)
+            views.append(view);
         return IterationDecision::Continue;
     });
     for (auto& view : views)
         dispatch_event(view, extension_id, {}, event, arguments, [](auto) { });
+    dispatch_event_to_background_page(extension_id, {}, event, arguments);
 }
 
 // The tab that a page shows, for a call from a content script or an extension page in a tab.
@@ -2190,14 +2437,16 @@ void ExtensionHost::broadcast_to_extension_pages(StringView event, JsonArray con
         if (!extension_arguments.has_value())
             continue;
 
+        auto const* background_view = Application::the().extension_background_view(extension.id);
         Vector<ViewImplementation&> views;
         ViewImplementation::for_each_view([&](ViewImplementation& view) {
-            if (Application::the().extension_background_view(extension.id) == &view || (view.url().scheme() == "chrome-extension"sv && view.url().serialized_host() == extension.id))
+            if (&view != background_view && view.url().scheme() == "chrome-extension"sv && view.url().serialized_host() == extension.id)
                 views.append(view);
             return IterationDecision::Continue;
         });
         for (auto& view : views)
             dispatch_event(view, extension.id, target, event, *extension_arguments, [](auto) { });
+        dispatch_event_to_background_page(extension.id, target, event, *extension_arguments);
     }
 }
 
@@ -2669,6 +2918,9 @@ ExtensionHost::ExtensionHost()
         broadcast_event(extension_id, "idle.onStateChanged"sv, arguments);
     }))
     , m_context_menus(make<ExtensionContextMenus>())
+    , m_background_lifetimes(make<ExtensionBackgroundLifetimes>([this](String const& extension_id) {
+        background_page_became_idle(extension_id);
+    }))
 {
     m_actions->on_change = [] {
         Application::the().extension_actions_changed();
@@ -3161,6 +3413,8 @@ void ExtensionHost::extension_did_unload(String const& extension_id)
     m_session_storage_open_to_content_scripts.remove(extension_id);
     m_pages_with_injected_scripts.remove(extension_id);
     m_loaded_background_pages.remove(extension_id);
+    m_started_background_pages.remove(extension_id);
+    m_background_lifetimes->extension_did_unload(extension_id);
     m_active_tab_grants.remove(extension_id);
     // Its content scripts' ends of ports are told that the extension's ends went.
     close_ports_matching([&](Port const& port, PortEnd const& end) {

@@ -75,6 +75,10 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
       `offscreen`, `runtime.getContexts`, `management.getSelf`, registered and `MAIN`-world content scripts, and
       fetching from host permissions without CORS. It logs in to a local Vaultwarden and autofills (headless).
 - [ ] Try Bitwarden in the Qt UI with real input: popup, inline autofill menu, context menu items, ⌘⇧L.
+- [x] Manifest V3 backgrounds (and MV2 event pages) stop after 30 s idle and start again for the events they listen
+      for (`--extension-background-idle-timeout`). See `EXTENSIONS_STATUS.md`.
+- [ ] Try Bitwarden and Vimium with their backgrounds stopping while idle (unlocked vault after a stop, autofill and
+      the popup waking the background, Vimium's ports reconnecting).
 - [x] Bitwarden passkeys: it saves a passkey and signs in with it (headless, against a local Vaultwarden). LibWeb now
       has `PublicKeyCredential` and the `Authenticator*Response` interfaces, which Bitwarden's results are built on;
       Ladybird itself still has no authenticator, so they exist only while an extension is loaded (`[OnlyWithExtensions]`),

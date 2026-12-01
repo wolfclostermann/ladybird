@@ -156,6 +156,10 @@ public:
     // The view that hosts an extension's background page, if it has one.
     ViewImplementation* extension_background_view(StringView extension_id) const;
     bool is_extension_background_view(ViewImplementation const&) const;
+    // Starts again the background page of an extension that was stopped while idle, or stops it.
+    // https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle
+    void restart_extension_background_page(String const& extension_id);
+    void stop_extension_background_page(String const& extension_id);
 
     // An extension's offscreen document, a page of its own that is never shown, for what its service worker can't do.
     // https://developer.chrome.com/docs/extensions/reference/api/offscreen

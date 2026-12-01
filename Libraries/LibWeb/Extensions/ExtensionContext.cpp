@@ -22,7 +22,6 @@
 #include <LibJS/Runtime/VM.h>
 #include <LibJS/ScriptCompilation.h>
 #include <LibJS/SourceCode.h>
-#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Extensions/ContentScripts.h>
 #include <LibWeb/Extensions/ExtensionContext.h>
@@ -30,12 +29,13 @@
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
-#include <LibWeb/HTML/Scripting/Fetching.h>
 #include <LibWeb/HTML/Scripting/ExceptionReporter.h>
+#include <LibWeb/HTML/Scripting/Fetching.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/WebIDL/DOMException.h>
+#include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibWebCommon/Extensions/FrameId.h>
 
@@ -100,16 +100,34 @@ static constexpr StringView runtime_source = R"~~~(
         return undefined;
     }
 
+    // A background page that may stop while idle tells the UI process which events it listens for, which start it
+    // again. Like Chromium and Firefox, those are the ones it adds listeners for; a listener that it adds only later,
+    // after an await, misses the event that started it again.
+    // https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/events
+    const isBackgroundPage = __IS_BACKGROUND_PAGE__;
+    const noteListening = (name, listening) => {
+        if (isBackgroundPage && name !== undefined)
+            nativeCall("_background.setListening", JSON.stringify([name, listening])).catch(() => {});
+    };
+
     class ExtensionEvent {
         #listeners = [];
+        #name;
+        constructor(name) { this.#name = name; }
         addListener(listener) {
-            if (!this.#listeners.includes(listener))
-                this.#listeners.push(listener);
+            if (this.#listeners.includes(listener))
+                return;
+            this.#listeners.push(listener);
+            if (this.#listeners.length === 1)
+                noteListening(this.#name, true);
         }
         removeListener(listener) {
             const index = this.#listeners.indexOf(listener);
-            if (index !== -1)
-                this.#listeners.splice(index, 1);
+            if (index === -1)
+                return;
+            this.#listeners.splice(index, 1);
+            if (this.#listeners.length === 0)
+                noteListening(this.#name, false);
         }
         hasListener(listener) { return this.#listeners.includes(listener); }
         hasListeners() { return this.#listeners.length > 0; }
@@ -118,7 +136,7 @@ static constexpr StringView runtime_source = R"~~~(
 
     const events = new Map();
     const event = (name) => {
-        const extensionEvent = new ExtensionEvent();
+        const extensionEvent = new ExtensionEvent(name);
         events.set(name, extensionEvent);
         return extensionEvent;
     };
@@ -210,7 +228,7 @@ static constexpr StringView runtime_source = R"~~~(
         contextType === "extension_page"
             ? ["getPlatformInfo", "openOptionsPage", "reload", "setUninstallURL", "getContexts"]
             : [],
-        ["onMessage", "onConnect", "onInstalled", "onStartup", "onSuspend", "onUpdateAvailable", "onMessageExternal"],
+        ["onMessage", "onConnect", "onInstalled", "onStartup", "onSuspend", "onSuspendCanceled", "onUpdateAvailable", "onMessageExternal"],
         {
             id: extensionId,
             lastError: undefined,
@@ -485,14 +503,23 @@ static constexpr StringView runtime_source = R"~~~(
         }
 
         if (name !== "runtime.onMessage") {
+            // Like Firefox, the background page stops only once the promises that listeners of runtime.onSuspend
+            // return have settled (the UI process waits a few seconds at most).
+            const pending = [];
             for (const listener of listeners) {
                 try {
-                    listener(...args);
+                    const result = listener(...args);
+                    if (name === "runtime.onSuspend" && typeof result?.then === "function")
+                        pending.push(result);
                 } catch (error) {
                     reportError(error);
                 }
             }
-            respond();
+            if (pending.length === 0) {
+                respond();
+                return;
+            }
+            Promise.allSettled(pending).then(() => respond());
             return;
         }
 
@@ -538,9 +565,10 @@ static constexpr StringView runtime_source = R"~~~(
 }
 )~~~"sv;
 
-static Utf16String runtime_source_for(Extension const& extension, ExtensionContext::Type type)
+static Utf16String runtime_source_for(Extension const& extension, ExtensionContext::Type type, bool is_background_page)
 {
     ByteString source = runtime_source;
+    source = source.replace("__IS_BACKGROUND_PAGE__"sv, is_background_page ? "true"sv : "false"sv, ReplaceMode::FirstOnly);
     source = source.replace("__EXTENSION_ID__"sv, JsonValue { extension.id }.serialized(), ReplaceMode::FirstOnly);
     source = source.replace("__MANIFEST__"sv, extension.manifest_json, ReplaceMode::FirstOnly);
     source = source.replace("__UI_LOCALE__"sv, JsonValue { extension.ui_locale }.serialized(), ReplaceMode::All);
@@ -601,6 +629,23 @@ static bool is_classic_service_worker_page(DOM::Document const& document, Extens
     return document.url().serialize_path() == "/_generated_background_page.html"sv;
 }
 
+// Whether document is the extension's background page (or the page that runs its service worker). A tab may show the
+// same page, so the UI process checks the view too.
+static bool is_background_page(DOM::Document const& document, Extension const& extension)
+{
+    auto navigable = document.navigable();
+    if (!navigable || !navigable->is_top_level_traversable())
+        return false;
+    auto path = document.url().serialize_path();
+    if (path == "/_generated_background_page.html"sv)
+        return true;
+    auto background = extension.manifest.get_object("background"sv);
+    if (!background.has_value())
+        return false;
+    auto page = background->get_string("page"sv);
+    return page.has_value() && path.trim("/"sv, TrimMode::Left) == page->bytes_as_string_view().trim("/"sv, TrimMode::Left);
+}
+
 // https://html.spec.whatwg.org/multipage/workers.html#importing-scripts-and-libraries
 // A service worker loads more scripts with importScripts(), which bundlers use to load the chunks of the code. The page
 // that runs the service worker has it too, taking only the extension's own scripts, as its Content Security Policy
@@ -647,7 +692,7 @@ GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::
     auto context = vm.heap().allocate<ExtensionContext>(extension.id, type, realm);
 
     auto& settings = document.relevant_settings_object();
-    auto source = runtime_source_for(extension, type);
+    auto source = runtime_source_for(extension, type, type == Type::ExtensionPage && is_background_page(document, extension));
     auto filename = MUST(String::formatted("chrome-extension://{}/_runtime.js", extension.id));
     auto source_code = JS::SourceCode::create(Utf16String::from_utf8(filename), source);
     auto parsed = JS::ParsedProgram::parse(move(source), JS::ProgramType::Script, 1);

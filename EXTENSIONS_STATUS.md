@@ -101,6 +101,39 @@ Goal: load unpacked Chrome extensions with `--load-extension=<dir>`, starting wi
 Every hook returns early when no extension is loaded, so a browser started without `--load-extension` should behave
 as before.
 
+### Background pages that stop while idle
+
+A Manifest V3 extension's background, and a Manifest V2 event page (`"persistent": false`), stops after 30 seconds
+without activity, as Chromium stops a service worker and Firefox an event page. `--extension-background-idle-timeout
+<seconds>` (also a WebDriver option) changes that; 0 keeps every background running. Other Manifest V2 backgrounds run
+as long as their extension. The code is in `LibWebView/ExtensionBackgroundLifetimes.*` (timers and the events a page
+listens for) and the "Stopping idle background pages" part of `ExtensionHost.cpp`; about:extensions says "inactive".
+
+- **What counts as activity:** an event the page has listeners for, a message on one of its ports, and a call it makes
+  to an extension API (Chromium 110 and Firefox both count calls). Events it doesn't listen for, such as the
+  `storage.onChanged` its own writes cause, don't. Open ports don't keep it: they close when it stops, as in Chromium.
+- **What keeps it running:** a listener that hasn't responded yet (`return true` in `runtime.onMessage`), or an API
+  call it still waits for (such as `permissions.request`), for up to five minutes each.
+- **Stopping:** it gets `runtime.onSuspend` and stops once the listeners have run and the promises they returned have
+  settled, or after five seconds, as in Firefox. An event for it meanwhile keeps it and sends
+  `runtime.onSuspendCanceled`; what it does itself meanwhile (its calls, and the events they cause) doesn't.
+- **Starting again:** the page tells the browser process which events it has listeners for as it adds and removes them
+  (`_background.setListening`, accepted only from its background view). An event in that set starts it again;
+  `runtime.sendMessage` and `runtime.connect` wait for it, and the port is offered to it once it has loaded. Events wait
+  until it has loaded, so listeners must be added as the script starts, as in Chromium and Firefox: one added after an
+  `await` misses the event that started the page. A page started again isn't sent `runtime.onStartup` or
+  `runtime.onInstalled` again.
+- **What outlives it:** everything the browser process keeps: `storage.session`, alarms, context menu items, action
+  and badge state, registered content scripts, the offscreen document and the session storage access level.
+
+Lessons taken from Firefox's event pages: arm the idle timer only once the page has loaded (bug 1905505); don't let
+work done in `onSuspend` cancel the stop; fire `onStartup`/`onInstalled` once per run; every API that emits events
+needs a way to start the page (bug 1932263 lost notification clicks), which here all events get by going through
+`broadcast_event` and `broadcast_to_extension_pages`.
+
+Not done: `runtime.getBackgroundPage()` (not implemented at all), keeping a page with an attached inspector running,
+and WebSocket traffic keeping it (Chromium 116); a page that needs those can be kept running with a timeout of 0.
+
 ### What works
 
 Bitwarden 2026.11 (Chrome MV3 build), headless against a local Vaultwarden 1.37: the background starts without errors,
@@ -148,9 +181,9 @@ All fixed. `TODO.md` is the live checklist.
   before the page sees the key), not in the address bar or an extension's popup. `global` commands are not supported.
   A shortcut may hide one of Ladybird's own that isn't reserved (reserved ones, such as new tab, always win).
 - `declarativeNetRequest` / `webRequest`: needed by any ad blocker. Out of scope: ad blocking isn't planned.
-- Manifest V3 service workers. Background pages are run as MV2-style pages, with `importScripts()` for a classic
-  service worker; MV3 extensions that rely on a service worker's lifecycle (being stopped when idle) won't notice it.
-  Module service workers can't `import` yet.
+- Manifest V3 service workers run as background pages, as in Firefox: `importScripts()` works in a classic one and
+  `import` in a module one, but they have a `document`, and no `self.registration`, `clients` or `install`/`activate`
+  events. They do stop while idle and start again for their events (see "Background pages that stop while idle").
 
 ### UI
 
@@ -309,6 +342,10 @@ extension's privileges. The three high-severity items below are fixed, and the f
     a file (Install from File…). A `.crx` file's signature is checked, which proves only that it was not changed
     after whoever holds its key signed it, and that its ID is theirs; it says nothing about whether to trust them.
     A user can be talked into installing a malicious extension, as in Chromium's developer mode.
+
+12. **Stopping idle background pages.** A background page may tell the browser process which events start it again
+    (`_background.setListening`). Only its own background view is listened to, and the most it can do is be started
+    again for its own events, which its listeners would have received had it kept running.
 
 ### Suggested order of fixes
 

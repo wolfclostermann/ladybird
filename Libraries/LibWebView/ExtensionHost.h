@@ -15,12 +15,14 @@
 #include <AK/OwnPtr.h>
 #include <AK/RefPtr.h>
 #include <AK/String.h>
+#include <AK/Time.h>
 #include <AK/Vector.h>
 #include <LibDatabase/Forward.h>
 #include <LibURL/Forward.h>
 #include <LibURL/Origin.h>
 #include <LibWebCommon/Forward.h>
 #include <LibWebView/Export.h>
+#include <LibWebView/ExtensionBackgroundLifetimes.h>
 #include <LibWebView/Forward.h>
 
 namespace WebView {
@@ -135,6 +137,11 @@ public:
     // Forgets what the host keeps of an extension that was turned off or removed. What it stored stays on disk.
     void extension_did_unload(String const& extension_id);
 
+    // How long a background page that may stop (a Manifest V3 one, or an event page) may be idle before it does.
+    void set_background_idle_timeout(AK::Duration);
+    // Whether an extension's background page is stopped because it was idle, until an event starts it again.
+    bool is_background_page_stopped(String const& extension_id) const;
+
     // Called as the application tears down, after which no event is dispatched.
     void stop_dispatching_events() { m_dispatches_events = false; }
 
@@ -214,6 +221,20 @@ private:
 
     bool dispatches_events() const;
     void background_page_did_load(LoadedExtension const&);
+
+    // Stopping idle background pages, and starting them again for the events they listen for.
+    static bool background_page_may_stop(LoadedExtension const&);
+    void note_background_activity(WebContentPage const&, ExtensionBackgroundLifetimes::Activity);
+    void background_page_became_idle(String const& extension_id);
+    void stop_background_page(String const& extension_id);
+    // Whether a listener of the page that was given an event before the time hasn't responded yet, or the page still
+    // waits for a call it made before then.
+    bool is_background_page_busy(ViewImplementation const&, MonotonicTime started_before) const;
+    // Starts the background page of the extension again if it was stopped and listened for the event. Returns whether
+    // the page is starting, in which case what is meant for it must wait until it has loaded.
+    bool wake_background_page_for(String const& extension_id, StringView event);
+    // Dispatches the event to the background page, once it has loaded if it is starting.
+    void dispatch_event_to_background_page(String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments);
     void broadcast_to_extension_pages(StringView event, JsonArray const& arguments);
     void tab_did_update(ViewImplementation&, JsonObject change_info);
     void grant_active_tab(LoadedExtension const&, ViewImplementation&);
@@ -237,6 +258,8 @@ private:
     struct PendingDispatch {
         // NB: Only compared with the page that answers, never dereferenced.
         WebContentPage const* page { nullptr };
+        u64 view_id { 0 };
+        MonotonicTime started { MonotonicTime::now_coarse() };
         Function<void(Optional<String>)> on_complete;
     };
     HashMap<u64, PendingDispatch> m_pending_dispatches;
@@ -269,6 +292,15 @@ private:
     // Like Chromium, which holds messages for a service worker until it starts, messages wait for a background page
     // until it has loaded.
     HashTable<String> m_loaded_background_pages;
+    // The background pages that have loaded since Ladybird started or the extension was loaded, which runtime.onStartup
+    // and runtime.onInstalled were dispatched to. A page started again after it stopped is not told again.
+    HashTable<String> m_started_background_pages;
+    struct BackgroundCall {
+        u64 view_id { 0 };
+        MonotonicTime started { MonotonicTime::now_coarse() };
+    };
+    HashMap<u64, BackgroundCall> m_background_calls_in_flight;
+    u64 m_next_background_call_id { 0 };
     HashMap<String, Vector<Function<void()>>> m_waiting_for_background_page;
 
     struct ExtensionStorage {
@@ -283,6 +315,7 @@ private:
     NonnullOwnPtr<ExtensionAlarms> m_alarms;
     NonnullOwnPtr<ExtensionIdle> m_idle;
     NonnullOwnPtr<ExtensionContextMenus> m_context_menus;
+    NonnullOwnPtr<ExtensionBackgroundLifetimes> m_background_lifetimes;
 
     // The notifications each extension shows, by extension ID and then by the extension's ID for the notification:
     // the NotificationManager's ID for it, and the options it was last given, which notifications.update adds to.

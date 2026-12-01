@@ -841,6 +841,89 @@ def check_webauthn_interfaces(session, web_page):
     print("PASS: web pages get the WebAuthn interfaces while an extension is loaded")
 
 
+# Whether the extension's background is running, as runtime.getContexts tells, which lists it only while it runs.
+BACKGROUND_RUNNING = """
+const done = arguments[0];
+chrome.runtime.getContexts({ contextTypes: ["BACKGROUND"] }).then(contexts => done(contexts.length > 0));
+"""
+
+IDLE_LOG = """
+const done = arguments[0];
+chrome.storage.local.get({ log: [] }).then(({ log }) => done(log));
+"""
+
+# Opens a port to the background, posts on it, and collects what comes back until the background stops and the port
+# closes.
+PORT_UNTIL_STOPPED = """
+const done = arguments[0];
+const seen = [];
+const port = chrome.runtime.connect();
+port.onMessage.addListener(message => seen.push(`message ${message}`));
+port.onDisconnect.addListener(() => { seen.push("disconnected"); done(seen); });
+port.postMessage("hello");
+"""
+
+
+def wait_until(check, is_done, description):
+    deadline = time.monotonic() + helpers["EVENT_TIMEOUT_SECONDS"]
+    while True:
+        value = check()
+        if is_done(value):
+            return value
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Timed out waiting for {description}; last saw {value!r}")
+        time.sleep(0.1)
+
+
+def check_idle_background(session, idle_id):
+    # The browser runs with a background idle timeout of one second.
+    session.go(f"chrome-extension://{idle_id}/page.html")
+
+    def running():
+        return session.run_async(BACKGROUND_RUNNING)
+
+    def log():
+        return session.run_async(IDLE_LOG)
+
+    def wait_for_stop():
+        wait_until(running, lambda value: value is False, "the background to stop")
+
+    # It stops once idle, after it was told so and its listener's promise settled.
+    wait_for_stop()
+    assert wait_until(log, lambda value: "suspend 1" in value, "the suspension to be logged") == [
+        "start 1",
+        "installed install",
+        "suspend 1",
+    ]
+
+    # A message starts it again, without telling it again that it was installed. Session storage outlived it.
+    assert session.run_async(SEND_MESSAGE, "starts") == 2
+    assert log()[3:] == ["start 2"], log()
+
+    # An event it doesn't listen for leaves it stopped.
+    wait_for_stop()
+    session.run_async("chrome.storage.local.set({ unrelated: true }).then(() => setTimeout(arguments[0], 1500));")
+    assert running() is False
+
+    # A port starts it too, and is closed once it stops while idle: an open port doesn't keep it.
+    assert session.run_async(PORT_UNTIL_STOPPED) == ["message 3", "disconnected"]
+
+    # A listener that answers late keeps it running until it has answered.
+    wait_for_stop()
+    started = time.monotonic()
+    assert session.run_async(SEND_MESSAGE, {"holdFor": 2500}) == 4
+    assert time.monotonic() - started >= 2.5
+
+    # An alarm starts it again.
+    wait_for_stop()
+    session.run("chrome.alarms.create('wake', { when: Date.now() + 200 });")
+    wait_until(log, lambda value: "alarm wake 5" in value, "the alarm to start the background")
+
+    entries = log()
+    assert entries.count("installed install") == 1 and "startup" not in entries, entries
+    print("PASS: an MV3 background stops while idle and starts again for its events")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments):
     process, port = helpers["launch_webdriver"](
@@ -879,7 +962,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
-            for name in ("mark-ext", "msg-ext", "cmd-ext", "notify-ext", "mv3-ext"):
+            for name in ("mark-ext", "msg-ext", "cmd-ext", "notify-ext", "mv3-ext", "idle-ext"):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
             # A copy of Marker under another name, whose manifest is broken at first.
@@ -915,6 +998,9 @@ def main():
                 check_context_menu(session, web_page, mv3_id)
                 check_windows(session, web_page, mv3_id)
                 check_webauthn_interfaces(session, web_page)
+
+            with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
+                check_idle_background(session, extension_ids(session, 1)["idle"])
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"

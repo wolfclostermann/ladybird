@@ -24,6 +24,7 @@
 
 static Vector<ByteString> certificates;
 static Vector<ByteString> extension_paths;
+static Optional<u32> extension_background_idle_timeout;
 
 static ErrorOr<Core::Process> launch_process(StringView application, ReadonlySpan<ByteString> arguments)
 {
@@ -91,6 +92,8 @@ static Vector<ByteString> create_arguments(ByteString const& webdriver_endpoint,
 
     for (auto const& path : extension_paths)
         arguments.append(ByteString::formatted("--load-extension={}", path));
+    if (extension_background_idle_timeout.has_value())
+        arguments.append(ByteString::formatted("--extension-background-idle-timeout={}", *extension_background_idle_timeout));
 
     arguments.append("about:blank"sv);
     return arguments;
@@ -127,6 +130,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     args_parser.add_option(port, "Port to listen on", "port", 'p', "port");
     args_parser.add_option(certificates, "Path to a certificate file", "certificate", 'C', "certificate");
     args_parser.add_option(extension_paths, "Load the unpacked extension in a folder into the browser", "load-extension", 0, "path");
+    args_parser.add_option(extension_background_idle_timeout, "Stop an extension's background page after it has been idle this long", "extension-background-idle-timeout", 0, "seconds");
     args_parser.add_option(expose_experimental_interfaces, "Expose experimental IDL interfaces", "expose-experimental-interfaces");
     args_parser.add_option(expose_internals_object, "Expose internals object", "expose-internals-object");
     args_parser.add_option(force_cpu_painting, "Launch browser with GPU painting disabled", "force-cpu-painting");

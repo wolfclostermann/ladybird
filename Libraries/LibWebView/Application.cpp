@@ -371,6 +371,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     bool force_video_decoder_server = false;
     Vector<ByteString> content_blocker_list_paths;
     Vector<ByteString> extension_paths;
+    Optional<u32> extension_background_idle_timeout_in_seconds;
     Optional<StringView> resource_substitution_map_path;
     bool enable_autoplay = false;
     bool expose_experimental_interfaces = false;
@@ -513,6 +514,16 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
             return true;
         },
     });
+    args_parser.add_option(Core::ArgsParser::Option {
+        .argument_mode = Core::ArgsParser::OptionArgumentMode::Required,
+        .help_string = "Stop an extension's background page after it has been idle this long (default: 30, 0 to never stop one)",
+        .long_name = "extension-background-idle-timeout",
+        .value_name = "seconds",
+        .accept_value = [&](StringView value) {
+            extension_background_idle_timeout_in_seconds = value.to_number<u32>();
+            return extension_background_idle_timeout_in_seconds.has_value();
+        },
+    });
     args_parser.add_option(enable_autoplay, "Enable multimedia autoplay", "enable-autoplay");
     args_parser.add_option(expose_experimental_interfaces, "Expose experimental IDL interfaces", "expose-experimental-interfaces");
     args_parser.add_option(expose_internals_object, "Expose internals object", "expose-internals-object");
@@ -603,6 +614,8 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
 
     m_explicit_content_blocker_list_paths = move(content_blocker_list_paths);
     m_extension_paths = move(extension_paths);
+    if (extension_background_idle_timeout_in_seconds.has_value())
+        m_extension_host.set_background_idle_timeout(AK::Duration::from_seconds(*extension_background_idle_timeout_in_seconds));
 
     m_browser_options = {
         .urls = {},
@@ -1339,6 +1352,20 @@ ErrorOr<void> Application::retry_extension_load(StringView directory)
     m_extensions.append(extension.release_value());
     extensions_did_change();
     return start_extension_background_page(m_extensions.last());
+}
+
+void Application::restart_extension_background_page(String const& extension_id)
+{
+    auto const* extension = extension_with_id(extension_id);
+    if (!extension || m_extension_background_views.contains(extension_id))
+        return;
+    if (auto result = start_extension_background_page(*extension); result.is_error())
+        warnln("Unable to start the background page of extension {} again: {}", extension->name, result.error());
+}
+
+void Application::stop_extension_background_page(String const& extension_id)
+{
+    m_extension_background_views.remove(extension_id);
 }
 
 ErrorOr<void> Application::start_extension_background_page(LoadedExtension const& extension)

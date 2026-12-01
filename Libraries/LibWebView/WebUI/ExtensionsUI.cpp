@@ -196,7 +196,10 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         auto background = manifest.get_object("background"sv);
         bool is_service_worker = background.has_value() && background->has_string("service_worker"sv);
         serialized.set("background"sv, is_service_worker ? "Service worker"sv : "Background page"sv);
-        serialized.set("backgroundRunning"sv, Application::the().extension_background_view(extension.id) != nullptr);
+        // Like Chromium's "service worker (inactive)": stopped while idle, and started again by its events.
+        auto is_inactive = Application::the().extension_host().is_background_page_stopped(extension.id);
+        serialized.set("backgroundRunning"sv, !is_inactive && Application::the().extension_background_view(extension.id) != nullptr);
+        serialized.set("backgroundInactive"sv, is_inactive);
     }
 
     serialized.set("hasOptionsPage"sv, options_page_path(extension).has_value());

@@ -32,6 +32,7 @@ set(SOURCES
     DownloadStore.cpp
     ExtensionActions.cpp
     ExtensionAlarms.cpp
+    ExtensionBackgroundLifetimes.cpp
     ExtensionContextMenus.cpp
     ExtensionHost.cpp
     ExtensionIdle.cpp

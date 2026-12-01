@@ -77,6 +77,7 @@ set(TEST_SOURCES
     TestCrashReportDiagnostics.cpp
     TestDownloadSegmentation.cpp
     TestDownloadStore.cpp
+    TestExtensionBackgroundLifetimes.cpp
     TestExtensionContextMenus.cpp
     TestExtensions.cpp
     TestExternalURLHandler.cpp

@@ -516,7 +516,7 @@
                 if (extension.background)
                     add(
                         "Background",
-                        `${extension.background}, ${extension.backgroundRunning ? "running" : "not running"}`
+                        `${extension.background}, ${extension.backgroundRunning ? "running" : extension.backgroundInactive ? "inactive" : "not running"}`
                     );
                 add("Permissions", extension.permissions.join(", "), "monospace");
                 add("Site access", extension.hostPermissions.join(", "), "monospace");

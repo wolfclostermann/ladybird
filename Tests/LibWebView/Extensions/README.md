@@ -57,6 +57,10 @@ repeated.
     `offscreen`, `runtime.getContexts`, `contextMenus`, registered content scripts and CORS-free fetches in `page.html`.
     It also right-clicks a web page and chooses its menu items with `internals.activateExtensionContextMenuItem()`,
     and opens and closes a popup window with `windows.create`.
+  - `idle-ext`: how a Manifest V3 background stops while idle and starts again. Its background logs each start and
+    what it was told (`runtime.onSuspend`, `onInstalled`, alarms) to local storage, counts its starts in session
+    storage, and answers messages and ports with that count. `test-webdriver-extensions.py` runs it with
+    `--extension-background-idle-timeout=1`.
   - `key-ext`, `log-ext`, `diag-ext`: synthetic key events, content script `console.log`, general diagnostics.
   - `broken-ext` (invalid JSON), `bad-ext` (unsupported manifest version), `nothing-ext` (a manifest and nothing
     else): load failures and the about:extensions layout.
@@ -84,12 +88,14 @@ repeated.
 ## Automated tests
 
 - `Tests/LibWebView/test-webdriver-extensions.py` (run by CTest as `test-webdriver-extensions`) loads `mark-ext`,
-  `msg-ext`, `cmd-ext`, `notify-ext` and `mv3-ext` through WebDriver: content scripts and turning an extension off on
+  `msg-ext`, `cmd-ext`, `notify-ext`, `mv3-ext` and `idle-ext` through WebDriver: content scripts and turning an extension off on
   about:extensions (which closes its pages), WebDriver opening an extension's page while a web page can't, messages and
   ports between the extension's pages, reloading (also with a broken manifest) and removing an extension, Try Again for
   a broken folder, folders installed with Load Unpacked… (and forgetting a missing one), an extension staying off after
   a restart, keyboard commands and changing their shortcuts on `about:extensions#shortcuts`, and the checks
-  `chrome.notifications` makes, and the MV3 APIs `mv3-ext` uses.
-- `TestLibWebView` has `TestExtensionContextMenus`, for which items a context menu shows and what a click does.
+  `chrome.notifications` makes, the MV3 APIs `mv3-ext` uses, and `idle-ext`'s background stopping while idle and
+  starting again for a message, a port and an alarm.
+- `TestLibWebView` has `TestExtensionContextMenus`, for which items a context menu shows and what a click does, and
+  `TestExtensionBackgroundLifetimes`, for the idle timer and the events that start a background again.
 - The `tools/drive*.py` scripts are covered by it now, apart from what needs a UI: Options opening a tab, and Load
   Unpacked… and Install from File… choosing a folder or file. Try those by hand in the Qt UI.

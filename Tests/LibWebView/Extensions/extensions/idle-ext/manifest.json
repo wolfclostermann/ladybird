@@ -1,0 +1,8 @@
+{
+    "manifest_version": 3,
+    "name": "Idle probe",
+    "version": "1.0",
+    "description": "Logs how its background stops while idle and starts again for its events, for the WebDriver tests.",
+    "permissions": ["alarms", "storage"],
+    "background": { "service_worker": "bg.js" }
+}
