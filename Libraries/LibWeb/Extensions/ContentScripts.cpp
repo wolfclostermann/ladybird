@@ -23,6 +23,7 @@
 #include <LibURL/URL.h>
 #include <LibWeb/Bindings/HostDefined.h>
 #include <LibWeb/Bindings/Intrinsics.h>
+#include <LibWeb/Bindings/IsolatedWorld.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -260,46 +261,11 @@ static void run_script_in_realm(JS::Realm& realm, HTML::EnvironmentSettingsObjec
     HTML::clean_up_after_running_script(settings);
 }
 
-// Creates the isolated world of extension in document: a realm whose global object is a wrapper of document's Window
-// in a wrapper world of its own.
-static GC::Ref<JS::Realm> create_isolated_world(DOM::Document& document)
-{
-    auto& window = *document.window();
-    auto& window_realm = HTML::relevant_realm(window);
-    auto& vm = Bindings::main_thread_vm();
-
-    GC::Ptr<JS::HostObject> global_object;
-    auto execution_context = Bindings::create_a_new_javascript_realm(
-        vm,
-        HTML::CrossOriginIsolationMode::None,
-        [&](JS::Realm& realm) -> GC::Ref<JS::Object> {
-            global_object = Bindings::create_global_object_wrapper(realm, GC::Ref<HTML::Window> { window });
-            return global_object.as_nonnull();
-        },
-        [&](JS::Realm&) -> GC::Ref<JS::Object> {
-            return global_object.as_nonnull();
-        });
-
-    auto& realm = *execution_context->realm();
-    auto intrinsics = realm.create<Bindings::Intrinsics>(realm);
-    auto wrapper_world = vm.heap().allocate<Bindings::WrapperWorld>(Bindings::WrapperWorld::Type::Extension);
-    realm.set_host_defined(vm.heap().allocate<Bindings::HostDefined>(intrinsics, wrapper_world, window_realm));
-    Bindings::cache_global_object_wrapper(realm);
-
-    // The members of Window are defined on its wrapper once the realm has its intrinsics, as for the realm of the page.
-    MUST(Bindings::initialize_window_web_interfaces(window, realm));
-
-    // What the extension logs goes where the page's own logging goes.
-    if (auto console_client = document.console_client())
-        realm.intrinsics().console_object()->console().set_client(*console_client);
-    return realm;
-}
-
 static JS::Realm& isolated_world_for(DOM::Document& document, Extension const& extension)
 {
     if (auto context = document.extension_context(extension.id))
         return context->realm();
-    auto realm = create_isolated_world(document);
+    auto realm = Bindings::create_isolated_world_realm(*document.window(), extension.id);
     document.set_extension_context(extension.id, ExtensionContext::create(document, realm, extension, ExtensionContext::Type::ContentScript));
     return realm;
 }

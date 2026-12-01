@@ -23,9 +23,11 @@ static void verify_cache_entry(WrapperWorld const& world, Wrappable const& wrapp
     VERIFY(wrappable_impl_from(&wrapper) == &wrappable);
 }
 
-WrapperWorld::WrapperWorld(Type type)
+WrapperWorld::WrapperWorld(Type type, FlyString logical_id)
     : m_type(type)
+    , m_logical_id(move(logical_id))
 {
+    VERIFY(m_type == Type::Extension || m_logical_id.is_empty());
 }
 
 WrapperWorld::~WrapperWorld() = default;

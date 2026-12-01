@@ -668,6 +668,41 @@ TEST_CASE(extension_wrapper_world_cells_are_realm_local)
     EXPECT(second_world.wrapper_for(*wrappable, second_extension_realm.realm()).ptr() == second_wrapper.ptr());
 }
 
+TEST_CASE(cells_of_one_logical_isolated_world_share_values)
+{
+    auto vm = JS::VM::create();
+    TestRealm main_world { *vm };
+    TestRealm internal_world { *vm, Web::Bindings::WrapperWorld::Type::Internal };
+    auto make_world = [&](StringView id) {
+        return vm->heap().allocate<Web::Bindings::WrapperWorld>(Web::Bindings::WrapperWorld::Type::Extension, FlyString::from_utf8_without_validation(id.bytes()));
+    };
+    TestRealm frame_one { *vm, make_world("aaaabbbbccccddddeeeeffffgggghhhh"sv) };
+    TestRealm frame_two { *vm, make_world("aaaabbbbccccddddeeeeffffgggghhhh"sv) };
+    TestRealm other_extension { *vm, make_world("hhhhggggffffeeeeddddccccbbbbaaaa"sv) };
+
+    auto& main = Web::Bindings::host_defined_wrapper_world(main_world.realm());
+    auto& internal = Web::Bindings::host_defined_wrapper_world(internal_world.realm());
+    auto& one = Web::Bindings::host_defined_wrapper_world(frame_one.realm());
+    auto& two = Web::Bindings::host_defined_wrapper_world(frame_two.realm());
+    auto& other = Web::Bindings::host_defined_wrapper_world(other_extension.realm());
+
+    // Two cells, one per realm, of the same extension's world.
+    EXPECT(&one != &two);
+    EXPECT(one.logical_id() == "aaaabbbbccccddddeeeeffffgggghhhh"sv);
+    EXPECT(one.is_same_logical_world(two));
+    EXPECT(two.is_same_logical_world(one));
+
+    EXPECT(!one.is_same_logical_world(other));
+    EXPECT(!one.is_same_logical_world(main));
+    EXPECT(!main.is_same_logical_world(one));
+    EXPECT(main.is_same_logical_world(main));
+    EXPECT(main.logical_id().is_empty());
+
+    // Internal worlds are one per realm, and share nothing with the main world either.
+    EXPECT(!internal.is_same_logical_world(main));
+    EXPECT(!main.is_same_logical_world(internal));
+}
+
 TEST_CASE(detaching_extension_world_stops_preservation)
 {
     auto vm = JS::VM::create();

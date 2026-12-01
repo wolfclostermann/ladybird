@@ -14,6 +14,7 @@ set(SOURCES
     Bindings/HostDefined.cpp
     Bindings/ImageConstructor.cpp
     Bindings/InterfaceObject.cpp
+    Bindings/IsolatedWorld.cpp
     Bindings/Intrinsics.cpp
     Bindings/MainThreadVM.cpp
     Bindings/NewGlobalObject.cpp
