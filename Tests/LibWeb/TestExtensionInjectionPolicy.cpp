@@ -24,6 +24,32 @@ static FrameInfo frame(StringView url_string)
     return { frame_url, frame_url.origin() };
 }
 
+static FrameInfo frame_of_origin(StringView url_string, StringView origin_url)
+{
+    return { url(url_string), url(origin_url).origin() };
+}
+
+// Frames from a document up to the top level, in which an about:blank or srcdoc document has the origin of the nearest
+// ancestor that is neither, as it would if that ancestor made it, or an opaque one if there is none.
+static Vector<FrameInfo> frames_inheriting_origins(ReadonlySpan<StringView> urls)
+{
+    Vector<FrameInfo> frames;
+    for (size_t i = 0; i < urls.size(); ++i) {
+        auto frame_url = url(urls[i]);
+        if (!is_matched_by_an_ancestors_url(frame_url)) {
+            frames.append({ frame_url, frame_url.origin() });
+            continue;
+        }
+        Optional<URL::Origin> origin;
+        for (size_t j = i + 1; j < urls.size() && !origin.has_value(); ++j) {
+            if (auto ancestor_url = url(urls[j]); !is_matched_by_an_ancestors_url(ancestor_url))
+                origin = ancestor_url.origin();
+        }
+        frames.append({ frame_url, origin.value_or(URL::Origin::create_opaque()) });
+    }
+    return frames;
+}
+
 static JsonObject json(StringView source)
 {
     return JsonParser::parse(source).release_value().as_object();
@@ -78,9 +104,7 @@ TEST_CASE(url_for_matching_walks_up_from_about_blank_and_srcdoc)
     };
 
     for (auto const& row : rows) {
-        AncestorChain chain;
-        for (auto frame_url : row.chain)
-            chain.frames.append(frame(frame_url));
+        AncestorChain chain { frames_inheriting_origins(row.chain) };
 
         auto expected = row.expected.map([](auto expected) { return url(expected); });
         EXPECT_EQ(chain.url_for_matching(true), expected);
@@ -113,7 +137,7 @@ TEST_CASE(content_scripts_match_by_their_patterns_and_frames)
     auto top = AncestorChain { { frame("https://a.test/"sv) } }.target();
     auto excluded = AncestorChain { { frame("https://a.test/private/x"sv) } }.target();
     auto child = AncestorChain { { frame("https://a.test/frame"sv), frame("https://b.test/"sv) } }.target();
-    auto blank_child = AncestorChain { { frame("about:blank"sv), frame("https://a.test/"sv) } }.target();
+    auto blank_child = AncestorChain { { frame_of_origin("about:blank"sv, "https://a.test/"sv), frame("https://a.test/"sv) } }.target();
     auto other_site = AncestorChain { { frame("https://b.test/"sv) } }.target();
 
     EXPECT(content_script_matches(top_level_only, access, top));
@@ -151,7 +175,7 @@ TEST_CASE(scripting_needs_host_access_or_an_active_tab_grant)
 {
     auto access = ExtensionAccess::from("abcdefghijklmnopabcdefghijklmnop"_string, json(R"({"host_permissions": ["https://a.test/*"]})"sv), {});
     auto permitted = AncestorChain { { frame("https://a.test/"sv) } }.target();
-    auto blank_child = AncestorChain { { frame("about:blank"sv), frame("https://a.test/"sv) } }.target();
+    auto blank_child = AncestorChain { { frame_of_origin("about:blank"sv, "https://a.test/"sv), frame("https://a.test/"sv) } }.target();
     auto other_site = AncestorChain { { frame("https://b.test/"sv) } }.target();
     auto lone_blank = AncestorChain { { frame("about:blank"sv) } }.target();
 
@@ -162,8 +186,85 @@ TEST_CASE(scripting_needs_host_access_or_an_active_tab_grant)
     EXPECT(!may_inject_programmatically(access, lone_blank, true));
 }
 
-// FIXME: Nothing is restricted yet. Extension pages, frames under other extensions' pages and WebUI documents are to be.
-TEST_CASE(nothing_is_restricted_for_injection_yet)
+static constexpr auto own_id = "abcdefghijklmnopabcdefghijklmnop"sv;
+static constexpr auto other_id = "ponmlkjihgfedcbaponmlkjihgfedcba"sv;
+
+// No extension's scripts enter an extension's documents, nor documents that are not web pages or local files, nor web
+// pages framed by another extension's pages or the browser's own. A web page framed by the extension's own may be.
+TEST_CASE(extension_documents_and_other_extensions_frames_are_restricted)
 {
-    EXPECT(!is_restricted_for_injection(AncestorChain { { frame("https://a.test/"sv) } }.target(), "abcdefghijklmnopabcdefghijklmnop"sv));
+    auto restricted = [](Vector<FrameInfo> frames) {
+        return is_restricted_for_injection(AncestorChain { move(frames) }.target(), own_id);
+    };
+    auto other_page = MUST(String::formatted("chrome-extension://{}/page.html", other_id));
+    auto own_page = MUST(String::formatted("chrome-extension://{}/page.html", own_id));
+
+    EXPECT(!restricted({ frame("https://a.test/"sv) }));
+    EXPECT(!restricted({ frame("file:///tmp/a.html"sv) }));
+    EXPECT(!restricted({ frame("https://a.test/frame"sv), frame("https://b.test/"sv) }));
+
+    // Extension pages, the extension's own too, as the top level and as frames of a web page.
+    EXPECT(restricted({ frame(other_page) }));
+    EXPECT(restricted({ frame(own_page) }));
+    EXPECT(restricted({ frame(other_page), frame("https://a.test/"sv) }));
+    // A sandboxed page of an extension has an opaque origin, but the extension's URL.
+    EXPECT(restricted({ { url(other_page), URL::Origin::create_opaque() }, frame("https://a.test/"sv) }));
+    // An about:blank or srcdoc document of an extension's origin, under the extension's page or a web page.
+    EXPECT(restricted({ frame_of_origin("about:blank"sv, other_page), frame(other_page) }));
+    EXPECT(restricted({ frame_of_origin("about:srcdoc"sv, other_page), frame(other_page), frame("https://a.test/"sv) }));
+    EXPECT(restricted({ frame_of_origin("about:blank"sv, other_page), frame("https://w.test/"sv), frame(other_page), frame("https://a.test/"sv) }));
+
+    // A web page framed by another extension's page, but not one framed by the extension's own.
+    EXPECT(restricted({ frame("https://a.test/"sv), frame(other_page) }));
+    EXPECT(!restricted({ frame("https://a.test/"sv), frame(own_page) }));
+    // A web page framed by a page of the browser's own.
+    EXPECT(restricted({ frame("https://a.test/"sv), frame("about:settings"sv) }));
+
+    // Documents that are neither web pages nor local files.
+    EXPECT(restricted({ frame("data:text/html,x"sv) }));
+    EXPECT(restricted({ frame("data:text/html,x"sv), frame("https://a.test/"sv) }));
+    EXPECT(restricted({ frame_of_origin("blob:https://a.test/0b6c6b2e-4a43-4d6f-9b55-4b7a32b31d6a"sv, "https://a.test/"sv) }));
+    EXPECT(restricted({ frame("about:blank"sv) }));
+}
+
+// An about:blank or srcdoc document is matched by an ancestor's URL only while the ancestors on the way are of its own
+// origin, which it takes from whoever made it. Otherwise a page could have the scripts meant for another site run in a
+// document of its own origin, by navigating a frame of that site's page to about:blank.
+TEST_CASE(about_blank_is_matched_only_by_ancestors_of_its_origin)
+{
+    // evil.test navigated the frame of bank.test's frame to about:blank.
+    auto foreign = AncestorChain { { frame_of_origin("about:blank"sv, "https://evil.test/"sv), frame("https://bank.test/frame"sv), frame("https://evil.test/"sv) } };
+    EXPECT_EQ(foreign.url_for_matching(true), Optional<URL::URL> {});
+    EXPECT(is_restricted_for_injection(foreign.target(), own_id));
+
+    auto same = AncestorChain { { frame_of_origin("about:blank"sv, "https://bank.test/"sv), frame("https://bank.test/frame"sv), frame("https://evil.test/"sv) } };
+    EXPECT_EQ(same.url_for_matching(true), url("https://bank.test/frame"sv));
+
+    // A srcdoc document with an about:blank one between it and the page.
+    auto nested = AncestorChain { { frame_of_origin("about:srcdoc"sv, "https://a.test/"sv), frame_of_origin("about:blank"sv, "https://a.test/"sv), frame("https://a.test/"sv) } };
+    EXPECT_EQ(nested.url_for_matching(true), url("https://a.test/"sv));
+    auto broken = AncestorChain { { frame_of_origin("about:srcdoc"sv, "https://a.test/"sv), frame_of_origin("about:blank"sv, "https://b.test/"sv), frame("https://a.test/"sv) } };
+    EXPECT_EQ(broken.url_for_matching(true), Optional<URL::URL> {});
+
+    // A sandboxed one has an opaque origin, of no ancestor.
+    auto sandboxed = AncestorChain { { { url("about:srcdoc"sv), URL::Origin::create_opaque() }, frame("https://a.test/"sv) } };
+    EXPECT_EQ(sandboxed.url_for_matching(true), Optional<URL::URL> {});
+
+    auto matcher = MUST(ContentScriptMatcher::from_json(json(R"({"matches": ["https://bank.test/*"], "all_frames": true, "match_about_blank": true})"sv)));
+    auto access = ExtensionAccess::from(String::from_utf8_without_validation(own_id.bytes()), {}, {});
+    EXPECT(!content_script_matches(matcher, access, foreign.target()));
+    EXPECT(content_script_matches(matcher, access, same.target()));
+}
+
+// No extension has host access to extension pages, nor may it script its own, which have its APIs already.
+TEST_CASE(scripting_reaches_no_extension_page)
+{
+    auto access = ExtensionAccess::from(String::from_utf8_without_validation(own_id.bytes()), json(R"({"host_permissions": ["<all_urls>"]})"sv), {});
+    auto own_page = MUST(String::formatted("chrome-extension://{}/page.html", own_id));
+    auto other_page = MUST(String::formatted("chrome-extension://{}/page.html", other_id));
+    EXPECT(!access.has_host_access(url(own_page)));
+    EXPECT(!may_inject_programmatically(access, AncestorChain { { frame(own_page) } }.target(), true));
+    EXPECT(!may_inject_programmatically(access, AncestorChain { { frame(other_page) } }.target(), true));
+    EXPECT(!may_inject_programmatically(access, AncestorChain { { frame("data:text/html,x"sv) } }.target(), true));
+    EXPECT(may_inject_programmatically(access, AncestorChain { { frame("https://a.test/"sv) } }.target(), false));
 }

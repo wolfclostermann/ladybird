@@ -453,10 +453,45 @@ static JsonValue tabs_as_seen_by(LoadedExtension const& extension, JsonValue con
     return value;
 }
 
-// Whether an active document of the page could have run one of the extension's content scripts: whether the URL it
-// was created with, or the URL its navigable shows now, is one the extension's content scripts match.
-// NB: The WebContent process matches about:blank, srcdoc, data: and blob: documents by the URL of their creator, which
-//     is in the same process, so those need no match of their own here.
+// The document a navigable shows, as the shared checks of where extensions' scripts run take it, or nothing if it shows
+// none yet. The UI process sees every ancestor, whichever process hosts it.
+// NB: A navigable with no active session history entry yet is passed over for its nearest ancestor that has one.
+static Optional<Web::Extensions::InjectionTarget> injection_target_for(CanonicalNavigable const& navigable)
+{
+    auto frame_info_of = [](CanonicalNavigable const& frame) -> Optional<Web::Extensions::FrameInfo> {
+        auto const& entry = frame.active_session_history_entry();
+        if (!entry)
+            return {};
+        auto const& document = entry->document_state->document;
+        return Web::Extensions::FrameInfo { entry->url, document ? document->origin() : entry->url.origin() };
+    };
+
+    Vector<Web::Extensions::FrameInfo> frames;
+    for (auto const* frame = &navigable; frame; frame = frame->parent()) {
+        if (auto info = frame_info_of(*frame); info.has_value())
+            frames.append(info.release_value());
+    }
+    if (frames.is_empty())
+        return {};
+
+    auto top_level = frame_info_of(navigable.top_level_traversable()).value_or(frames.last());
+    return Web::Extensions::InjectionTarget {
+        .url = frames.first().url,
+        .origin = frames.first().origin,
+        .url_for_matching = Web::Extensions::url_for_matching(frames.first(), true, [&](size_t depth) -> Optional<Web::Extensions::FrameInfo> {
+            if (depth >= frames.size())
+                return {};
+            return frames[depth];
+        }),
+        .top_level_url = top_level.url,
+        .top_level_origin = top_level.origin,
+        .is_top_level = navigable.is_top_level_traversable(),
+    };
+}
+
+// Whether an active document of the page could have run one of the extension's content scripts in the extension's
+// world, by the checks the WebContent process makes before it runs one: those of where an extension's scripts may run,
+// and the script's patterns, matched against the document's URL, or an about:blank or srcdoc document's ancestor's.
 bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, LoadedExtension const& extension) const
 {
     // Scripts in the page's own world have no extension APIs, so only those in the extension's world count.
@@ -477,14 +512,14 @@ bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, 
         if (!matcher.is_error() && !matcher.value().runs_in_main_world)
             matchers.append(matcher.release_value());
     }
+    if (matchers.is_empty())
+        return false;
 
-    auto url_is_matched = [&](URL::URL const& url) {
-        return any_of(matchers, [&](auto const& matcher) { return matcher.url_is_matched(url); });
-    };
-
+    auto access = extension_access_of(extension);
     bool matched = false;
     page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
-        matched = url_is_matched(navigable.active_document().creation_url()) || url_is_matched(navigable.active_document_url());
+        auto target = injection_target_for(navigable);
+        matched = target.has_value() && any_of(matchers, [&](auto const& matcher) { return Web::Extensions::content_script_matches(matcher, access, *target); });
         return matched ? IterationDecision::Break : IterationDecision::Continue;
     });
     return matched;
@@ -855,6 +890,13 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
             if (api == "webNavigation.getFrame"sv && frame_id_of(navigable) != wanted_frame_id.value_or(0))
                 return IterationDecision::Continue;
+            // NB: Like Chromium, the frames of other extensions' pages are left out, which would tell what extensions
+            //     the user has, and what their pages in the tab show.
+            if (navigable.active_session_history_entry()) {
+                auto const& url = navigable.active_document_url();
+                if (url.scheme() == "chrome-extension"sv && url.serialized_host() != extension.id.bytes_as_string_view())
+                    return IterationDecision::Continue;
+            }
             frames.must_append(frame_details_for(navigable));
             return IterationDecision::Continue;
         });
@@ -2283,42 +2325,6 @@ static ExtensionHost::CallResult registered_content_scripts_call(LoadedExtension
     return undefined_result();
 }
 
-// The document a navigable shows, as the shared checks of where extensions' scripts run take it, or nothing if it shows
-// none yet. The UI process sees every ancestor, whichever process hosts it.
-// NB: A navigable with no active session history entry yet is passed over for its nearest ancestor that has one.
-static Optional<Web::Extensions::InjectionTarget> injection_target_for(CanonicalNavigable const& navigable)
-{
-    auto frame_info_of = [](CanonicalNavigable const& frame) -> Optional<Web::Extensions::FrameInfo> {
-        auto const& entry = frame.active_session_history_entry();
-        if (!entry)
-            return {};
-        auto const& document = entry->document_state->document;
-        return Web::Extensions::FrameInfo { entry->url, document ? document->origin() : entry->url.origin() };
-    };
-
-    Vector<Web::Extensions::FrameInfo> frames;
-    for (auto const* frame = &navigable; frame; frame = frame->parent()) {
-        if (auto info = frame_info_of(*frame); info.has_value())
-            frames.append(info.release_value());
-    }
-    if (frames.is_empty())
-        return {};
-
-    auto top_level = frame_info_of(navigable.top_level_traversable()).value_or(frames.last());
-    return Web::Extensions::InjectionTarget {
-        .url = frames.first().url,
-        .origin = frames.first().origin,
-        .url_for_matching = Web::Extensions::url_for_matching(frames.first(), true, [&](size_t depth) -> Optional<Web::Extensions::FrameInfo> {
-            if (depth >= frames.size())
-                return {};
-            return frames[depth];
-        }),
-        .top_level_url = top_level.url,
-        .top_level_origin = top_level.origin,
-        .is_top_level = navigable.is_top_level_traversable(),
-    };
-}
-
 void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& extension, StringView function, JsonArray const& arguments, Completion complete)
 {
     if (function.is_one_of("registerContentScripts"sv, "updateContentScripts"sv, "unregisterContentScripts"sv, "getRegisteredContentScripts"sv)) {
@@ -2349,10 +2355,14 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
         return Web::Extensions::may_inject_programmatically(access, target, has_active_tab_grant);
     };
     HashMap<u64, bool> frame_access;
+    // NB: As in Chromium, the extension is told when it is kept out of another extension's page.
+    HashTable<u64> frames_of_other_extensions;
     if (view->has_traversable()) {
         view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
             auto target = injection_target_for(navigable);
             frame_access.set(frame_id_of(navigable), target.has_value() && may_access(*target));
+            if (target.has_value() && target->url.scheme() == "chrome-extension"sv && target->url.serialized_host() != extension.id.bytes_as_string_view())
+                frames_of_other_extensions.set(frame_id_of(navigable));
             return IterationDecision::Continue;
         });
     } else {
@@ -2367,6 +2377,8 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
                             }));
     }
     auto no_access = [&](u64 frame_id) {
+        if (frames_of_other_extensions.contains(frame_id))
+            return complete(error("Cannot access a chrome-extension:// URL of different extension"_string));
         complete(error(MUST(String::formatted("Cannot access the contents of frame {} of tab {}. The extension's manifest must ask for permission to access its host.", frame_id, *tab_id))));
     };
 
@@ -3993,9 +4005,15 @@ void ExtensionHost::permissions_call(WebContentPage& page, LoadedExtension const
             if (!permissions.contains_slow(permission))
                 permissions.append(permission);
         }
-        auto origins = required.origins;
+        // NB: Only patterns that name hosts are host permissions; the extension holds none of the others.
+        auto is_host_permission = [](StringView origin) { return !Web::Extensions::MatchPattern::parse(origin, Web::Extensions::MatchPatternKind::HostPermission).is_error(); };
+        Vector<String> origins;
+        for (auto const& origin : required.origins) {
+            if (is_host_permission(origin) && !origins.contains_slow(origin))
+                origins.append(origin);
+        }
         for (auto const& origin : extension.granted_origins) {
-            if (!origins.contains_slow(origin))
+            if (is_host_permission(origin) && !origins.contains_slow(origin))
                 origins.append(origin);
         }
         return complete(result(permissions_as_json(permissions, origins)));
@@ -4011,6 +4029,9 @@ void ExtensionHost::permissions_call(WebContentPage& page, LoadedExtension const
                 return complete(error(MUST(String::formatted("Only permissions specified in the manifest may be requested. \"{}\" is not.", permission))));
         }
         for (auto const& origin : wanted_origins) {
+            // NB: Before anything is asked of the user, as in Chromium. A host permission names no extension's pages.
+            if (Web::Extensions::MatchPattern::parse(origin, Web::Extensions::MatchPatternKind::HostPermission).is_error())
+                return complete(error(MUST(String::formatted("Invalid value for origin pattern {}", origin))));
             auto covers = [&](auto const& declared) { return match_pattern_covers(declared, origin); };
             if (!any_of(required.origins, covers) && !any_of(optional.origins, covers))
                 return complete(error(MUST(String::formatted("Only permissions specified in the manifest may be requested. \"{}\" is not.", origin))));

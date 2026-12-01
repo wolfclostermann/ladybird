@@ -82,13 +82,13 @@ struct WEBCOMMON_API InjectionTarget {
 WEBCOMMON_API bool is_matched_by_an_ancestors_url(URL::URL const&);
 
 // The URL a document is matched against: its own, or for an about:blank or about:srcdoc document, if match_about_blank,
-// that of the nearest ancestor that is neither. ancestor(n) is the document's nth ancestor (its parent at 1), or nothing
-// at the top level or when the process asking cannot see it.
-// FIXME: Inherit an ancestor's URL only while the document is of the same origin as that ancestor.
+// that of the nearest ancestor that is neither, if it and every ancestor on the way are of the document's origin.
+// ancestor(n) is the document's nth ancestor (its parent at 1), or nothing at the top level or when the process asking
+// cannot see it.
 WEBCOMMON_API Optional<URL::URL> url_for_matching(FrameInfo const& self, bool match_about_blank, Function<Optional<FrameInfo>(size_t depth)> const& ancestor);
 
-// Whether target is a document no extension's scripts or styles may enter.
-// FIXME: Restrict extension pages, other extensions' frames and WebUI documents. Nothing is restricted yet.
+// Whether target is a document the extension's scripts and styles may not enter: an extension's document, one that is
+// not a web page or a local file, or one framed by another extension's page or a page of the browser's own.
 WEBCOMMON_API bool is_restricted_for_injection(InjectionTarget const&, StringView extension_id);
 
 // Whether a content script runs in target.

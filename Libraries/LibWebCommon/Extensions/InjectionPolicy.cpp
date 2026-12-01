@@ -39,11 +39,10 @@ ExtensionAccess ExtensionAccess::from(String extension_id, JsonObject const& man
     };
 }
 
+// NB: Host permissions name no extension pages, so an extension has no host access to any, its own included: its own
+//     pages have its APIs, and its scripts are kept out of them.
 bool ExtensionAccess::has_host_access(URL::URL const& url) const
 {
-    // FIXME: An extension's own pages are not a host it has access to, and its scripts are to be kept out of them.
-    if (url.scheme() == "chrome-extension"sv && url.serialized_host() == extension_id)
-        return true;
     return host_permissions.matches(url);
 }
 
@@ -74,24 +73,62 @@ bool InjectionTarget::matches_by_an_ancestors_url() const
     return is_matched_by_an_ancestors_url(url);
 }
 
+// NB: Like Chromium's ContentScriptInjectionUrlGetter, the walk stops at an ancestor of another origin than the
+//     document's own, which an about:blank document takes from whoever made it rather than from its parent. Otherwise a
+//     page could navigate a frame of another site's page to about:blank and have the scripts meant for that site run
+//     in a document of its own origin. Chromium goes by the origin an opaque one came from; here, a document of an
+//     opaque origin, as a sandboxed one has, is of no ancestor's origin, and matches nothing.
 Optional<URL::URL> url_for_matching(FrameInfo const& self, bool match_about_blank, Function<Optional<FrameInfo>(size_t depth)> const& ancestor)
 {
     if (!is_matched_by_an_ancestors_url(self.url))
         return self.url;
-    if (!match_about_blank)
+    if (!match_about_blank || self.origin.is_opaque())
         return {};
 
     for (size_t depth = 1;; ++depth) {
         auto frame = ancestor(depth);
-        if (!frame.has_value())
+        if (!frame.has_value() || frame->origin != self.origin)
             return {};
         if (!is_matched_by_an_ancestors_url(frame->url))
             return frame->url;
     }
 }
 
-bool is_restricted_for_injection(InjectionTarget const&, StringView)
+// The schemes of the documents extensions' scripts and styles may enter, as Chromium's content scripts can.
+static bool is_injectable_scheme(StringView scheme)
 {
+    return scheme.is_one_of("http"sv, "https"sv, "file"sv, "ftp"sv);
+}
+
+static bool is_extension_url_or_origin(URL::URL const& url, URL::Origin const& origin, Optional<StringView> other_than = {})
+{
+    auto is_other = [&](StringView id) { return !other_than.has_value() || id != *other_than; };
+    if (url.scheme() == "chrome-extension"sv && is_other(url.serialized_host()))
+        return true;
+    return !origin.is_opaque() && origin.scheme() == "chrome-extension"sv && is_other(origin.host().serialize());
+}
+
+// https://source.chromium.org/chromium/chromium/src/+/main:extensions/common/permissions/permissions_data.cc (IsRestrictedUrl, CanExecuteScriptOnPage)
+bool is_restricted_for_injection(InjectionTarget const& target, StringView extension_id)
+{
+    // No extension's scripts enter an extension's documents: those of its pages, those of its origin, as an about:blank
+    // document one of them made is, and those of its sandboxed pages, whose origin is opaque.
+    if (is_extension_url_or_origin(target.url, target.origin))
+        return true;
+
+    // Only web pages and local files are entered: never a data: or blob: URL, nor an about:blank document that can't be
+    // matched by an ancestor of its origin.
+    if (!target.url_for_matching.has_value() || !is_injectable_scheme(target.url_for_matching->scheme()))
+        return true;
+
+    // A web page framed by another extension's page is part of that extension's UI. One framed by the extension's own
+    // pages may be entered, as Chromium allows.
+    if (is_extension_url_or_origin(target.top_level_url, target.top_level_origin, extension_id))
+        return true;
+
+    // Nor is one framed by a page of the browser's own.
+    if (target.top_level_url.scheme() == "about"sv && !is_matched_by_an_ancestors_url(target.top_level_url))
+        return true;
     return false;
 }
 

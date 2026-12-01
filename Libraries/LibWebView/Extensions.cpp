@@ -294,6 +294,16 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Exte
         return Error::from_string_literal("manifest.json has a content_security_policy that lets the extension's pages run script from elsewhere, or inline script");
     }
     extension.content_security_policy = content_security_policy.release_value();
+    // As in Chromium, a host permission that does not parse, or names a scheme it may not, such as another extension's
+    // pages, is ignored with a warning.
+    for (auto key : { "host_permissions"sv, "optional_host_permissions"sv, "permissions"sv, "optional_permissions"sv }) {
+        for (auto const& pattern : strings_of(manifest, key)) {
+            if (!key.contains("host"sv) && !Web::Extensions::looks_like_match_pattern(pattern))
+                continue;
+            if (Web::Extensions::MatchPattern::parse(pattern, Web::Extensions::MatchPatternKind::HostPermission).is_error())
+                extension.load_warnings.append(MUST(String::formatted("Permission '{}' is unknown or URL pattern is malformed.", pattern)));
+        }
+    }
     for (auto const& warning : extension.load_warnings)
         warnln("Extension in {}: {}", directory, warning);
 
@@ -309,6 +319,15 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Exte
                 continue;
             auto const& content_script = content_script_value.as_object();
 
+            // As in Chromium, a content script whose pattern does not parse, or names a scheme content scripts may not
+            // run in, such as another extension's pages, fails the load.
+            auto matches = strings_of(content_script, "matches"sv);
+            for (size_t j = 0; j < matches.size(); ++j) {
+                if (Web::Extensions::MatchPattern::parse(matches[j], Web::Extensions::MatchPatternKind::ContentScript).is_error()) {
+                    dbgln("Extension in {}: invalid value for 'content_scripts[{}].matches[{}]': {}", directory, i, j, matches[j]);
+                    return Error::from_string_literal("manifest.json has a content script with an invalid matches pattern");
+                }
+            }
             // NB: A pattern that does not parse matches nothing, so an invalid exclusion would let the script run where
             //     the extension meant it not to. As in Chromium, the extension does not load instead.
             auto exclude_matches = strings_of(content_script, "exclude_matches"sv);
@@ -874,6 +893,9 @@ bool extension_has_host_access(LoadedExtension const& extension, URL::URL const&
 
 bool extension_may_see_tab_with_url(LoadedExtension const& extension, URL::URL const& url)
 {
+    // NB: An extension sees the tabs that show its own pages, to which it has no host access.
+    if (url.scheme() == "chrome-extension"sv && url.serialized_host() == extension.id.bytes_as_string_view())
+        return true;
     return extension_has_permission(extension, "tabs"sv) || extension_has_host_access(extension, url, HostAccess::IncludingContentScripts);
 }
 
