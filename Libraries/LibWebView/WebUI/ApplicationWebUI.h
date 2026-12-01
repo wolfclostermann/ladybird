@@ -14,7 +14,8 @@
 namespace WebView {
 
 // A page that the application answers, rather than anything in this process. What goes between the page and the
-// application passes through here without being looked at.
+// application passes through here without being looked at, but for the messages the page may send, and the user's
+// input that each of them needs, which the application gave with the page.
 class WEBVIEW_API ApplicationWebUI final : public WebUI {
     WEB_UI(ApplicationWebUI);
 
@@ -32,12 +33,8 @@ public:
 
     void send_to_page(String const& name, JsonValue const& data);
 
-    // NB: Some actions of a page, such as opening a download, need the user's own click in it.
-    bool consume_user_activation();
-
 private:
     virtual void register_interfaces() override;
-    virtual void received_message(String name, JsonValue data) override;
 
     u64 m_id { 0 };
 };

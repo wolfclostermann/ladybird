@@ -1953,6 +1953,29 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
 {
     if (url.scheme() != "chrome-extension"sv)
         return Error::from_errno(EINVAL);
+
+    // A process that hosted the extension's own documents, such as its background page or a frame of it in a tab, may
+    // read any of its files, as may one that hosted only its sandboxed pages. Site isolation gives those documents
+    // processes of their own. Others may read only the files the extension makes accessible to the web.
+    // NB: A page of the extension that the browser is loading into a view is read by the UI process, for the process
+    //     that creates its document, so no other process need read it. See NavigationLoader.
+    auto requester = ExtensionFileRequester::WebPage;
+    if (page.client().may_read_files_of_extension(url.serialized_host()))
+        requester = ExtensionFileRequester::ExtensionPage;
+
+    // The extension names the sites that may load its files. The renderer says which origin asks, and is believed only
+    // for an origin of the site whose documents the UI process gave it.
+    Optional<URL::Origin> requesting_origin;
+    if (claimed_requesting_origin.has_value() && page.client().may_make_requests_for_origin(*claimed_requesting_origin))
+        requesting_origin = claimed_requesting_origin;
+
+    return open_extension_file(url, requester, requesting_origin);
+}
+
+ErrorOr<IPC::File> Application::open_extension_file(URL::URL const& url, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
+{
+    if (url.scheme() != "chrome-extension"sv)
+        return Error::from_errno(EINVAL);
     // NB: A page learns no more from asking about an extension that is not there, or a path that names no file of one,
     //     than from asking for a file it may not read.
     auto const* extension = extension_with_id(url.serialized_host());
@@ -1961,27 +1984,6 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
     auto path = Web::Extensions::ResourcePath::from_url_path(url.serialize_path());
     if (!path.has_value())
         return Error::from_errno(EACCES);
-
-    // A process that hosted the extension's own documents, such as its background page or a frame of it in a tab, may
-    // read any of its files. Site isolation gives those documents processes of their own. Others may read only the
-    // files the extension makes accessible to the web.
-    auto requester = ExtensionFileRequester::WebPage;
-    if (page.client().may_speak_for_extension(extension->id))
-        requester = ExtensionFileRequester::ExtensionPage;
-
-    // The browser itself may load a page of the extension into a view, as it does for its options page, its popup,
-    // or a tab the extension opens. Until that document is there to vouch for the page, only the document itself may
-    // be read.
-    if (auto load_url = page.view().load_started_by_browser_url(); load_url.has_value()) {
-        if (load_url->equals(url, URL::ExcludeFragment::Yes))
-            requester = ExtensionFileRequester::ExtensionPage;
-    }
-
-    // The extension names the sites that may load its files. The renderer says which origin asks, and is believed only
-    // for an origin of the site whose documents the UI process gave it.
-    Optional<URL::Origin> requesting_origin;
-    if (claimed_requesting_origin.has_value() && page.client().may_make_requests_for_origin(*claimed_requesting_origin))
-        requesting_origin = claimed_requesting_origin;
 
     if (path->string().trim("/"sv, TrimMode::Right) == favicon_path)
         return open_favicon_for_extension(*extension, url, *path, requester, requesting_origin);

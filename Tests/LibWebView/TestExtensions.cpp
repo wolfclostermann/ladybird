@@ -18,6 +18,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionInstaller.h>
+#include <LibWebView/ExtensionNavigation.h>
 #include <LibWebView/ExtensionPackage.h>
 #include <LibWebView/ExtensionRecords.h>
 #include <LibWebView/ExtensionUpdater.h>
@@ -1463,4 +1464,104 @@ TEST_CASE(toolbar_buttons_show_cleaned_text)
 
     // The extension gets back what it set.
     EXPECT_EQ(extension.manifest.get_object("action"sv)->get_string("default_title"sv).value(), "\u202ETitle\nhere"sv);
+}
+
+TEST_CASE(extensions_open_only_urls_that_run_none_of_their_script_in_a_tab)
+{
+    using enum WebView::ExtensionNavigationVerdict;
+
+    auto extension = extension_with_manifest(R"({"manifest_version":3})"sv);
+    auto other = extension_with_manifest(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["war.html"], "extension_ids": ["*"] },
+        { "resources": ["for-sites.html"], "matches": ["<all_urls>"] }
+    ] })"sv);
+    other.id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_string;
+    WebView::ExtensionWithID extension_with_id = [&](StringView id) -> WebView::LoadedExtension const* {
+        if (id == extension.id)
+            return &extension;
+        if (id == other.id)
+            return &other;
+        return nullptr;
+    };
+
+    auto classify = [&](StringView url) -> Optional<WebView::ExtensionNavigationVerdict> {
+        auto navigation = WebView::ExtensionNavigation::create(extension, url, extension_with_id);
+        if (navigation.is_error() && navigation.error().starts_with_bytes("Invalid url"sv))
+            return {};
+        auto parsed = URL::Parser::basic_parse(url, URL::Parser::basic_parse("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"sv));
+        auto verdict = WebView::classify_extension_navigation(extension, *parsed, extension_with_id);
+        EXPECT_EQ(navigation.is_error(), verdict != Allowed);
+        return verdict;
+    };
+
+    struct Row {
+        StringView url;
+        Optional<WebView::ExtensionNavigationVerdict> verdict;
+    };
+    Row rows[] = {
+        { "javascript:document.title='PWNED'"sv, JavaScript },
+        { " JAVASCRIPT:document.title='PWNED'"sv, JavaScript },
+        { "java\tscript:document.title='PWNED'"sv, JavaScript },
+        { "about:settings"sv, PrivilegedAbout },
+        { "about:extensions"sv, PrivilegedAbout },
+        { "about:certificate"sv, PrivilegedAbout },
+        { "about:crashes"sv, PrivilegedAbout },
+        { "about:about"sv, PrivilegedAbout },
+        { "about:newtab"sv, PrivilegedAbout },
+        { "about:srcdoc"sv, PrivilegedAbout },
+        { "about:settings#privacy"sv, PrivilegedAbout },
+        { "ABOUT:SETTINGS"sv, PrivilegedAbout },
+        { "about:%73ettings"sv, PrivilegedAbout },
+        { "about:BLANK"sv, PrivilegedAbout },
+        { "about:blank"sv, Allowed },
+        { "about:blank#x"sv, Allowed },
+        { "about:blank?x"sv, Allowed },
+        { "ABOUT:blank"sv, Allowed },
+        { "view-source:about:settings"sv, Scheme },
+        { "view-source:https://example.com/"sv, Scheme },
+        { "resource://ladybird/about-pages/settings.html"sv, Scheme },
+        { "file:///etc/passwd"sv, File },
+        { "file:///Users/someone/Downloads/planted.html"sv, File },
+        { "data:text/html,<title>x</title>"sv, Allowed },
+        { "blob:https://example.com/0b6c6b2e-4a43-4d6f-9b55-4b7a32b31d6a"sv, Scheme },
+        { "blob:null/0b6c6b2e-4a43-4d6f-9b55-4b7a32b31d6a"sv, Scheme },
+        { "blob:chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/0b6c6b2e-4a43-4d6f-9b55-4b7a32b31d6a"sv, Allowed },
+        { "blob:chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/0b6c6b2e-4a43-4d6f-9b55-4b7a32b31d6a"sv, Scheme },
+        { "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/secret.html"sv, OtherExtension },
+        { "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/war.html"sv, Allowed },
+        { "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/for-sites.html"sv, OtherExtension },
+        { "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/war.html/..%2fsecret.html"sv, OtherExtension },
+        { "chrome-extension://cccccccccccccccccccccccccccccccc/war.html"sv, OtherExtension },
+        { "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/page.html"sv, Allowed },
+        { "/page.html"sv, Allowed },
+        { "page.html"sv, Allowed },
+        // The host of a chrome-extension: URL keeps its case, so an ID in capitals is no extension's.
+        { "chrome-extension://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/page.html"sv, OtherExtension },
+        { "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/secret.html"sv, OtherExtension },
+        { "//bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/war.html"sv, Allowed },
+        { "//bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/secret.html"sv, OtherExtension },
+        { "https://127.0.0.1:8000/"sv, Allowed },
+        { "http://example.com/"sv, Allowed },
+        { "mailto:a@b.c"sv, Scheme },
+        { "tel:+15555550100"sv, Scheme },
+        { "ws://example.com/"sv, Scheme },
+        { "filesystem:https://example.com/temporary/x"sv, Scheme },
+        { "ladybird://settings"sv, Scheme },
+        { "https://[::1"sv, {} },
+    };
+    for (auto const& row : rows) {
+        auto verdict = classify(row.url);
+        if (verdict != row.verdict)
+            FAIL(MUST(String::formatted("{}: got {}, expected {}", row.url, verdict.map([](auto v) { return to_underlying(v); }), row.verdict.map([](auto v) { return to_underlying(v); }))));
+    }
+
+    // Chromium's words for javascript: URLs, which extensions such as Vimium look for.
+    EXPECT_EQ(WebView::ExtensionNavigation::create(extension, "javascript:void 0"sv, extension_with_id).error(),
+        "JavaScript URLs are not allowed in API based extension navigations. Use chrome.scripting.executeScript instead."sv);
+    EXPECT_EQ(WebView::ExtensionNavigation::create(extension, "https://[::1"sv, extension_with_id).error(), "Invalid url: \"https://[::1\""sv);
+
+    // A navigation the extension may make starts as the extension's.
+    auto navigation = MUST(WebView::ExtensionNavigation::create(extension, "page.html"sv, extension_with_id));
+    EXPECT_EQ(navigation.url().serialize(), "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/page.html"sv);
+    EXPECT_EQ(navigation.initiator().id, extension.id);
 }

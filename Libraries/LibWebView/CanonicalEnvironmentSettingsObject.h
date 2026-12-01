@@ -36,6 +36,9 @@ public:
 
     bool may_use_cookies_of(URL::URL const&) const;
 
+    // The document of a window's environment, if this is one and it has a document.
+    virtual CanonicalDocument const* associated_document() const { return nullptr; }
+
 protected:
     explicit CanonicalEnvironmentSettingsObject(Web::HTML::EnvironmentId id)
         : m_id(move(id))
@@ -54,6 +57,7 @@ public:
     virtual URL::Origin const& origin() const override;
     virtual Optional<URL::URL> top_level_creation_url() const override { return m_top_level_creation_url; }
     virtual Optional<URL::Origin> top_level_origin() const override;
+    virtual CanonicalDocument const* associated_document() const override;
 
 private:
     CanonicalWindow& m_window;

@@ -25,6 +25,7 @@
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/LocalFileRoot.h>
+#include <LibWebView/NavigationInitiator.h>
 #include <LibWebView/RequestServerManager.h>
 #include <time.h>
 
@@ -38,10 +39,17 @@ class WEBVIEW_API NavigationLoader final
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    static NonnullRefPtr<NavigationLoader> create(Web::HTML::NavigationPopulationRequest request, LocalFileAccess local_file_access = {})
+    // The initiator decides which files of an extension the navigation may read. Moving through session history reads
+    // what an entry held before.
+    static NonnullRefPtr<NavigationLoader> create(Web::HTML::NavigationPopulationRequest request, LocalFileAccess local_file_access = {}, NavigationInitiator initiator = NavigationInitiator::Traversal {})
     {
-        return adopt_ref(*new NavigationLoader(move(request), move(local_file_access)));
+        return adopt_ref(*new NavigationLoader(move(request), move(local_file_access), move(initiator)));
     }
+
+    // Whether the UI process reads the document a URL names for a navigation, rather than the process that ran the
+    // navigation's population steps, which can host web content: a local file, a file of an extension, or a page of
+    // the browser's own.
+    static bool reads_document_for_navigation(URL::URL const&);
 
     ~NavigationLoader();
 
@@ -66,7 +74,7 @@ public:
     Optional<ResponseDocument> response_document() const;
     void set_document(CanonicalDocument const&, CanonicalNavigable const&);
 
-    void refuse_made_up_local_file_urls(WebContentClient const& population_worker, Web::HTML::NavigationPopulationResult&) const;
+    void refuse_made_up_privileged_urls(WebContentClient const& population_worker, Web::HTML::NavigationPopulationResult&) const;
     void did_finish_navigation_params_creation(Web::HTML::NavigationPopulationResult);
     void acquire_response_body(WebContentClient const& population_worker, Function<void(bool)> completion_steps);
     void obtain_the_response_policies(CanonicalNavigable const&);
@@ -83,6 +91,8 @@ public:
     Optional<int> response_body_adopter_client_id() const { return m_response_body_adopter_client_id; }
     Web::HTML::NavigationPopulationRequest const& request() const { return m_request; }
     Optional<LocalFileRoot> const& local_file_root() const { return m_local_file_root; }
+    // The extension whose manifest lists the page the UI process read for the navigation as one of its sandboxed pages.
+    Optional<String> const& sandboxed_page_of_extension() const { return m_sandboxed_page_of_extension; }
     Web::HTML::NavigationPopulationResult const& result() const;
     Web::HTML::NavigationPopulationResult take_result();
     void reclaim_response_body_after_failed_handoff();
@@ -112,10 +122,11 @@ public:
     static void discard(WebContentClient const& population_worker, Web::HTML::NavigationPopulationResult&);
 
 private:
-    NavigationLoader(Web::HTML::NavigationPopulationRequest request, LocalFileAccess local_file_access)
+    NavigationLoader(Web::HTML::NavigationPopulationRequest request, LocalFileAccess local_file_access, NavigationInitiator initiator)
         : m_request(move(request))
         , m_requested_url(m_request.history_entry.url)
         , m_local_file_access(move(local_file_access))
+        , m_initiator(move(initiator))
     {
     }
 
@@ -127,6 +138,7 @@ private:
     void read_local_file_for_response();
     Optional<LocalFileRoot> root_of_local_file(ByteString const& canonical_path) const;
     void did_read_local_file_for_response(ErrorOr<LocalFile>);
+    void read_privileged_document_for_response();
 
     void determine_the_origin_of_the_response();
     bool reported_urls_match_the_response_url(URL::URL const&) const;
@@ -140,7 +152,9 @@ private:
     // The URL the request was made for, before the process that fetched the response reported where it ended up.
     URL::URL m_requested_url;
     LocalFileAccess m_local_file_access;
+    NavigationInitiator m_initiator;
     Optional<LocalFileRoot> m_local_file_root;
+    Optional<String> m_sandboxed_page_of_extension;
     Optional<Web::HTML::NavigationPopulationResult> m_result;
     RefPtr<Requests::Request> m_response_body_request;
     RefPtr<HTTP::HeaderList> m_response_header_list;

@@ -24,6 +24,13 @@ CanonicalWindowEnvironmentSettingsObject::CanonicalWindowEnvironmentSettingsObje
 }
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#script-settings-for-window-objects:concept-settings-object-origin
+CanonicalDocument const* CanonicalWindowEnvironmentSettingsObject::associated_document() const
+{
+    if (!m_window.has_associated_document())
+        return nullptr;
+    return &m_window.associated_document();
+}
+
 URL::Origin const& CanonicalWindowEnvironmentSettingsObject::origin() const
 {
     // Return the origin of window's associated Document.

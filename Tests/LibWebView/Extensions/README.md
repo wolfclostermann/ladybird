@@ -43,6 +43,9 @@ repeated.
   - `iso-ext`, `war-ext`, `war-other-ext`: process isolation of extension frames and `web_accessible_resources`
     (`sites/iso-site`, `sites/war-site`, `sites/neg-site`). `test-webdriver-extensions.py` loads `war-ext`'s `nul/`
     files by paths that spell a NUL, '/' or '\' with percent-encoding, which must not reach `nul/hidden.txt`.
+  - `nav-ext`: "Navigator". No permissions; `test-webdriver-extensions.py` opens URLs from its page with `tabs.create`,
+    `tabs.update`, `windows.create` and `tabs.duplicate`, which must refuse `javascript:`, `about:` pages but
+    `about:blank`, `file:` and other schemes, and other extensions' pages they don't make accessible to it.
   - `active-tab-ext`: `activeTab`. Its badge says every second whether it can script the active tab: "no" until its
     button is clicked, "yes" after, and "no" again once the tab goes to another origin.
   - `optional-ext`: optional permissions. Its popup asks for `history` and a host and gives them back;

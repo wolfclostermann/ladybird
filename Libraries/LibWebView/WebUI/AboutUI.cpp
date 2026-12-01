@@ -12,7 +12,7 @@ namespace WebView {
 
 void AboutUI::register_interfaces()
 {
-    register_interface("loadPages"sv, [this](auto const&) {
+    register_interface("loadPages"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_pages();
     });
 }

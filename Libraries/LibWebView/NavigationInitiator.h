@@ -58,6 +58,8 @@ public:
         URL::Origin origin;
         // FIXME: Known only where the UI process looked the source document up.
         Optional<Web::HTML::CrossProcessId> document_id;
+        // The WebUI the document is a page of, if it is one, as the UI process knows it.
+        Optional<String> web_ui_host {};
     };
 
     NavigationInitiator(BrowserUI value)

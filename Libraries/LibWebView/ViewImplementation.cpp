@@ -382,20 +382,6 @@ Optional<URL::URL const&> ViewImplementation::browser_ui_load_url() const
     return m_browser_ui_load->url;
 }
 
-Optional<URL::URL const&> ViewImplementation::load_started_by_browser_url() const
-{
-    if (!m_top_level_traversable)
-        return {};
-    auto ongoing_navigation_id = m_top_level_traversable->ongoing_navigation_id();
-    if (!ongoing_navigation_id.has_value())
-        return {};
-    for (auto const* load : { &m_browser_ui_load, &m_webdriver_load }) {
-        if (load->has_value() && !(*load)->is_initiated_by_page && (*load)->navigation_id == *ongoing_navigation_id)
-            return (*load)->url;
-    }
-    return {};
-}
-
 void ViewImplementation::did_change_ongoing_navigation(Badge<CanonicalNavigable>)
 {
     update_displayed_url();
@@ -919,6 +905,16 @@ void ViewImplementation::load_url(URL::URL const& url, NavigationInitiator initi
 // source is still that page.
 void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation, NavigationInitiator initiator, LocalFileAccess local_file_access)
 {
+    begin_load(move(navigation), move(initiator), move(local_file_access), ShowsURLBeforeCommit::Yes);
+}
+
+void ViewImplementation::load_for_extension(ExtensionNavigation const& navigation, Web::Bindings::NavigationHistoryBehavior history_handling)
+{
+    begin_load(traversable().prepare_navigation_for_extension(navigation, history_handling), navigation.initiator(), navigation.local_file_access(), ShowsURLBeforeCommit::No);
+}
+
+void ViewImplementation::begin_load(Web::HTML::PreparedNavigationDescriptor navigation, NavigationInitiator initiator, LocalFileAccess local_file_access, ShowsURLBeforeCommit shows_url_before_commit)
+{
     if (on_before_browser_initiated_navigation)
         on_before_browser_initiated_navigation();
 
@@ -929,7 +925,10 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
     if (navigation.url.scheme() != "javascript"sv) {
         if (navigation.url.fragment().has_value() && navigation.url.fragment()->contains(":~:"sv))
             m_text_fragment_indication_is_visible = true;
-        m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url, navigation.source_snapshot_params.fetch_client.has_value() };
+        if (shows_url_before_commit == ShowsURLBeforeCommit::Yes)
+            m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url };
+        else
+            m_browser_ui_load.clear();
     }
     traversable().begin_navigation(move(navigation), move(initiator), {}, move(local_file_access));
     if (traversable().has_uncommitted_navigation())
@@ -3382,6 +3381,8 @@ void ViewImplementation::before_unload_closed(bool accepted)
 void ViewImplementation::confirm_closed(bool accepted)
 {
     traversable().for_each_hosting_page([&](WebContentPage& page) {
+        if (accepted)
+            page.give_user_gesture_for_privileged_action_to_web_ui_documents();
         page.async_confirm_closed(accepted);
     });
 }
@@ -3450,6 +3451,8 @@ void ViewImplementation::file_picker_closed(Vector<Web::HTML::SelectedFile> sele
 {
     NonnullRefPtr<WebContentPage> target = m_file_picker_page ? *m_file_picker_page : page();
     m_file_picker_page.clear();
+    if (!selected_files.is_empty())
+        target->give_user_gesture_for_privileged_action_to_web_ui_documents();
     target->async_file_picker_closed(move(selected_files));
 }
 
@@ -3468,6 +3471,8 @@ void ViewImplementation::select_dropdown_closed(Optional<u32> const& selected_it
 {
     NonnullRefPtr<WebContentPage> target = m_select_dropdown_page ? *m_select_dropdown_page : page();
     m_select_dropdown_page.clear();
+    if (selected_item_id.has_value())
+        target->give_user_gesture_for_privileged_action_to_web_ui_documents();
     target->async_select_dropdown_closed(selected_item_id);
 }
 
@@ -4639,7 +4644,6 @@ void ViewImplementation::load_for_webdriver_navigation(URL::URL const& url)
 {
     auto navigation = traversable().prepare_navigation(url);
     prepare_for_navigation_after_crash(NavigationToRetry { url, prepare_navigation_to_retry(navigation), UserSelectedLocalFile {}, NavigationInitiator::WebDriver {} });
-    m_webdriver_load = BrowserUILoad { navigation.navigation_id, navigation.url, false };
     traversable().begin_navigation(move(navigation), NavigationInitiator::WebDriver {}, {}, UserSelectedLocalFile {});
 }
 

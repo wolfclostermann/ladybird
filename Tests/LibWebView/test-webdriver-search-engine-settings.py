@@ -51,26 +51,26 @@ def run_test(webdriver_binary, graphical):
             def script(source, *args):
                 return command("execute/sync", {"script": source, "args": list(args)})
 
+            # NB: Settings change only in answer to the user's input, so the action runs from a click.
             def change_settings(action, condition, *args):
-                command(
-                    "execute/async",
-                    {
-                        "script": f"""
-                        const parameters = Array.from(arguments);
-                        const done = parameters.pop();
+                script(
+                    f"""
+                    const parameters = Array.from(arguments);
+                    window.settingsChanged = new Promise(resolve => {{
                         document.addEventListener('WebUIMessage', function listener(event) {{
                             if (event.detail.name !== 'loadSettings') return;
                             if (!Object.hasOwn(event.detail.data, 'searchEngine')) return;
                             const settings = event.detail.data;
                             if (!({condition})) return;
                             document.removeEventListener('WebUIMessage', listener);
-                            done();
+                            resolve();
                         }});
-                        {action}
-                    """,
-                        "args": list(args),
-                    },
+                    }});
+                """,
+                    *args,
                 )
+                helpers["click_to_run"](port, session, "const parameters = Array.from(arguments);\n" + action, args)
+                command("execute/async", {"script": "window.settingsChanged.then(arguments[0]);", "args": []})
 
             def select_engine(name):
                 change_settings(

@@ -7,7 +7,6 @@
 #include <AK/HashMap.h>
 #include <AK/NeverDestroyed.h>
 #include <LibWebView/WebContentClient.h>
-#include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebUI/ApplicationWebUI.h>
 
 namespace WebView {
@@ -49,20 +48,16 @@ void ApplicationWebUI::register_interfaces()
     web_uis().set(m_id, this);
     if (callbacks().on_open)
         callbacks().on_open(m_id, host(), client().is_private());
-}
 
-void ApplicationWebUI::received_message(String name, JsonValue data)
-{
-    if (has_client() && callbacks().on_message)
-        callbacks().on_message(m_id, move(name), move(data));
-}
-
-bool ApplicationWebUI::consume_user_activation()
-{
-    if (!has_client())
-        return false;
-    auto* page = client().page(page_id());
-    return page && page->consume_transient_user_activation();
+    auto const* interfaces = application_page_interfaces(host());
+    if (!interfaces)
+        return;
+    for (auto const& [name, activation] : *interfaces) {
+        register_interface(name, activation, [this, name](JsonValue data) {
+            if (callbacks().on_message)
+                callbacks().on_message(m_id, name, move(data));
+        });
+    }
 }
 
 void ApplicationWebUI::send_to_page(String const& name, JsonValue const& data)

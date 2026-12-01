@@ -207,6 +207,10 @@ def run_test(default):
             assert status == 200, raw
             settings_handle = payload["value"]["handle"]
 
+            # NB: Settings change only in answer to the user's input, so the page's controls are clicked from a click.
+            def user_click(selector):
+                helpers["click_to_run"](port, session, "document.querySelector(arguments[0]).click();", [selector])
+
             def switch_to(handle):
                 status, _, raw = command("POST", "window", {"handle": handle})
                 assert status == 200, raw
@@ -225,14 +229,14 @@ def run_test(default):
             )
             evaluate("document.querySelector('#host-settings-close').click()")
             wait_for_condition("return !document.querySelector('#host-settings').open")
-            evaluate("document.querySelector('#enable-force-dark').click()")
+            user_click("#enable-force-dark")
             wait_for_condition(
                 "return document.querySelector('#enable-force-dark').checked === " + str(not default).lower()
             )
             switch_to(site_handle)
             assert_force_dark("Explicit choice survives a global toggle", not default, check_initial=False)
             switch_to(settings_handle)
-            evaluate("document.querySelector('#enable-force-dark').click()")
+            user_click("#enable-force-dark")
             wait_for_condition(
                 "return document.querySelector('#enable-force-dark').checked === " + str(default).lower()
             )
@@ -240,7 +244,7 @@ def run_test(default):
             wait_for_condition(
                 "return document.querySelector('#host-settings').open && document.querySelector('#host-settings-list button') !== null"
             )
-            evaluate("document.querySelector('#host-settings-list button').click()")
+            user_click("#host-settings-list button")
             wait_for_condition("return document.querySelector('#host-settings-list button') === null")
             switch_to(site_handle)
             wait_for_condition("return matchMedia('(prefers-color-scheme: dark)').matches === " + str(default).lower())

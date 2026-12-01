@@ -10,6 +10,7 @@
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
+#include <LibCore/Resource.h>
 #include <LibCore/Socket.h>
 #include <LibCore/TCPServer.h>
 #include <LibFileSystem/FileSystem.h>
@@ -639,7 +640,7 @@ TEST_CASE(ui_process_reads_the_local_file_of_a_navigation)
         navigation_params.response.url_list = { local_file_url };
         navigation_params.response.body = MUST(ByteBuffer::copy("Made up by the process."sv.bytes()));
         report(navigation_params);
-        loader->refuse_made_up_local_file_urls(view->page().client(), result);
+        loader->refuse_made_up_privileged_urls(view->page().client(), result);
         loader->did_finish_navigation_params_creation(move(result));
 
         Optional<bool> acquired;
@@ -669,6 +670,53 @@ TEST_CASE(ui_process_reads_the_local_file_of_a_navigation)
     EXPECT(acquire(WebView::UserSelectedLocalFile {}, [&](auto& navigation_params) {
         navigation_params.response.url_list = { other_local_file_url };
     }).has<Web::HTML::NavigationParamsNullOrError>());
+    EXPECT(view->page().client().is_open());
+}
+
+// A page of the browser's own, such as about:settings, talks to the browser. The process running a navigation's
+// population steps can host web content, so it does not make the page: the UI process reads it for the process creating
+// the document, and ignores any body the process reports. A process that reports such a page for a navigation to another
+// URL makes it up.
+TEST_CASE(ui_process_reads_the_pages_of_the_browser)
+{
+    TestFixture fixture;
+    auto view = fixture.create_view();
+    auto settings_url = URL::Parser::basic_parse("about:settings"sv).release_value();
+    auto settings_page = MUST(Core::Resource::load_from_uri("resource://ladybird/about-pages/settings.html"sv));
+    constexpr auto forged_page = "<!DOCTYPE html><title>Forged settings</title><script>ladybird.sendMessage('setNewTabPageURL', 'https://evil.example/')</script>"sv;
+
+    auto acquire = [&](URL::URL const& url, Function<void(Web::HTML::NavigationPopulationResult&)> report) -> Optional<Web::HTML::NavigationParamsVariantDescriptor> {
+        auto loader = WebView::NavigationLoader::create(population_request_for(*view, url, Utf16String::from_utf8(generate_random_uuid())));
+        auto result = result_with_response_body_of(0, 0);
+        auto& navigation_params = result.navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
+        navigation_params.response.url_list = { url };
+        navigation_params.response.body = MUST(ByteBuffer::copy(forged_page.bytes()));
+        report(result);
+        loader->refuse_made_up_privileged_urls(view->page().client(), result);
+        loader->did_finish_navigation_params_creation(move(result));
+
+        Optional<bool> acquired;
+        loader->acquire_response_body(view->page().client(), [&](bool succeeded) { acquired = succeeded; });
+        Core::EventLoop::current().spin_until([&] { return acquired.has_value(); });
+        if (!*acquired)
+            return {};
+        return loader->take_result().navigation_params;
+    };
+
+    auto navigation_params = acquire(settings_url, [](auto&) { });
+    VERIFY(navigation_params.has_value() && navigation_params->has<Web::HTML::NavigationParamsDescriptor>());
+    auto const& response = navigation_params->get<Web::HTML::NavigationParamsDescriptor>().response;
+    EXPECT_EQ(StringView { response.body.get<ByteBuffer>() }, StringView { settings_page->data() });
+    EXPECT_EQ(HTTP::HeaderList::create(response.headers)->get("Content-Type"sv).value_or({}), "text/html; charset=UTF-8"sv);
+
+    // A process that reports the page for a navigation to a page of its own gets no page of the browser's.
+    auto web_page_url = URL::Parser::basic_parse("data:text/html,web"sv).release_value();
+    navigation_params = acquire(web_page_url, [&](auto& result) {
+        result.navigation_params.template get<Web::HTML::NavigationParamsDescriptor>().response.url_list = { web_page_url, settings_url };
+    });
+    EXPECT(!navigation_params.has_value() || !navigation_params->has<Web::HTML::NavigationParamsDescriptor>());
+    navigation_params = acquire(web_page_url, [&](auto& result) { result.redirected_url = settings_url; });
+    EXPECT(!navigation_params.has_value() || !navigation_params->has<Web::HTML::NavigationParamsDescriptor>());
     EXPECT(view->page().client().is_open());
 }
 

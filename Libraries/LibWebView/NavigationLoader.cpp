@@ -8,6 +8,7 @@
 #include <LibCore/Directory.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
+#include <LibCore/Resource.h>
 #include <LibHTTP/HeaderList.h>
 #include <LibRequests/Request.h>
 #include <LibRequests/RequestClient.h>
@@ -30,6 +31,7 @@
 #include <LibWebView/CanonicalNavigable.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/CanonicalWindow.h>
+#include <LibWebView/Extensions.h>
 #include <LibWebView/NavigationLoader.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/RequestServerSiteBindings.h>
@@ -175,16 +177,28 @@ NavigationLoader::~NavigationLoader()
     release_response_body();
 }
 
+// NB: about:blank and about:srcdoc are made in the process creating the document, of nothing it could not make itself.
+static bool is_page_of_the_browser(URL::URL const& url)
+{
+    return url.scheme() == "about"sv && !url.serialize_path().is_one_of("blank"sv, "srcdoc"sv);
+}
+
+bool NavigationLoader::reads_document_for_navigation(URL::URL const& url)
+{
+    return url.scheme().is_one_of("file"sv, "chrome-extension"sv) || is_page_of_the_browser(url);
+}
+
 // NB: The process that fetched the response reports the URLs it reached. Fetching never redirects a request to a
-//     file: URL, so one among them other than the file: URL of a navigation the UI process admitted is made up: the
-//     document it would create could read local files, and the UI process would read the file it names. Such a
-//     navigation creates an error document instead.
-void NavigationLoader::refuse_made_up_local_file_urls(WebContentClient const& population_worker, Web::HTML::NavigationPopulationResult& result) const
+//     file: URL, a file of an extension, or a page of the browser's own, so one among them other than the URL of a
+//     navigation the UI process admitted is made up: the document it would create could read local files, speak for
+//     an extension, or talk to the browser, and the UI process would read what it names. Such a navigation creates
+//     an error document instead.
+void NavigationLoader::refuse_made_up_privileged_urls(WebContentClient const& population_worker, Web::HTML::NavigationPopulationResult& result) const
 {
     auto is_made_up_file_url = [&](URL::URL const& url) {
-        if (url.scheme() != "file"sv)
+        if (!reads_document_for_navigation(url))
             return false;
-        return m_requested_url.scheme() != "file"sv || !url.equals(m_requested_url, URL::ExcludeFragment::Yes);
+        return !url.equals(m_requested_url, URL::ExcludeFragment::Yes);
     };
     auto names_a_made_up_local_file = result.redirected_url.has_value() && is_made_up_file_url(*result.redirected_url);
     if (auto const* navigation_params = result.navigation_params.get_pointer<Web::HTML::NavigationParamsDescriptor>()) {
@@ -400,13 +414,16 @@ void NavigationLoader::acquire_response_body(WebContentClient const& population_
     auto const* body_handle = response_body_handle(*m_result);
     if (auto const* navigation_params = m_result->navigation_params.get_pointer<Web::HTML::NavigationParamsDescriptor>()) {
         auto const& response_url = navigation_params->response.url_list.is_empty() ? m_request.history_entry.url : navigation_params->response.url_list.last();
-        if (response_url.scheme() == "file"sv) {
-            // NB: Only the UI process reads the file, so a response for it that names a body is made up.
+        if (reads_document_for_navigation(response_url)) {
+            // NB: Only the UI process reads the document, so a response for it that names a body is made up.
             if (body_handle) {
                 did_acquire(false);
                 return;
             }
-            read_local_file_for_response();
+            if (response_url.scheme() == "file"sv)
+                read_local_file_for_response();
+            else
+                read_privileged_document_for_response();
             return;
         }
     }
@@ -502,6 +519,75 @@ void NavigationLoader::did_read_local_file_for_response(ErrorOr<LocalFile> local
     auto header_list = Web::response_headers_for_file(m_requested_url.file_path(), local_file.value().contents.size(), local_file.value().modified_time);
     response.headers = header_list->headers();
     response.body = move(local_file.value().contents);
+    did_acquire(true);
+}
+
+// NB: Who started a navigation decides which files of an extension it may read, as it does for a page's request. The
+//     user, WebDriver, DevTools and session history may open any page of an extension, as the extension may its own.
+//     A page of another origin, or another extension, reads only what the extension makes accessible to it.
+static ExtensionFileRequester extension_file_requester_for(NavigationInitiator const& initiator, StringView extension_id, Optional<URL::Origin>& requesting_origin)
+{
+    if (auto const* extension = initiator.get_pointer<NavigationInitiator::Extension>()) {
+        if (extension->id == extension_id)
+            return ExtensionFileRequester::ExtensionPage;
+        requesting_origin = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/", extension->id)))->origin();
+        return ExtensionFileRequester::WebPage;
+    }
+    if (auto const* document = initiator.get_pointer<NavigationInitiator::Document>()) {
+        if (!document->origin.is_opaque() && document->origin.scheme() == "chrome-extension"sv && document->origin.host().serialize() == extension_id)
+            return ExtensionFileRequester::ExtensionPage;
+        requesting_origin = document->origin;
+        return ExtensionFileRequester::WebPage;
+    }
+    return ExtensionFileRequester::ExtensionPage;
+}
+
+// NB: The process that fetched the response to a navigation to a file of an extension, or to a page of the browser's
+//     own, ran the navigation's population steps for a source document that can be web content. It neither reads the
+//     file nor makes the page: a page of the browser's talks to the browser, and an extension's runs as the extension.
+//     The UI process reads them for the process creating the document.
+void NavigationLoader::read_privileged_document_for_response()
+{
+    auto read_document = [&] -> ErrorOr<ByteBuffer> {
+        if (m_requested_url.scheme() == "chrome-extension"sv) {
+            Optional<URL::Origin> requesting_origin;
+            auto requester = extension_file_requester_for(m_initiator, m_requested_url.serialized_host(), requesting_origin);
+            auto file = TRY(Application::the().open_extension_file(m_requested_url, requester, requesting_origin));
+            auto stream = TRY(Core::File::adopt_fd(file.take_fd(), Core::File::OpenMode::Read));
+            auto contents = TRY(stream->read_until_eof());
+            auto const* extension = Application::the().extension_with_id(m_requested_url.serialized_host());
+            auto path = Web::Extensions::ResourcePath::from_url_path(m_requested_url.serialize_path());
+            if (extension && path.has_value() && is_sandboxed_page(*extension, *path))
+                m_sandboxed_page_of_extension = extension->id;
+            return contents;
+        }
+        if (is_page_of_the_browser(m_requested_url)) {
+            auto file_name = ByteString::formatted("{}.html", URL::percent_decode(m_requested_url.serialize_path()));
+            auto pages = TRY(Core::Resource::load_from_uri("resource://ladybird/about-pages"sv));
+            if (!pages->children().contains_slow(file_name.view()))
+                return Error::from_errno(ENOENT);
+            auto page = TRY(Core::Resource::load_from_uri(ByteString::formatted("resource://ladybird/about-pages/{}", file_name)));
+            return ByteBuffer::copy(page->data());
+        }
+        return Error::from_errno(EACCES);
+    };
+    auto document = read_document();
+
+    // NB: A document the UI process cannot read creates an error document, as a network error does.
+    if (document.is_error()) {
+        m_result->navigation_params = Web::HTML::NavigationParamsNullOrError { Utf16String::formatted("{}", document.error()) };
+        did_acquire(true);
+        return;
+    }
+
+    auto& response = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>().response;
+    if (m_requested_url.scheme() == "chrome-extension"sv) {
+        // The type of the file follows from the extension of its name, as for a file: URL.
+        response.headers = Web::response_headers_for_file(URL::percent_decode(m_requested_url.serialize_path()), document.value().size(), {})->headers();
+    } else {
+        response.headers = HTTP::HeaderList::create({ { "Content-Type"sv, "text/html; charset=UTF-8"sv } })->headers();
+    }
+    response.body = document.release_value();
     did_acquire(true);
 }
 

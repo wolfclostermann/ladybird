@@ -1168,6 +1168,11 @@ public:
     // https://html.spec.whatwg.org/multipage/dom.html#is-initial-about:blank
     bool is_initial_about_blank() const { return m_is_initial_about_blank; }
 
+    // Whether this is a document of the browser's WebUI, whose page talks to the browser: an about: page of a host
+    // that the UI process said this process hosts the WebUI of. Its URL alone does not make it one.
+    bool is_web_ui() const;
+    static void add_web_ui_host_of_this_process(String host);
+
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-navigation-id
     Optional<Utf16String> const& during_loading_navigation_id_for_webdriver_bidi() const { return m_navigation_id; }
     void set_during_loading_navigation_id_for_webdriver_bidi(Optional<Utf16String> navigation_id) { m_navigation_id = move(navigation_id); }

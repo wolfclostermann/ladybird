@@ -32,7 +32,9 @@ static Vector<String> strings_of(JsonObject const& object, StringView key)
 static bool entry_allows(JsonObject const& entry, Optional<URL::Origin> const& requesting_origin)
 {
     // NB: An opaque origin, such as a sandboxed frame's, has no site to match, so only the extension's own pages, which
-    //     are not asked, may then load the resources. Chromium goes by the origin the opaque one came from.
+    //     are not asked, may then load the resources. Chromium goes by the origin the opaque one came from. The pages
+    //     that the extension's manifest lists as sandboxed are asked as its own pages, as the UI process knows which
+    //     documents those are, rather than taking a renderer's word for where an opaque origin came from.
     if (!requesting_origin.has_value() || requesting_origin->is_opaque())
         return false;
 

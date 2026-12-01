@@ -882,6 +882,20 @@ bool is_web_accessible(LoadedExtension const& extension, Web::Extensions::Resour
     return Web::Extensions::is_web_accessible_resource(extension.manifest, path, requesting_origin);
 }
 
+bool is_sandboxed_page(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path)
+{
+    auto sandbox = extension.manifest.get_object("sandbox"sv);
+    if (!sandbox.has_value())
+        return false;
+    auto pages = sandbox->get_array("pages"sv);
+    if (!pages.has_value())
+        return false;
+    // NB: Like Chromium, the paths may be globs.
+    return any_of(pages->values(), [&](auto const& page) {
+        return page.is_string() && path.string().matches(page.as_string().bytes_as_string_view().trim("/"sv, TrimMode::Left), CaseSensitivity::CaseSensitive);
+    });
+}
+
 ErrorOr<IPC::File> open_extension_resource(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
 {
     if (requester == ExtensionFileRequester::ExtensionPage) {

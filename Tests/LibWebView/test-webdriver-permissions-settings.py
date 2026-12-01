@@ -56,7 +56,11 @@ def run_browser(webdriver_binary, settings, decisions=()):
             def script(source, *args):
                 return command("execute/sync", {"script": source, "args": list(args)})
 
-            yield command, script, settings_file, permissions_file
+            # Settings change only in answer to the user's input, so script that changes them runs from a click.
+            def user_script(source, *args):
+                helpers["click_to_run"](port, session, source, args)
+
+            yield command, script, user_script, settings_file, permissions_file
         finally:
             try:
                 if session is not None:
@@ -95,7 +99,7 @@ def check_policies(webdriver_binary, site_url):
             if initial_policy == "ask"
             else {permission: {"policy": "block"} for permission, *_ in PERMISSIONS}
         )
-        with run_browser(webdriver_binary, settings) as (command, script, settings_file, _):
+        with run_browser(webdriver_binary, settings) as (command, script, user_script, settings_file, _):
             # The Permissions API is exposed without the experimental-interfaces flag, even on about:blank.
             command("url", {"url": "about:blank"})
             assert script("return [typeof navigator.permissions, typeof PermissionStatus, typeof Permissions];") == [
@@ -157,7 +161,7 @@ def check_policies(webdriver_binary, site_url):
 
                 # Exercise both directions and check that other permissions retain their policies.
                 for policy in ("block" if initial_policy == "ask" else "ask", initial_policy):
-                    script("document.querySelector(`#${arguments[0]}-policy`).click();", permission)
+                    user_script("document.querySelector(`#${arguments[0]}-policy`).click();", permission)
                     policies[permission] = policy
                     saved = wait_for_saved(
                         settings_file,
@@ -186,7 +190,7 @@ def check_site_settings(webdriver_binary):
         {"origin": origin, "permission": permission, "decision": decision}
         for permission, _, origin, decision in PERMISSIONS
     ]
-    with run_browser(webdriver_binary, settings, decisions) as (command, script, settings_file, permissions_file):
+    with run_browser(webdriver_binary, settings, decisions) as (command, script, user_script, settings_file, permissions_file):
 
         def wait_for_rows(expected, title):
             return command(
@@ -217,7 +221,7 @@ def check_site_settings(webdriver_binary):
             return wait_for_rows(expected, title)
 
         def add_site(origin, decision="allow"):
-            script(
+            user_script(
                 """
                 const input = document.querySelector('#site-settings-input');
                 input.value = arguments[0];
@@ -255,7 +259,7 @@ def check_site_settings(webdriver_binary):
             )
             wait_for_rows([[origin, decision], ["https://localhost:3000", "block"]], title)
 
-            script("""
+            user_script("""
                 const row = document.querySelector('[data-filter="https://localhost:3000"]');
                 const select = row.querySelector('select');
                 select.value = 'allow';
@@ -273,13 +277,13 @@ def check_site_settings(webdriver_binary):
             )
             wait_for_rows([[origin, decision], ["https://localhost:3000", "allow"]], title)
 
-            script("document.querySelector('[data-filter=\"https://localhost:3000\"] button').click();")
+            user_script("document.querySelector('[data-filter=\"https://localhost:3000\"] button').click();")
             wait_for_decisions(
                 lambda decisions: all(entry["origin"] != "https://localhost:3000" for entry in decisions)
             )
             wait_for_rows([[origin, decision]], title)
 
-            script("document.querySelector('#site-settings-remove-all').click();")
+            user_script("document.querySelector('#site-settings-remove-all').click();")
             remaining = wait_for_decisions(
                 lambda decisions, permission=permission: all(entry["permission"] != permission for entry in decisions)
             )
@@ -300,7 +304,7 @@ def check_site_settings(webdriver_binary):
             [["https://media.example", "allow-audio-and-video"], ["https://quiet.example:8443", "block-audio"]],
             "Autoplay",
         )
-        script("""
+        user_script("""
             const select = document.querySelector('[data-filter="https://media.example"] select');
             select.value = 'block-audio-and-video';
             select.dispatchEvent(new Event('change'));
@@ -325,9 +329,9 @@ def check_site_settings(webdriver_binary):
             [["https://media.example", "block-audio-and-video"], ["https://quiet.example:8443", "block-audio"]],
             "Autoplay",
         )
-        script("document.querySelector('[data-filter=\"https://quiet.example:8443\"] button').click();")
+        user_script("document.querySelector('[data-filter=\"https://quiet.example:8443\"] button').click();")
         wait_for_rows([["https://media.example", "block-audio-and-video"]], "Autoplay")
-        script("document.querySelector('#site-settings-remove-all').click();")
+        user_script("document.querySelector('#site-settings-remove-all').click();")
         wait_for_rows([], "Autoplay")
         wait_for_saved(settings_file, lambda saved: saved["autoplay"]["siteFilters"] == [])
 

@@ -5,6 +5,7 @@
  */
 
 #include <LibWebView/CanonicalNavigable.h>
+#include <LibWebView/ExtensionNavigation.h>
 
 #include <AK/AnyOf.h>
 #include <AK/Random.h>
@@ -182,6 +183,20 @@ Web::HTML::PreparedNavigationDescriptor CanonicalNavigable::prepare_navigation(U
     };
 }
 
+// AD-HOC: An extension that opens a URL through the extension APIs has no document that navigates, so the navigation is
+//         prepared as the browser's UI prepares one, but with the extension's origin and root as the initiator's, as
+//         Chromium starts such navigations with the extension as their initiator. An about:blank document it opens is
+//         then the extension's, as a document of its own would make one. The user's involvement stays "browser UI",
+//         which the renderer assumes of a navigation without a source document; who started it is told by the
+//         NavigationInitiator, which the policies that depend on it read.
+Web::HTML::PreparedNavigationDescriptor CanonicalNavigable::prepare_navigation_for_extension(ExtensionNavigation const& extension_navigation, Web::Bindings::NavigationHistoryBehavior history_handling)
+{
+    auto navigation = prepare_navigation(extension_navigation.url(), {}, history_handling);
+    navigation.initiator_origin_snapshot = extension_navigation.initiator_origin();
+    navigation.initiator_base_url_snapshot = extension_navigation.initiator_base_url();
+    return navigation;
+}
+
 // Continue the navigate algorithm at step 9 with the values prepared by steps 1-7.
 void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescriptor navigation, NavigationInitiator initiator, RefPtr<WebContentPage> source_page, LocalFileAccess local_file_access)
 {
@@ -275,6 +290,15 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
 
     // 19. Set the ongoing navigation for navigable to navigationId.
     // NB: It is set with the navigation's steps: evaluating a javascript: URL from step 20, or those step 23 runs.
+
+    // AD-HOC: A WebUI document, whose page talks to the browser through its bridge, runs no javascript: URL, whoever
+    //         sends it one: the address bar, WebDriver or an extension. Chromium marks its WebUI schemes as not allowing
+    //         javascript: URLs alike. The process hosting the document refuses those its own documents start.
+    if (is_javascript_url && active_document().web_ui_host().has_value()) {
+        if (auto* webdriver_bidi = WebDriverBiDi::the())
+            webdriver_bidi->navigation_failed(*this, { .id = navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = url });
+        return;
+    }
 
     // 20. If url's scheme is "javascript", then:
     if (is_javascript_url) {
@@ -1000,6 +1024,8 @@ RefPtr<WebContentClient> CanonicalNavigable::process_to_host_for_site_isolation(
 // documents and about:blank documents no other process can reach, and a WebUI's documents go to no other process. The
 // same goes for an extension's documents, such as its background page or a frame of it in a web page: their process may
 // read the extension's files and call its APIs.
+// An extension's sandboxed pages, which have an opaque origin, likewise get processes of their own, which may read the
+// extension's files but not call its APIs.
 RefPtr<WebContentClient> CanonicalNavigable::process_to_host(CanonicalDocument const& document, Optional<URL::Origin> const& initiator_origin) const
 {
     auto process = process_to_host_for_site_isolation(document, initiator_origin);
@@ -1011,6 +1037,8 @@ RefPtr<WebContentClient> CanonicalNavigable::process_to_host(CanonicalDocument c
     if (Application::the().tab_processes() == TabProcesses::PerTabWithoutSiteIsolation) {
         if (auto extension_id = document.extension_id(); extension_id.has_value())
             return process && process->may_speak_for_extension(*extension_id) ? process : nullptr;
+        if (auto const& extension_id = document.sandboxed_page_of_extension(); extension_id.has_value())
+            return process && process->hosts_only_sandboxed_pages_of_extension(*extension_id) ? process : nullptr;
         if (!process_has_hosted_an_extension || document.relevant_global_object().agent().hosting_process() == process)
             return process;
         return Web::HTML::url_matches_about_blank(document.creation_url()) ? process : nullptr;
@@ -1022,6 +1050,8 @@ RefPtr<WebContentClient> CanonicalNavigable::process_to_host(CanonicalDocument c
         return process && process->hosted_web_ui() == document.web_ui_host() ? process : nullptr;
     if (auto extension_id = document.extension_id(); extension_id.has_value())
         return process && process->may_speak_for_extension(*extension_id) ? process : nullptr;
+    if (auto const& extension_id = document.sandboxed_page_of_extension(); extension_id.has_value())
+        return process && process->hosts_only_sandboxed_pages_of_extension(*extension_id) ? process : nullptr;
     auto root = local_file_root_to_host(*this, document);
     if (document.is_local_file_content())
         return process && may_read_local_files_under(*process, root) ? process : nullptr;
@@ -1065,6 +1095,8 @@ ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalNavigable::obtain_page_to_host(C
         TRY(page->client().add_local_file_root(*document.local_file_root()));
     if (auto extension_id = document.extension_id(); extension_id.has_value())
         page->client().note_hosted_extension(*extension_id);
+    if (auto const& extension_id = document.sandboxed_page_of_extension(); extension_id.has_value())
+        page->client().note_hosted_sandboxed_page_of_extension(*extension_id);
     if (auto const& web_ui_host = document.web_ui_host(); web_ui_host.has_value()) {
         page->client().set_hosted_web_ui(*web_ui_host);
         // NB: The page took the view's preferences before it hosted the WebUI, so it now takes the interface theme.
@@ -1133,8 +1165,10 @@ ErrorOr<CanonicalNavigable::PageToPopulateDocument> CanonicalNavigable::obtain_p
     NonnullRefPtr document_state = entry.document_state;
     response_document->document_id = Application::the().allocate_ui_process_cross_process_id();
     auto document = create_and_initialize_a_document(*response_document);
+    if (document->web_ui_host().has_value() && !document_state->may_display_web_ui)
+        return Error::from_string_literal("Only the user may open a page of the browser's WebUI");
     loader.set_document(*document, *this);
-    populate_document(document_state, document, loader.result().inline_content_origin, loader.local_file_root());
+    populate_document(document_state, document, loader.result().inline_content_origin, loader.local_file_root(), loader.sandboxed_page_of_extension());
 
     // A document created for inline content stands in for the resource the process that fetched it could not load; that
     // process hosts it.
@@ -1170,9 +1204,10 @@ RefPtr<CanonicalDocument> CanonicalNavigable::document_with_id(Web::HTML::CrossP
 }
 
 // A document state that is not a navigation's is a history job's, which the navigable holds while the job runs.
-void CanonicalNavigable::populate_document(NonnullRefPtr<CanonicalDocumentState> document_state, NonnullRefPtr<CanonicalDocument> document, Optional<URL::Origin> inline_content_origin, Optional<LocalFileRoot> root_of_read_file)
+void CanonicalNavigable::populate_document(NonnullRefPtr<CanonicalDocumentState> document_state, NonnullRefPtr<CanonicalDocument> document, Optional<URL::Origin> inline_content_origin, Optional<LocalFileRoot> root_of_read_file, Optional<String> extension_of_read_sandboxed_page)
 {
     document->determine_whether_it_is_local_file_content(blob_url_store(), move(root_of_read_file));
+    document->determine_whether_it_is_a_sandboxed_page_of_extension(move(extension_of_read_sandboxed_page));
     if (document->is_local_file_content())
         document_state->local_file_root = document->local_file_root();
     abandon_populated_document(document_state);

@@ -667,21 +667,15 @@ void ConnectionFromUI::finish_prepared_close(u64 close_id)
         (*close)();
 }
 
-void ConnectionFromUI::add_web_ui_page(String host, String title)
+void ConnectionFromUI::add_web_ui_page(String host, String title, WebView::WebUIInterfaceActivations interfaces)
 {
-    WebView::WebUI::add_application_page(move(host), move(title));
+    WebView::WebUI::add_application_page(move(host), move(title), move(interfaces));
 }
 
 void ConnectionFromUI::send_web_ui_message(u64 web_ui_id, String name, JsonValue data)
 {
     if (auto* web_ui = WebView::ApplicationWebUI::find(web_ui_id))
         web_ui->send_to_page(name, data);
-}
-
-Messages::HubServer::WebUiConsumeUserActivationResponse ConnectionFromUI::web_ui_consume_user_activation(u64 web_ui_id)
-{
-    auto* web_ui = WebView::ApplicationWebUI::find(web_ui_id);
-    return web_ui && web_ui->consume_user_activation();
 }
 
 Messages::HubServer::InitializeResponse ConnectionFromUI::initialize()

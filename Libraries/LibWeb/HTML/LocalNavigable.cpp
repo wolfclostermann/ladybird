@@ -4432,7 +4432,8 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
         set_ongoing_navigation({});
 
     // 4. If initiatorOrigin is not same origin-domain with targetNavigable's active document's origin, then return.
-    if (!initiator_origin.is_same_origin_domain(active_document()->origin())) {
+    // AD-HOC: Nor does a WebUI document, whose page talks to the browser, run a javascript: URL, from anyone.
+    if (!initiator_origin.is_same_origin_domain(active_document()->origin()) || active_document()->is_web_ui()) {
         finish_loading_without_navigation();
         return;
     }

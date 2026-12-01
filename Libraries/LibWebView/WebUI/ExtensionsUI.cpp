@@ -44,46 +44,46 @@ void ExtensionsUI::extensions_did_change()
 void ExtensionsUI::register_interfaces()
 {
     open_pages().append(this);
-    register_interface("loadExtensions"sv, [this](auto const&) {
+    register_interface("loadExtensions"_string, WebUIActivation::NotNeeded, [this](auto const&) {
         load_extensions();
     });
-    register_interface("openOptionsPage"sv, [this](auto const& data) {
+    register_interface("openOptionsPage"_string, WebUIActivation::Consumed, [this](auto const& data) {
         open_options_page(data);
     });
-    register_interface("setExtensionEnabled"sv, [this](auto const& data) {
+    register_interface("setExtensionEnabled"_string, WebUIActivation::Consumed, [this](auto const& data) {
         set_extension_enabled(data);
     });
-    register_interface("removeExtension"sv, [this](auto const& data) {
+    register_interface("removeExtension"_string, WebUIActivation::Consumed, [this](auto const& data) {
         remove_extension(data);
     });
-    register_interface("reloadExtension"sv, [this](auto const& data) {
+    register_interface("reloadExtension"_string, WebUIActivation::Needed, [this](auto const& data) {
         reload_extension(data);
     });
-    register_interface("retryExtensionLoad"sv, [this](auto const& data) {
+    register_interface("retryExtensionLoad"_string, WebUIActivation::Needed, [this](auto const& data) {
         retry_extension_load(data);
     });
-    register_interface("loadUnpacked"sv, [this](auto const&) {
+    register_interface("loadUnpacked"_string, WebUIActivation::Consumed, [this](auto const&) {
         install_extension(false);
     });
-    register_interface("installPackage"sv, [this](auto const&) {
+    register_interface("installPackage"_string, WebUIActivation::Consumed, [this](auto const&) {
         install_extension(true);
     });
-    register_interface("installFromWebStore"sv, [this](auto const& data) {
+    register_interface("installFromWebStore"_string, WebUIActivation::Consumed, [this](auto const& data) {
         install_from_web_store(data);
     });
-    register_interface("checkForUpdates"sv, [](auto const&) {
+    register_interface("checkForUpdates"_string, WebUIActivation::Needed, [](auto const&) {
         Application::the().extension_updater().check_for_updates(ExtensionUpdater::Trigger::User);
     });
-    register_interface("approveExtensionUpdate"sv, [this](auto const& data) {
+    register_interface("approveExtensionUpdate"_string, WebUIActivation::Consumed, [this](auto const& data) {
         approve_extension_update(data);
     });
-    register_interface("forgetExtensionFolder"sv, [this](auto const& data) {
+    register_interface("forgetExtensionFolder"_string, WebUIActivation::Consumed, [this](auto const& data) {
         forget_extension_folder(data);
     });
-    register_interface("revokeExtensionPermission"sv, [this](auto const& data) {
+    register_interface("revokeExtensionPermission"_string, WebUIActivation::Consumed, [this](auto const& data) {
         revoke_extension_permission(data);
     });
-    register_interface("setExtensionShortcut"sv, [this](auto const& data) {
+    register_interface("setExtensionShortcut"_string, WebUIActivation::Needed, [this](auto const& data) {
         set_extension_shortcut(data);
     });
 }
@@ -287,11 +287,6 @@ void ExtensionsUI::open_options_page(JsonValue const& data)
     if (!data.is_string() || !has_client())
         return;
 
-    // Only a click on the page opens a tab.
-    auto* page = client().page(page_id());
-    if (!page || !page->consume_transient_user_activation())
-        return;
-
     Application::the().open_extension_options_page(data.as_string());
 }
 
@@ -344,11 +339,6 @@ void ExtensionsUI::install_extension(bool package)
     if (!has_client())
         return;
 
-    // Only a click on the page asks for a folder or file.
-    auto* page = client().page(page_id());
-    if (!page || !page->consume_transient_user_activation())
-        return;
-
     Application::the().ask_user_for_extension_path(package)->when_resolved([weak_this = make_weak_ptr<ExtensionsUI>(), package](ByteString const& path) {
         auto on_complete = [weak_this, path](ErrorOr<void> result) {
             auto self = weak_this.strong_ref();
@@ -372,11 +362,6 @@ void ExtensionsUI::install_extension(bool package)
 void ExtensionsUI::install_from_web_store(JsonValue const& data)
 {
     if (!data.is_string() || !has_client())
-        return;
-
-    // Only a click on the page installs an extension.
-    auto* page = client().page(page_id());
-    if (!page || !page->consume_transient_user_activation())
         return;
 
     auto link = data.as_string();
