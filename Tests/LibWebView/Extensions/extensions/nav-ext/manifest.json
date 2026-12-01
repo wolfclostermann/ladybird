@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Navigator",
+  "version": "0.1",
+  "description": "Asks the browser to open URLs, with no permissions.",
+  "web_accessible_resources": [{ "resources": ["war.html"], "matches": ["<all_urls>"] }]
+}

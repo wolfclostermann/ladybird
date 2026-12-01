@@ -30,6 +30,7 @@
 #include <LibWebView/ExtensionContextMenus.h>
 #include <LibWebView/ExtensionHost.h>
 #include <LibWebView/ExtensionIdle.h>
+#include <LibWebView/ExtensionNavigation.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/NotificationManager.h>
@@ -1870,11 +1871,10 @@ static Optional<ViewImplementation&> tab_view_of_page(WebContentPage& page)
     return page.view();
 }
 
-static Optional<URL::URL> url_for_extension(LoadedExtension const& extension, StringView url)
+// A URL the extension asks to open, if it may. Every API that opens a URL the extension chose goes through here.
+static ErrorOr<ExtensionNavigation, String> extension_navigation(LoadedExtension const& extension, StringView url)
 {
-    // A relative URL is relative to the extension's root.
-    auto base = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/", extension.id)));
-    return URL::Parser::basic_parse(url, base.value());
+    return ExtensionNavigation::create(extension, url, [](StringView id) { return Application::the().extension_with_id(id); });
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/tabs
@@ -1893,11 +1893,12 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
 
     if (function == "create"sv) {
         auto properties = argument(0).is_object() ? argument(0).as_object() : JsonObject {};
-        Optional<URL::URL> url;
+        Optional<ExtensionNavigation> navigation;
         if (auto url_string = properties.get_string("url"sv); url_string.has_value()) {
-            url = url_for_extension(extension, *url_string);
-            if (!url.has_value())
-                return complete(error(MUST(String::formatted("Invalid url: \"{}\"", *url_string))));
+            auto allowed = extension_navigation(extension, *url_string);
+            if (allowed.is_error())
+                return complete(error(allowed.release_error()));
+            navigation = allowed.release_value();
         }
 
         // The new tab goes with the tab it was opened from, as Chromium places it next to that tab.
@@ -1914,12 +1915,12 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         if (!view.has_value())
             return complete(error("Tabs cannot be created here"sv));
 
-        if (url.has_value())
-            view->load_url(*url, NavigationInitiator::Extension { extension.id });
+        if (navigation.has_value())
+            view->load_url(navigation->url(), navigation->initiator());
 
         auto tab = tab_object_with_id(static_cast<i64>(view->view_id())).value_or(tab_object_for(*view, 0));
-        if (url.has_value())
-            tab.set("pendingUrl"sv, url->serialize());
+        if (navigation.has_value())
+            tab.set("pendingUrl"sv, navigation->url().serialize());
         return complete(result(tab));
     }
 
@@ -2012,10 +2013,10 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
     if (function == "update"sv) {
         auto properties = rest(1).is_object() ? rest(1).as_object() : JsonObject {};
         if (auto url_string = properties.get_string("url"sv); url_string.has_value()) {
-            auto url = url_for_extension(extension, *url_string);
-            if (!url.has_value())
-                return complete(error(MUST(String::formatted("Invalid url: \"{}\"", *url_string))));
-            view->load_url(*url, NavigationInitiator::Extension { extension.id });
+            auto navigation = extension_navigation(extension, *url_string);
+            if (navigation.is_error())
+                return complete(error(navigation.release_error()));
+            view->load_url(navigation.value().url(), navigation.value().initiator());
         }
         if (properties.get_bool("active"sv).value_or(false) || properties.get_bool("highlighted"sv).value_or(false)) {
             if (view->on_activate_tab)
@@ -2045,12 +2046,24 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         return complete(undefined_result());
     }
 
+    // NB: Duplicating a tab opens what the tab shows, which the extension did not choose, so it doesn't go through
+    //     extension_navigation(). The copy may read no more local files than the original does, and a page of the
+    //     browser's, whose page talks to the browser, is not copied.
     if (function == "duplicate"sv) {
+        LocalFileAccess local_file_access;
+        if (view->has_traversable()) {
+            auto const& document = view->traversable().active_document();
+            if (document.web_ui_host().has_value())
+                return complete(error(MUST(String::formatted("Cannot duplicate a tab showing {}", view->url().serialize()))));
+            if (auto const& root = document.local_file_root(); root.has_value())
+                local_file_access = Vector { *root };
+        }
+
         auto url = view->url();
         auto new_view = Application::the().open_blank_new_tab(Web::HTML::ActivateTab::Yes, &*view);
         if (!new_view.has_value())
             return complete(error("Tabs cannot be created here"sv));
-        new_view->load_url(url, NavigationInitiator::Extension { extension.id });
+        new_view->load(new_view->traversable().prepare_navigation(url), NavigationInitiator::Extension { extension.id }, move(local_file_access));
         return complete(tab_result(*new_view));
     }
 
@@ -2086,26 +2099,31 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
     auto const& engine = Application::settings().search_engine_settings().engine;
     if (!engine.has_value())
         return complete(error("No search engine is set"sv));
+    // NB: The user chose the search engine, but the extension chose the terms, so the URL goes where the extension's
+    //     own URLs may. A search engine whose template is a javascript: URL runs no script for it.
     auto url = URL::Parser::basic_parse(engine->format_search_query_for_navigation(*text));
     if (!url.has_value())
         return complete(error("The search engine gave an invalid URL"sv));
+    auto navigation = ExtensionNavigation::create(extension, url.release_value(), [](StringView id) { return Application::the().extension_with_id(id); });
+    if (navigation.is_error())
+        return complete(error(navigation.release_error()));
 
     auto disposition = query_info.get_string("disposition"sv);
     auto tab_id = query_info.get_integer<i64>("tabId"sv);
     if (disposition.has_value() && tab_id.has_value())
         return complete(error("Cannot set both 'disposition' and 'tabId'"sv));
 
-    if (disposition == "NEW_TAB"sv) {
+    if (disposition.has_value() && disposition->is_one_of("NEW_TAB"sv, "NEW_WINDOW"sv)) {
         Optional<ViewImplementation&> source_view = tab_view_of_page(page);
         if (!source_view.has_value())
             source_view = active_tab_view();
-        // FIXME: The URL goes through the browser's UI, which loads it as the user's. It is the search engine's, which the
-        //        user chose, but the extension chose the terms.
-        Application::the().open_url_in_new_tab(*url, Web::HTML::ActivateTab::Yes, source_view.has_value() ? &*source_view : nullptr);
-        return complete(undefined_result());
-    }
-    if (disposition == "NEW_WINDOW"sv) {
-        Application::the().open_url_in_new_window(*url, IsPrivate::No);
+        auto const* source = source_view.has_value() ? &*source_view : nullptr;
+        auto view = disposition == "NEW_TAB"sv
+            ? Application::the().open_blank_new_tab(Web::HTML::ActivateTab::Yes, source)
+            : Application::the().open_blank_new_window({}, source);
+        if (!view.has_value())
+            return complete(error("Tabs cannot be created here"sv));
+        view->load_url(navigation.value().url(), navigation.value().initiator());
         return complete(undefined_result());
     }
 
@@ -2113,7 +2131,7 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
     auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : active_tab_view();
     if (!view.has_value())
         return complete(error(MUST(String::formatted("No tab with id: {}", tab_id.value_or(-1)))));
-    view->load_url(*url, NavigationInitiator::Extension { extension.id });
+    view->load_url(navigation.value().url(), navigation.value().initiator());
     complete(undefined_result());
 }
 
@@ -2916,19 +2934,17 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         if (data.has("tabId"sv))
             return complete(error("Moving a tab to a new window is not supported yet"sv));
 
-        Vector<URL::URL> urls;
-        auto add_url = [&](String const& url_string) -> bool {
-            auto url = url_for_extension(extension, url_string);
-            if (!url.has_value())
-                return false;
-            urls.append(url.release_value());
-            return true;
-        };
+        // Every URL is checked before the window opens, so that one the extension may not open fails the whole call.
+        Vector<ExtensionNavigation> navigations;
         if (auto url = data.get("url"sv); url.has_value() && !url->is_null()) {
             auto values = url->is_array() ? url->as_array().values() : Vector<JsonValue> { *url };
             for (auto const& value : values) {
-                if (!value.is_string() || !add_url(value.as_string()))
+                if (!value.is_string())
                     return complete(error(MUST(String::formatted("Invalid url: {}", value.serialized()))));
+                auto navigation = extension_navigation(extension, value.as_string());
+                if (navigation.is_error())
+                    return complete(error(navigation.release_error()));
+                navigations.append(navigation.release_value());
             }
         }
 
@@ -2961,7 +2977,10 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         // FIXME: Open every URL given, each in a tab of the window.
         auto id = m_next_window_id++;
         m_created_windows.set(id, { view->view_id(), type });
-        view->load_url(urls.is_empty() ? URL::about_blank() : urls.first(), NavigationInitiator::Extension { extension.id });
+        if (navigations.is_empty())
+            view->load_url(URL::about_blank(), NavigationInitiator::Extension { extension.id });
+        else
+            view->load_url(navigations.first().url(), navigations.first().initiator());
 
         auto window = window_object(id, true).release_value();
         if (dispatches_events()) {

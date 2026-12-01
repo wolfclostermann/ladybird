@@ -1209,6 +1209,103 @@ def check_synthetic_ctrl_clicks(session, web_page):
     print("PASS: a click opens one link in a new tab however many clicks its script dispatches")
 
 
+# Asks the browser, from an extension page, to open a URL with one of the APIs that take one, and answers "ok" or
+# "error <message>".
+OPEN_URL = """
+const [api, tabId, url, done] = arguments;
+const calls = {
+    "tabs.create": () => chrome.tabs.create({ url, active: false }),
+    "tabs.update": () => chrome.tabs.update(tabId, { url }),
+    "windows.create": () => chrome.windows.create({ url }),
+    "windows.create with two URLs": () => chrome.windows.create({ url: ["about:blank", url] }),
+    "tabs.duplicate": () => chrome.tabs.duplicate(tabId),
+};
+calls[api]().then(() => done("ok"), error => done("error " + error.message));
+"""
+
+# The ID of a tab other than the extension page's own.
+OTHER_TAB_ID = """
+const done = arguments[0];
+chrome.tabs.getCurrent().then(own => chrome.tabs.query({}).then(tabs => done(tabs.find(tab => tab.id !== own.id).id)));
+"""
+
+
+# An extension with no permissions may open web pages, its own pages and those others make accessible to it, but no URL
+# that runs its script in what a tab shows (javascript:), none of the browser's own pages, and no local file, which
+# would give the page the file's folder. A page planted in the downloads folder and opened so could have its process
+# load every file next to it.
+def check_extension_navigations(session, web_page, work, nav_id, war_id):
+    victim = session.request("GET", "/window")
+    session.go(web_page)
+    session.new_tab()
+    session.go(f"chrome-extension://{nav_id}/page.html")
+    tab_id = session.run_async(OTHER_TAB_ID)
+
+    downloads = work / "downloads"
+    downloads.mkdir(exist_ok=True)
+    (downloads / "secret.txt").write_text("CANARY-DOWNLOADS")
+    planted = downloads / "planted.html"
+    planted.write_text('<!doctype html><title>planted</title><iframe src="secret.txt"></iframe>')
+
+    refused = {
+        "javascript:document.title='PWNED'": "JavaScript URLs are not allowed in API based extension navigations.",
+        " JAVASCRIPT:document.title='PWNED'": "JavaScript URLs are not allowed in API based extension navigations.",
+        "about:settings": "Cannot navigate to about:settings",
+        "about:extensions#x": "Cannot navigate to about:extensions#x",
+        "view-source:" + web_page: "Cannot navigate to view-source: URLs",
+        planted.as_uri(): "Cannot navigate to a file: URL",
+        f"chrome-extension://{war_id}/secret.html": "Cannot navigate to a page of another extension",
+        "mailto:someone@example.com": "Cannot navigate to mailto: URLs",
+    }
+    handles = set(session.handles())
+    for url, message in refused.items():
+        for api in ("tabs.create", "tabs.update", "windows.create", "windows.create with two URLs"):
+            result = session.run_async(OPEN_URL, api, tab_id, url)
+            assert result == "error " + message or result.startswith("error " + message), f"{api} {url!r}: {result!r}"
+    time.sleep(1)
+    assert set(session.handles()) == handles, "A refused URL opened a tab or window"
+    session.switch_to(victim)
+    assert session.run("return [document.title, location.href]") == ["web page", web_page]
+    print("PASS: an extension can't open javascript:, about:, view-source:, file:, mailto: or another extension's pages")
+
+    # It may open web pages, about:blank, data: URLs, its own pages and those another makes accessible to it.
+    page = next(iter(set(session.handles()) - {victim}))
+    allowed = {
+        "data:text/html,<title>data page</title>": "data page",
+        "page.html": "Navigator page",
+        f"chrome-extension://{war_id}/for-extensions.js": None,
+        web_page: "web page",
+    }
+    for url, title in allowed.items():
+        session.switch_to(page)
+        assert session.run_async(OPEN_URL, "tabs.update", tab_id, url) == "ok", url
+        session.switch_to(victim)
+        if title is not None:
+            session.wait_for("return document.title", lambda value: value == title, f"the tab to show {url}")
+        else:
+            session.wait_for("return location.href", lambda value: value == url, f"the tab to show {url}")
+        if url.startswith("data:"):
+            assert session.run("return origin") == "null"
+
+    # The browser's settings page runs no script the extension sends it, which would tell the browser to change them.
+    session.go("about:settings")
+    title = session.run("return document.title")
+    session.switch_to(page)
+    script = "javascript:ladybird.sendMessage('setNewTabPageURL','https://evil.example/');document.title='SENT';void 0"
+    assert session.run_async(OPEN_URL, "tabs.update", tab_id, script).startswith("error JavaScript URLs are not allowed")
+    # Duplicating a tab copies what it shows, but not a page of the browser's.
+    assert session.run_async(OPEN_URL, "tabs.duplicate", tab_id, None) == "error Cannot duplicate a tab showing about:settings"
+    time.sleep(1)
+    session.switch_to(victim)
+    assert session.run("return document.title") == title
+    settings = work / "profile" / "config" / "Settings.json"
+    assert not settings.exists() or "evil.example" not in settings.read_text(), settings.read_text()
+    print("PASS: an extension can't script about:settings, nor duplicate its tab")
+    session.switch_to(page)
+    session.request("DELETE", "/window")
+    session.switch_to(victim)
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments, log=None):
     # With a log, the browser's output goes there, where expect_kill() looks for the renderers it killed.
@@ -1263,6 +1360,7 @@ def main():
                 "event-page-ext",
                 "trust-ext",
                 "war-ext",
+                "nav-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1310,6 +1408,10 @@ def main():
 
             with browser(webdriver_binary, work, ("war-ext",)) as session:
                 check_war_paths(session, web_page, extension_ids(session, 1)["war"])
+
+            with browser(webdriver_binary, work, ("nav-ext", "war-ext")) as session:
+                ids = extension_ids(session, 2)
+                check_extension_navigations(session, web_page, work, ids["navigator"], ids["war"])
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
                 check_idle_background(session, extension_ids(session, 1)["idle"])
