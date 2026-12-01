@@ -18,6 +18,7 @@ set(TEST_SOURCES
     TestCSSPropertyList.cpp
     TestExtensionInjectionPolicy.cpp
     TestExtensionMatchPatterns.cpp
+    TestExtensionResourcePaths.cpp
     TestEventLoop.cpp
     TestFaviconDecoding.cpp
     TestFetchAlgorithms.cpp
