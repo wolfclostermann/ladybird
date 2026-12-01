@@ -12439,9 +12439,10 @@ GC::Ref<CSS::StyleSheetList> style_sheets(DOM::Document& document)
     return document.style_sheets();
 }
 
-JS::Value adopted_style_sheets(DOM::Document& document)
+JS::Value adopted_style_sheets(JS::Realm& realm, DOM::Document& document)
 {
-    return DOM::AdoptedStyleSheetsAccess::adopted_style_sheets(document)->array_object();
+    // NB: Each wrapper world sees an array of its own.
+    return DOM::AdoptedStyleSheetsAccess::adopted_style_sheets(document)->array_object_for(realm);
 }
 
 WebIDL::ExceptionOr<void> set_adopted_style_sheets(DOM::Document& document, JS::Value new_value)

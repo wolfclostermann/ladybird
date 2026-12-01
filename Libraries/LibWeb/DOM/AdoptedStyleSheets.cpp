@@ -110,6 +110,16 @@ GC::Ref<WebIDL::ObservableArray> create_adopted_style_sheets_list(Node& document
         return {};
     }));
 
+    // NB: Each wrapper world sees the sheets through wrappers of its own. Anything else that script managed to put in
+    //     the array is not shown to the other worlds.
+    adopted_style_sheets->set_value_for_realm_callback(GC::create_function(realm.heap(), [](JS::Realm& realm, JS::Value value) -> JS::Value {
+        if (auto* style_sheet = CSS::css_style_sheet_from_value(value))
+            return CSS::css_style_sheet(realm, *style_sheet);
+        if (value.is_object() && &value.as_object().shape().realm() != &realm)
+            return JS::js_undefined();
+        return value;
+    }));
+
     // The indexed callbacks run before the backing list changes. Font matching needs the resulting sheet order.
     if (document_or_shadow_root.is_document()) {
         adopted_style_sheets->set_on_backing_list_changed(GC::create_function(realm.heap(), GC::captures(document_or_shadow_root.document()), [](Document& document) {

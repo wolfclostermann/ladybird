@@ -478,9 +478,10 @@ GC::Ref<CSS::StyleSheetList> style_sheets(DOM::ShadowRoot& shadow_root)
     return shadow_root.style_sheets();
 }
 
-JS::Value adopted_style_sheets(DOM::ShadowRoot& shadow_root)
+JS::Value adopted_style_sheets(JS::Realm& realm, DOM::ShadowRoot& shadow_root)
 {
-    return DOM::AdoptedStyleSheetsAccess::adopted_style_sheets(shadow_root)->array_object();
+    // NB: Each wrapper world sees an array of its own.
+    return DOM::AdoptedStyleSheetsAccess::adopted_style_sheets(shadow_root)->array_object_for(realm);
 }
 
 WebIDL::ExceptionOr<void> set_adopted_style_sheets(DOM::ShadowRoot& shadow_root, JS::Value new_value)

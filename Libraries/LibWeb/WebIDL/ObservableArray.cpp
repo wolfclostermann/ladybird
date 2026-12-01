@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/TemporaryChange.h>
 #include <LibGC/Heap.h>
+#include <LibGC/RootVector.h>
 #include <LibJS/HostClassBuilder.h>
 #include <LibJS/Runtime/AbstractOperations.h>
 #include <LibJS/Runtime/HostArray.h>
 #include <LibJS/Runtime/Realm.h>
+#include <LibWeb/Bindings/WrapperWorld.h>
 #include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWeb/WebIDL/ObservableArray.h>
 
@@ -291,6 +294,9 @@ void ObservableArray::visit_edges(JS::Cell::Visitor& visitor)
     visitor.visit(m_on_set_an_indexed_value);
     visitor.visit(m_on_delete_an_indexed_value);
     visitor.visit(m_on_backing_list_changed);
+    visitor.visit(m_value_for_realm);
+    visitor.visit(m_views);
+    visitor.visit(m_viewed_array);
 }
 
 void ObservableArray::set_convert_to_idl_value_callback(GC::Ref<GC::Function<ConvertToIDLValueCallbackFunction::FunctionType>> callback)
@@ -333,6 +339,8 @@ JS::ThrowCompletionOr<void> ObservableArray::run_convert_to_idl_value_callback(J
 
 JS::ThrowCompletionOr<void> ObservableArray::run_set_an_indexed_value_callback(u32 index, JS::Value& value)
 {
+    // NB: The array keeps the value as its own world sees it, whichever world gave it.
+    value = value_for_realm(m_realm, value);
     if (!m_on_set_an_indexed_value)
         return {};
     TRY(WebIDL::throw_dom_exception_if_needed(m_realm->vm(), m_realm, [&] { return m_on_set_an_indexed_value->function()(index, value); }));
@@ -352,8 +360,79 @@ JS::ThrowCompletionOr<void> ObservableArray::run_delete_an_indexed_value_callbac
 
 void ObservableArray::did_change_backing_list()
 {
+    if (m_viewed_array) {
+        m_viewed_array->update_from_view(*this);
+        return;
+    }
     if (m_on_backing_list_changed)
         m_on_backing_list_changed->function()();
+    if (!m_updating_views) {
+        for (auto& view : m_views)
+            replace_elements_of_view(view);
+    }
+}
+
+JS::Value ObservableArray::value_for_realm(JS::Realm& realm, JS::Value value) const
+{
+    auto const& value_for_realm = m_viewed_array ? m_viewed_array->m_value_for_realm : m_value_for_realm;
+    if (!value_for_realm)
+        return value;
+    return value_for_realm->function()(realm, value);
+}
+
+GC::Ref<JS::Object> ObservableArray::array_object_for(JS::Realm& realm)
+{
+    VERIFY(!m_viewed_array);
+    if (&Bindings::host_defined_wrapper_world(realm) == &Bindings::host_defined_wrapper_world(m_realm))
+        return m_array_object;
+
+    for (auto& view : m_views) {
+        if (view->m_realm.ptr() == &realm)
+            return view->m_array_object;
+    }
+
+    auto view = create(realm);
+    view->m_viewed_array = *this;
+    view->m_convert_to_idl_value = m_convert_to_idl_value;
+    m_views.append(view);
+    replace_elements_of_view(view);
+    return view->m_array_object;
+}
+
+// Makes the view show the values of this array, without the callbacks that a change by script would run.
+void ObservableArray::replace_elements_of_view(ObservableArray& view)
+{
+    GC::RootVector<JS::Value> values;
+    for_each_element_value([&](JS::Value value) { values.append(value_for_realm(view.m_realm, value)); });
+    while (view.length() != 0)
+        view.m_array_object->indexed_take_first();
+    for (auto value : values)
+        view.m_array_object->indexed_append(value);
+}
+
+// Makes this array hold what script has made the view hold, running this array's callbacks, then shows the result in
+// every view.
+void ObservableArray::update_from_view(ObservableArray& view)
+{
+    if (m_updating_views)
+        return;
+
+    GC::RootVector<JS::Value> values;
+    view.for_each_element_value([&](JS::Value value) { values.append(value_for_realm(m_realm, value)); });
+
+    {
+        TemporaryChange updating_views { m_updating_views, true };
+        clear();
+        for (auto value : values) {
+            // NB: The view ran the conversion already, so a value that it took only fails here if the array has
+            //     changed in a way that made it unacceptable since. It is left out, as an array of that world would.
+            if (append(value).is_error())
+                continue;
+        }
+    }
+
+    for (auto& other_view : m_views)
+        replace_elements_of_view(other_view);
 }
 
 JS::ThrowCompletionOr<void> ObservableArray::append(JS::Value value)
