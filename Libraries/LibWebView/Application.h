@@ -110,6 +110,13 @@ public:
     LoadedExtension const* extension_with_id(StringView id) const;
     // Turns an extension on or off, for this run and later ones.
     ErrorOr<void> set_extension_enabled(StringView id, bool enabled);
+    // Whether an extension may run in private browsing, which it may only once the user allows it, and never if its
+    // manifest says it may not.
+    bool is_extension_allowed_in_private(StringView id) const;
+    // Whether an extension may see and run in pages of a browsing session.
+    bool extension_may_see_session(StringView id, IsPrivate) const;
+    // Lets an extension run in private browsing, or keeps it out, for this run and later ones.
+    ErrorOr<void> set_extension_allowed_in_private(StringView id, bool allowed);
     // Unloads an extension and deletes what it stored. One loaded with --load-extension comes back when Ladybird is
     // next started with that option, as in Chromium.
     ErrorOr<void> remove_extension(StringView id);
@@ -831,7 +838,11 @@ private:
     ExtensionHost m_extension_host;
     HashMap<String, NonnullOwnPtr<HeadlessWebView>> m_extension_background_views;
     HashMap<String, NonnullOwnPtr<HeadlessWebView>> m_extension_offscreen_views;
+    void update_extensions_json();
+    Optional<String> const& extensions_json_for(WebContentClient const&) const;
     Optional<String> m_extensions_json;
+    // Those that may run in private browsing, for the processes of private sessions.
+    Optional<String> m_private_extensions_json;
     ByteString m_content_blocker_lists_directory;
     Vector<PendingContentBlockerListUpdate> m_pending_content_blocker_list_updates;
     Optional<PendingContentBlockerListUpdate> m_active_content_blocker_list_update;

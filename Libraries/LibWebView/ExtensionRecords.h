@@ -22,8 +22,10 @@ namespace WebView {
 // What the user chose for an extension.
 struct ExtensionUserSettings {
     bool enabled { true };
-    // FIXME: Whether the extension may reach file: URLs, and run in private windows. Nothing asks either yet.
+    // FIXME: Whether the extension may reach file: URLs. Nothing asks yet.
     bool file_access { false };
+    // Whether the extension may run in private browsing, as Chromium's "Allow in Incognito". It may not until the user
+    // allows it.
     bool allowed_in_private { false };
 
     bool operator==(ExtensionUserSettings const&) const = default;

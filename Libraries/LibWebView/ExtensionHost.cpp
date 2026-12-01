@@ -579,6 +579,13 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
         return;
     }
 
+    // A process of private browsing was given nothing of an extension the user didn't allow there.
+    if (!Application::the().extension_may_see_session(extension->id, page.client().is_private())) {
+        dbgln("Extension API: refused {} for extension {} from private browsing, which it may not see", api, extension_id);
+        complete(error("This page has no context of the extension"sv));
+        return;
+    }
+
     auto caller = caller_for(page, *extension);
     if (!caller.has_value()) {
         dbgln("Extension API: refused {} for extension {} from a page that hosts none of its contexts", api, extension_id);

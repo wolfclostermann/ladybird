@@ -903,10 +903,12 @@ ErrorOr<IPC::File> open_extension_resource(LoadedExtension const& extension, Web
     return file.release_value();
 }
 
-String serialize_extensions_for_web_content(Vector<LoadedExtension> const& extensions)
+String serialize_extensions_for_web_content(Vector<LoadedExtension> const& extensions, Function<bool(LoadedExtension const&)> const& include)
 {
     JsonArray array;
     for (auto const& extension : extensions) {
+        if (include && !include(extension))
+            continue;
         JsonObject object;
         object.set("id"sv, extension.id);
         object.set("manifest"sv, extension.manifest.serialized());
