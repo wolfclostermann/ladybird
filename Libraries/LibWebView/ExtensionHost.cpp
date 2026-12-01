@@ -925,7 +925,12 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         return complete(notifications_call(extension, api.substring_view(14), arguments));
 
     if (api.starts_with("alarms."sv)) {
-        auto alarms_result = m_alarms->call(extension.id, api.substring_view(7), arguments);
+        // Like Chromium, packed Manifest V2 extensions' alarms go off at most once a minute, and others' once a second.
+        auto is_packed_manifest_v2 = extension.manifest.get_integer<i64>("manifest_version"sv) == 2
+            && Application::the().is_unpacked_extension_package(extension.directory);
+        auto minimum_interval = is_packed_manifest_v2 ? ExtensionAlarms::minimum_interval_of_packed_manifest_v2_in_milliseconds
+                                                      : ExtensionAlarms::minimum_interval_in_milliseconds;
+        auto alarms_result = m_alarms->call(extension.id, api.substring_view(7), arguments, minimum_interval);
         return complete(alarms_result.is_error ? error(alarms_result.error) : alarms_result.value.is_null() ? undefined_result()
                                                                                                             : result(alarms_result.value));
     }
