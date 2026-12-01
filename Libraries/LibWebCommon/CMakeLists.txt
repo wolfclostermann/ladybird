@@ -5,6 +5,7 @@ set(SOURCES
     CSS/PreferredColorScheme.cpp
     CSS/StyleSheetIdentifier.cpp
     CSS/SystemColor.cpp
+    Extensions/DocumentTarget.cpp
     Extensions/MatchPattern.cpp
     Extensions/WebAccessibleResources.cpp
     Fetch/Infrastructure/DataURL.cpp

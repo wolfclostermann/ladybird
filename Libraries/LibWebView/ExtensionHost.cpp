@@ -15,6 +15,7 @@
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibURL/Parser.h>
+#include <LibWebCommon/Extensions/DocumentTarget.h>
 #include <LibWebCommon/Extensions/FrameId.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/StorageAPI/StorageKey.h>
@@ -286,7 +287,7 @@ static JsonArray extension_contexts(LoadedExtension const& extension, JsonObject
             if (document.extension_id() != extension.id)
                 return IterationDecision::Continue;
 
-            auto document_id = MUST(String::formatted("{:016X}{:016X}", document.id().namespace_id, document.id().local_id));
+            auto document_id = Web::Extensions::serialize_document_id(document.id());
             JsonObject context;
             context.set("contextId"sv, document_id);
             if (is_background && navigable.is_top_level_traversable()) {
