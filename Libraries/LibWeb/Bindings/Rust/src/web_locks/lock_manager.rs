@@ -17,8 +17,8 @@ use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject,
 use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi, realm_arguments, wrap};
 use crate::bindings::promise::{
-    WebIdlPromise, create_promise, create_rejected_promise, create_rejected_promise_from_exception, react_to_promise,
-    reject_promise_with_exception, resolve_promise,
+    WebIdlPromise, create_promise, create_rejected_promise, create_rejected_promise_from_exception, promise_realm,
+    react_to_promise, reject_promise_with_exception, resolve_promise,
 };
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 use crate::dom::abort_signal::{AbortAlgorithm, AbortSignal};
@@ -101,7 +101,9 @@ impl LockManager {
         callback: PromiseCallbackFunction,
     ) -> WebIdlResult<WebIdlPromise> {
         let vm = cx.vm();
-        let realm = self.realm;
+        // NB: The promises are made in the caller's realm, not in the realm of this per-settings object, which for a
+        //     content script is the page's.
+        let realm = cx.realm();
 
         // 1. If options was not passed, then let options be a new LockOptions dictionary with default members.
         let options = options.unwrap_or_default();
@@ -217,6 +219,8 @@ impl LockManager {
     // https://w3c.github.io/web-locks/#dom-lockmanager-query
     pub(crate) fn query(&self, cx: &mut CallContext) -> WebIdlResult<WebIdlPromise> {
         let vm = cx.vm();
+        // NB: As in request(), the caller's realm.
+        let realm = cx.realm();
 
         // 1. Let environment be this’s relevant settings object.
         let environment = &self.environment;
@@ -228,7 +232,7 @@ impl LockManager {
         {
             return Ok(create_rejected_promise_from_exception(
                 vm,
-                self.realm,
+                realm,
                 Exception::Dom(
                     "InvalidStateError",
                     Utf16String::from_utf8("Document is not fully active"),
@@ -241,7 +245,7 @@ impl LockManager {
         let manager = obtain_lock_manager(environment);
 
         // 4. Let promise be a new promise.
-        let promise = create_promise(vm, self.realm);
+        let promise = create_promise(vm, realm);
 
         // 5. Enqueue the steps to snapshot the lock state for manager with promise to the lock task queue.
         queue_web_locks_task(vm, self.realm, (manager, promise), |vm, (manager, promise)| {
@@ -455,7 +459,8 @@ impl LockManager {
 
                     // 2. Let r be the result of invoking callback with a new Lock object associated with lock as the
                     //    only argument.
-                    let cx = CallContext::new(vm, manager.realm);
+                    // NB: The Lock is made in the callback's own realm.
+                    let cx = CallContext::new(vm, callback.callback_realm());
                     let r = callback.invoke(None, &[Value::from_object(wrap(&cx, Lock::create(vm, lock)))]);
 
                     // 3. Resolve waiting with r.
@@ -512,7 +517,8 @@ impl LockManager {
             held: Some(held),
             pending: Some(pending),
         };
-        let cx = CallContext::new(vm, self.realm);
+        // NB: The snapshot is made in the realm of the promise it resolves, the caller's.
+        let cx = CallContext::new(vm, promise_realm(promise));
         resolve_promise(vm, promise, snapshot.into_js(&cx));
     }
 }

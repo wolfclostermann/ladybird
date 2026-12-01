@@ -12,7 +12,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use libjs_rust::api::{
-    ErrorKind, ErrorType, ForeignCellSlot, Gc, Object, RawNativeFunctionResult, Realm, ThrowCompletionOr, Trace, Value,
+    ErrorKind, ErrorType, ForeignCellSlot, Gc, RawNativeFunctionResult, Realm, ThrowCompletionOr, Trace, Value,
     Vm,
 };
 
@@ -34,8 +34,8 @@ unsafe extern "C" {
     /// WebIDL::invoke_callback() of the WebIDL::CallbackType with the arguments and the "report" exception behavior.
     fn web_bindings_invoke_callback_function_and_report(callback: *mut c_void, arguments: ak::Span<'_, Value>);
 
-    /// The callback function object of the WebIDL::CallbackType.
-    fn web_bindings_callback_function_callback(callback: *mut c_void) -> *mut c_void;
+    /// The callback realm of the WebIDL::CallbackType, which the JS values made for the callback are made in.
+    fn web_bindings_callback_realm(callback: *mut c_void) -> *mut c_void;
 
     /// WebIDL::invoke_promise_callback() of the WebIDL::CallbackType, whose return type is a promise type, with the this
     /// value, if `has_this_value`, and the arguments.
@@ -83,6 +83,15 @@ impl CallbackType {
         // SAFETY: The caller passes a live WebIDL::CallbackType, a cell of the heap.
         unsafe { slot.set(Some(NonNull::new(callback).expect("LibWeb passes a callback"))) };
         Self(slot)
+    }
+
+    /// The realm that the JS values made for the callback, such as its arguments, are made in: the realm of the script
+    /// that passed it, not the realm of its callback context, which for a content script's callback is the page's.
+    fn callback_realm(&self) -> Gc<Realm> {
+        // SAFETY: The slot keeps the callback alive, and LibWeb returns its live callback realm.
+        let realm = unsafe { web_bindings_callback_realm(self.0.as_ptr()) };
+        // SAFETY: The callback realm is live.
+        unsafe { Gc::from_non_null(NonNull::new(realm.cast()).expect("a callback has a callback realm")) }
     }
 
     // https://webidl.spec.whatwg.org/#js-callback-function
@@ -136,13 +145,9 @@ impl CallbackFunction {
         unsafe { web_bindings_invoke_callback_function_and_report(self.0.0.as_ptr(), ak::Span::new(arguments)) };
     }
 
+    /// The realm that the JS values made for the callback, such as its arguments, are made in.
     pub(crate) fn callback_realm(&self) -> Gc<Realm> {
-        // SAFETY: The slot keeps the callback alive, and LibWeb returns its live callback function object.
-        let callback = unsafe { web_bindings_callback_function_callback(self.0.0.as_ptr()) };
-        // SAFETY: The callback function object is live.
-        let callback: Gc<Object> =
-            unsafe { Gc::from_non_null(NonNull::new(callback.cast()).expect("a callback has a function object")) };
-        callback.shape().realm()
+        self.0.callback_realm()
     }
 }
 
@@ -174,6 +179,11 @@ impl CallbackInterface {
 impl PromiseCallbackFunction {
     pub(crate) fn as_ptr(&self) -> *mut c_void {
         self.0.0.as_ptr()
+    }
+
+    /// The realm that the JS values made for the callback, such as its arguments, are made in.
+    pub(crate) fn callback_realm(&self) -> Gc<Realm> {
+        self.0.callback_realm()
     }
 
     /// The callback function value of a JS value, https://webidl.spec.whatwg.org/#js-callback-function

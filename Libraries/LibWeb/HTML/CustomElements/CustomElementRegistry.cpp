@@ -72,7 +72,7 @@ static JS::ThrowCompletionOr<GC::Ref<WebIDL::CallbackType>> convert_value_to_cal
         return vm.throw_completion<JS::TypeError>(JS::ErrorType::NotAFunction, value);
 
     // 2. Return the IDL callback function type value that represents a reference to the same object that V represents, with the incumbent realm as the callback context.
-    return GC::Heap::the().allocate<WebIDL::CallbackType>(value.as_object(), HTML::incumbent_realm());
+    return WebIDL::create_callback_from_script(vm, value.as_object());
 }
 
 // https://webidl.spec.whatwg.org/#es-sequence

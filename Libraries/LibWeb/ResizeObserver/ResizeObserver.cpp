@@ -27,7 +27,8 @@ GC_DEFINE_ALLOCATOR(ResizeObserver);
 void invoke_resize_observer_callback(ResizeObserver& observer, ReadonlySpan<GC::Ref<ResizeObserverEntry>> entries)
 {
     auto& callback = observer.callback();
-    auto& callback_realm = callback.callback_context->realm();
+    // NB: The arguments are made in the callback's own realm, which for a content script's observer is its isolated world.
+    auto& callback_realm = *callback.callback_realm;
     auto& wrapper_world = Bindings::host_defined_wrapper_world(callback_realm);
 
     auto wrapped_records = MUST(JS::Array::create(callback_realm, 0));

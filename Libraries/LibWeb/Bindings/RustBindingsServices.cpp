@@ -99,7 +99,7 @@ void web_bindings_spin_until_promise_is_settled(JSObject* promise);
 void* web_bindings_create_callback_function(JSObject* callable, bool returns_promise);
 JSCompletion web_bindings_invoke_callback_function(void* callback, bool has_this_value, JSValue this_value, ReadonlySpan<JSValue> arguments);
 void web_bindings_invoke_callback_function_and_report(void* callback, ReadonlySpan<JSValue> arguments);
-JSObject* web_bindings_callback_function_callback(void* callback);
+void* web_bindings_callback_realm(void* callback);
 void* web_bindings_invoke_promise_callback_function(void* callback, bool has_this_value, JSValue this_value, ReadonlySpan<JSValue> arguments);
 void web_bindings_push_element_queue();
 void web_bindings_pop_element_queue_and_invoke_reactions();
@@ -605,7 +605,7 @@ u64 web_bindings_currently_running_task(void* realm)
 void* web_bindings_create_callback_function(JSObject* callable, bool returns_promise)
 {
     auto& object = *JS::HostABI::object_from_abi(callable);
-    return GC::Heap::the().allocate<WebIDL::CallbackType>(object, HTML::incumbent_settings_object(), returns_promise ? WebIDL::OperationReturnsPromise::Yes : WebIDL::OperationReturnsPromise::No).ptr();
+    return WebIDL::create_callback_from_script(object.vm(), object, returns_promise ? WebIDL::OperationReturnsPromise::Yes : WebIDL::OperationReturnsPromise::No).ptr();
 }
 
 static GC::RootVector<JS::Value> callback_arguments(ReadonlySpan<JSValue> arguments)
@@ -633,9 +633,9 @@ void web_bindings_invoke_callback_function_and_report(void* callback, ReadonlySp
     (void)WebIDL::invoke_callback(*static_cast<WebIDL::CallbackType*>(callback), {}, WebIDL::ExceptionBehavior::Report, callback_arguments(arguments));
 }
 
-JSObject* web_bindings_callback_function_callback(void* callback)
+void* web_bindings_callback_realm(void* callback)
 {
-    return JS::HostABI::object_to_abi(static_cast<WebIDL::CallbackType*>(callback)->callback.ptr());
+    return static_cast<WebIDL::CallbackType*>(callback)->callback_realm.ptr();
 }
 
 void* web_bindings_invoke_promise_callback_function(void* callback, bool has_this_value, JSValue this_value, ReadonlySpan<JSValue> arguments)

@@ -15,8 +15,14 @@ namespace Web::WebIDL {
 GC_DEFINE_ALLOCATOR(CallbackType);
 
 CallbackType::CallbackType(JS::Object& callback, HTML::EnvironmentSettingsObject& callback_context, OperationReturnsPromise operation_returns_promise)
+    : CallbackType(callback, callback_context, callback.shape().realm(), operation_returns_promise)
+{
+}
+
+CallbackType::CallbackType(JS::Object& callback, HTML::EnvironmentSettingsObject& callback_context, JS::Realm& callback_realm, OperationReturnsPromise operation_returns_promise)
     : callback(callback)
     , callback_context(callback_context)
+    , callback_realm(callback_realm)
     , operation_returns_promise(operation_returns_promise)
 {
 }
@@ -44,11 +50,19 @@ JS::Realm& CallbackType::associated_realm() const
     return callback_context->realm();
 }
 
+GC::Ref<CallbackType> create_callback_from_script(JS::VM& vm, JS::Object& callback, OperationReturnsPromise operation_returns_promise)
+{
+    auto* current_realm = vm.current_realm();
+    auto& callback_realm = current_realm ? *current_realm : callback.shape().realm();
+    return vm.heap().allocate<CallbackType>(callback, HTML::principal_realm_settings_object(HTML::incumbent_realm()), callback_realm, operation_returns_promise);
+}
+
 void CallbackType::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(callback);
     visitor.visit(callback_context);
+    visitor.visit(callback_realm);
 }
 
 }

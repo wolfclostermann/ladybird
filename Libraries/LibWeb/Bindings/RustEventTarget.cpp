@@ -169,7 +169,7 @@ void web_bindings_set_event_handler_attribute(RustEventTarget* event_target, Rea
     auto value = JS::HostABI::value_from_abi(raw_value);
     GC::Ptr<WebIDL::CallbackType> callback;
     if (value.is_object())
-        callback = GC::Heap::the().allocate<WebIDL::CallbackType>(value.as_object(), HTML::incumbent_realm(), WebIDL::OperationReturnsPromise::No);
+        callback = WebIDL::create_callback_from_script(value.as_object().vm(), value.as_object());
     event_target->set_event_handler_attribute(Utf16FlyString::from_utf8_without_validation(name), callback);
 }
 

@@ -1,0 +1,16 @@
+IntersectionObserver entries are an Array of this world: true
+IntersectionObserver entry is of this world: true
+IntersectionObserver observer is of this world: true
+MutationObserver addedNodes is a NodeList of this world: true
+MutationObserver observer is of this world: true
+MutationObserver record is a MutationRecord of this world: true
+MutationObserver records are an Array of this world: true
+ResizeObserver entries are an Array of this world: true
+ResizeObserver entry is of this world: true
+ResizeObserver observer is of this world: true
+Web Locks lock is a Lock of this world: true
+Web Locks request promise is of this world: true
+Web Locks snapshot is of this world: true
+setTimeout this value is this world's window: true
+toBlob blob is a Blob of this world: true
+page caught a function from the isolated world: false
