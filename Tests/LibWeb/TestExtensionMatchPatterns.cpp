@@ -205,3 +205,52 @@ TEST_CASE(looks_like_match_pattern)
     EXPECT(!Web::Extensions::looks_like_match_pattern("storage"sv));
     EXPECT(!Web::Extensions::looks_like_match_pattern("tabs"sv));
 }
+
+TEST_CASE(hosts_are_matched_as_urls_have_them)
+{
+    // A URL may name a host with a trailing dot, which is the same host.
+    EXPECT(pattern_matches("*://bank.test/*"sv, url("https://bank.test./"sv)));
+    EXPECT(pattern_matches("*://bank.test/*"sv, url("https://BANK.test/"sv)));
+    EXPECT(pattern_matches("*://bank.test/*"sv, url("https://bank.test:443/"sv)));
+    EXPECT(pattern_matches("*://*.bank.test/*"sv, url("https://www.bank.test./"sv)));
+    EXPECT(pattern_matches("*://bank.test./*"sv, url("https://bank.test/"sv)));
+    EXPECT(pattern_matches("*://bank.test./*"sv, url("https://bank.test./"sv)));
+
+    // An exclusion of a host excludes it with a trailing dot too.
+    Vector<String> excluded { "*://bank.test/*"_string };
+    EXPECT(MatchPatternSet::parse_valid(excluded, MatchPatternKind::ContentScript).matches(url("https://bank.test./login"sv)));
+
+    // Hosts are compared as the URL parser leaves them.
+    EXPECT(pattern_matches("*://bücher.test/*"sv, url("https://xn--bcher-kva.test/"sv)));
+    EXPECT(pattern_matches("*://*.bücher.test/*"sv, url("https://www.xn--bcher-kva.test/"sv)));
+    EXPECT(pattern_matches("*://0x7f.1/*"sv, url("http://127.0.0.1/"sv)));
+    EXPECT(pattern_matches("*://2130706433/*"sv, url("http://127.0.0.1/"sv)));
+    EXPECT(pattern_matches("*://[0:0::1]/*"sv, url("http://[::1]:8080/"sv)));
+    EXPECT_EQ(pattern("*://Bücher.test/*"sv).host(), "xn--bcher-kva.test"sv);
+    EXPECT_EQ(pattern("*://0x7f.1/*"sv).host(), "127.0.0.1"sv);
+
+    // A subdomain wildcard names domains, not addresses.
+    EXPECT(!pattern_matches("http://*.0.1/*"sv, url("http://127.0.0.1/"sv)));
+}
+
+TEST_CASE(degenerate_hosts_do_not_parse)
+{
+    EXPECT(!parses("*://*../*"sv));
+    EXPECT(!parses("*://*.com../*"sv));
+    EXPECT(!parses("http://./*"sv));
+    EXPECT(!parses("http://../*"sv));
+    EXPECT(!parses("http://*./*"sv));
+    EXPECT(!parses("http://*.0.0.1/*"sv));
+    EXPECT(!parses("http://*.127.0.0.1/*"sv));
+    EXPECT(!parses("http://*.[::1]/*"sv));
+    EXPECT(!parses("http://exa%00mple/*"sv));
+    EXPECT(!parses(StringView { "http://exa\0mple/*", 17 }));
+    EXPECT(!parses("http://exa mple/*"sv));
+    EXPECT(!parses("http://user@example.com/*"sv));
+    EXPECT(!parses("http://user:pass@example.com/*"sv));
+    EXPECT(!parses("http://[::1/*"sv));
+    EXPECT(!parses("http://999.1.1.1/*"sv));
+
+    EXPECT(parses("http://localhost/*"sv));
+    EXPECT(parses("http://localhost./*"sv));
+}

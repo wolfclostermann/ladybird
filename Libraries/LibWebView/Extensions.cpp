@@ -168,10 +168,21 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
     extension.manifest = manifest;
 
     if (auto content_scripts = manifest.get_array("content_scripts"sv); content_scripts.has_value()) {
-        for (auto const& content_script_value : content_scripts->values()) {
+        for (size_t i = 0; i < content_scripts->size(); ++i) {
+            auto const& content_script_value = content_scripts->at(i);
             if (!content_script_value.is_object())
                 continue;
             auto const& content_script = content_script_value.as_object();
+
+            // NB: A pattern that does not parse matches nothing, so an invalid exclusion would let the script run where
+            //     the extension meant it not to. As in Chromium, the extension does not load instead.
+            auto exclude_matches = strings_of(content_script, "exclude_matches"sv);
+            for (size_t j = 0; j < exclude_matches.size(); ++j) {
+                if (Web::Extensions::MatchPattern::parse(exclude_matches[j], Web::Extensions::MatchPatternKind::ContentScript).is_error()) {
+                    dbgln("Extension in {}: invalid value for 'content_scripts[{}].exclude_matches[{}]': {}", directory, i, j, exclude_matches[j]);
+                    return Error::from_string_literal("manifest.json has a content script with an invalid exclude_matches pattern");
+                }
+            }
             ContentScriptDeclaration declaration {
                 .matches = strings_of(content_script, "matches"sv),
                 .exclude_matches = strings_of(content_script, "exclude_matches"sv),

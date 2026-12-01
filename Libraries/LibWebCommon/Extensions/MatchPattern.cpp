@@ -6,6 +6,7 @@
 
 #include <AK/CharacterTypes.h>
 #include <AK/StringBuilder.h>
+#include <LibURL/Parser.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 
@@ -110,11 +111,42 @@ ErrorOr<MatchPattern> MatchPattern::parse(StringView text, MatchPatternKind kind
         pattern.m_matches_subdomains = true;
         host = host.substring_view(2);
     }
-    // FIXME: Canonicalize the host as a URL's would be.
-    if (host.is_empty() || host.contains('*'))
+    if (host.contains('*'))
         return Error::from_string_literal("Invalid host in match pattern");
-    pattern.m_host = TRY(String::from_utf8(host)).to_ascii_lowercase();
+
+    // The host is parsed as a URL's is, so that it is compared with the hosts of URLs in the form they have them: in
+    // lowercase, with internationalized domain names in punycode, and IPv4 addresses in dotted decimal. A domain may
+    // end in one dot, which names the same host, and the URLs it matches may or may not have it.
+    if (host.ends_with('.'))
+        host = host.substring_view(0, host.length() - 1);
+    if (host.is_empty())
+        return Error::from_string_literal("Invalid host in match pattern");
+    // NB: A pattern of the "*" scheme names http, https, ws and wss, which are all special.
+    auto is_special = scheme == "*"sv || URL::is_special_scheme(scheme);
+    auto parsed_host = URL::Parser::parse_host(host, !is_special);
+    if (!parsed_host.has_value() || parsed_host->is_empty_host())
+        return Error::from_string_literal("Invalid host in match pattern");
+
+    auto is_address = parsed_host->has<IPv4Address>() || parsed_host->has<IPv6Address>();
+    if (pattern.m_matches_subdomains && is_address)
+        return Error::from_string_literal("A match pattern cannot match the subdomains of an IP address");
+
+    auto serialized_host = parsed_host->serialize();
+    if (!is_address && serialized_host.ends_with_bytes("."sv))
+        return Error::from_string_literal("Invalid host in match pattern");
+    pattern.m_host = move(serialized_host);
     return pattern;
+}
+
+// The host of a URL as patterns name it: a domain without the dot it may end in.
+static StringView host_for_matching(URL::URL const& url)
+{
+    auto host = url.serialized_host();
+    if (url.host().has_value() && url.host()->is_domain()) {
+        while (host.ends_with('.'))
+            host = host.substring_view(0, host.length() - 1);
+    }
+    return host;
 }
 
 bool MatchPattern::scheme_is_matched(StringView scheme) const
@@ -130,7 +162,7 @@ bool MatchPattern::matches(URL::URL const& url) const
         return true;
 
     if (m_host.has_value()) {
-        auto host = url.serialized_host();
+        auto host = host_for_matching(url);
         auto pattern_host = m_host->bytes_as_string_view();
         auto is_subdomain = m_matches_subdomains
             && host.length() > pattern_host.length()

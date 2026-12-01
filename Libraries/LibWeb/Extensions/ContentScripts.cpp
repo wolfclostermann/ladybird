@@ -161,7 +161,13 @@ ErrorOr<void> set_extensions_from_json(StringView json)
 
                 ContentScript content_script;
                 content_script.matches = MatchPatternSet::parse_valid(strings_of(content_script_object, "matches"sv), MatchPatternKind::ContentScript);
-                content_script.exclude_matches = MatchPatternSet::parse_valid(strings_of(content_script_object, "exclude_matches"sv), MatchPatternKind::ContentScript);
+                // NB: An exclusion that does not parse would exclude nothing, so a script with one does not run at all.
+                auto exclude_matches = MatchPatternSet::parse(strings_of(content_script_object, "exclude_matches"sv), MatchPatternKind::ContentScript);
+                if (exclude_matches.is_error()) {
+                    dbgln("Extension {}: not running a content script whose exclude_matches do not all parse", extension.id);
+                    continue;
+                }
+                content_script.exclude_matches = exclude_matches.release_value();
                 content_script.run_at = run_at_from_string(content_script_object.get_string("run_at"sv).value_or({}));
                 content_script.all_frames = content_script_object.get_bool("all_frames"sv).value_or(false);
                 content_script.match_about_blank = content_script_object.get_bool("match_about_blank"sv).value_or(false);

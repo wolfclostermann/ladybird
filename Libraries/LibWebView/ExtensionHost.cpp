@@ -481,9 +481,13 @@ bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, 
                             patterns.append(pattern.as_string());
                     }
                 }
-                return Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::ContentScript);
+                return patterns;
             };
-            if (patterns_of("matches"sv).matches(url) && !patterns_of("exclude_matches"sv).matches(url))
+            // NB: As the WebContent process does, a script with an exclusion that does not parse is taken not to run.
+            auto excluded = Web::Extensions::MatchPatternSet::parse(patterns_of("exclude_matches"sv), Web::Extensions::MatchPatternKind::ContentScript);
+            if (excluded.is_error() || excluded.value().matches(url))
+                continue;
+            if (Web::Extensions::MatchPatternSet::parse_valid(patterns_of("matches"sv), Web::Extensions::MatchPatternKind::ContentScript).matches(url))
                 return true;
         }
         return false;

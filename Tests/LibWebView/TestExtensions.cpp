@@ -475,6 +475,31 @@ TEST_CASE(manifest_keys_give_the_extension_id)
     EXPECT(WebView::load_unpacked_extension(directory.path().string()).is_error());
 }
 
+// An exclude_matches pattern that does not parse would exclude nothing, so the content script would run where the
+// extension meant it not to. The extension does not load instead, as in Chromium.
+TEST_CASE(invalid_exclude_matches_fail_the_load)
+{
+    Test::TemporaryDirectory directory { "TestExtensions"sv };
+    write_file(directory.path().append("cs.js"sv), "0"sv.bytes());
+
+    auto manifest_with_exclude_matches = [](StringView exclude_matches) {
+        return ByteString::formatted(R"({{ "manifest_version": 3, "name": "Excluding", "version": "1",
+            "content_scripts": [{{ "matches": ["<all_urls>"], "exclude_matches": [{}], "js": ["cs.js"] }}] }})",
+            exclude_matches);
+    };
+
+    auto manifest = manifest_with_exclude_matches(R"("*://bank.test/*")"sv);
+    write_file(directory.path().append("manifest.json"sv), manifest.bytes());
+    EXPECT(!WebView::load_unpacked_extension(directory.path().string()).is_error());
+
+    for (auto exclude_matches : { R"("http://a*b/*")"sv, R"("*://bank.test/*", "*://*../*")"sv, R"("https://user@bank.test/*")"sv, R"("bank.test")"sv }) {
+        manifest = manifest_with_exclude_matches(exclude_matches);
+        write_file(directory.path().append("manifest.json"sv), manifest.bytes());
+        auto result = WebView::load_unpacked_extension(directory.path().string());
+        EXPECT(result.is_error());
+    }
+}
+
 TEST_CASE(manifests_name_required_and_optional_permissions)
 {
     auto extension = extension_with_manifest(R"~~~({"manifest_version": 3,

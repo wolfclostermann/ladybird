@@ -50,7 +50,7 @@ public:
     MatchPatternKind kind() const { return m_kind; }
 
     ReadonlySpan<String> schemes() const { return m_schemes; }
-    // The host, in lowercase, or nothing for any host.
+    // The host, as the URL parser leaves it and without the dot a domain may end in, or nothing for any host.
     Optional<String> const& host() const { return m_host; }
     bool matches_subdomains() const { return m_matches_subdomains; }
     // The port, or nothing for any port.
