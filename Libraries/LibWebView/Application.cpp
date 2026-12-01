@@ -1275,16 +1275,68 @@ void Application::load_extensions()
             add(extension.release_value());
     }
 
-    if (m_extensions.is_empty())
+    if (m_extensions.is_empty()) {
         m_extensions_json.clear();
-    else
-        m_extensions_json = serialize_extensions_for_web_content(m_extensions);
+        m_private_extensions_json.clear();
+    } else {
+        update_extensions_json();
+    }
+}
+
+void Application::update_extensions_json()
+{
+    m_extensions_json = WebView::serialize_extensions_for_web_content(m_extensions);
+    m_private_extensions_json = WebView::serialize_extensions_for_web_content(m_extensions, [&](LoadedExtension const& extension) {
+        return extension_may_see_session(extension.id, IsPrivate::Yes);
+    });
+}
+
+Optional<String> const& Application::extensions_json_for(WebContentClient const& client) const
+{
+    return client.is_private() == IsPrivate::Yes ? m_private_extensions_json : m_extensions_json;
 }
 
 void Application::save_extensions_state()
 {
     if (auto result = write_json_file(extensions_state_path(), m_extensions_state.to_json()); result.is_error())
         warnln("Unable to save the state of extensions: {}", result.error());
+}
+
+// https://developer.chrome.com/docs/extensions/reference/manifest/incognito
+static bool manifest_keeps_out_of_private_browsing(LoadedExtension const& extension)
+{
+    return extension.manifest.get_string("incognito"sv) == "not_allowed"sv;
+}
+
+bool Application::is_extension_allowed_in_private(StringView id) const
+{
+    auto record = m_extensions_state.extensions.get(id);
+    if (!record.has_value() || !record->settings.allowed_in_private)
+        return false;
+    if (auto const* extension = installed_extension_with_id(id); extension && manifest_keeps_out_of_private_browsing(*extension))
+        return false;
+    return true;
+}
+
+bool Application::extension_may_see_session(StringView id, IsPrivate is_private) const
+{
+    return is_private == IsPrivate::No || is_extension_allowed_in_private(id);
+}
+
+ErrorOr<void> Application::set_extension_allowed_in_private(StringView id, bool allowed)
+{
+    auto const* extension = installed_extension_with_id(id);
+    if (!extension)
+        return Error::from_string_literal("No such extension");
+    if (allowed && manifest_keeps_out_of_private_browsing(*extension))
+        return Error::from_string_literal("The extension may not run in private browsing");
+    if (allowed == is_extension_allowed_in_private(id))
+        return {};
+
+    m_extensions_state.record_for(id).settings.allowed_in_private = allowed;
+    save_extensions_state();
+    extensions_did_change();
+    return {};
 }
 
 ErrorOr<void> Application::set_extension_enabled(StringView id, bool enabled)
@@ -1810,9 +1862,9 @@ void Application::unload_extension(String const& id)
 void Application::extensions_did_change()
 {
     // NB: A renderer that was told of extensions must be told when none are left.
-    m_extensions_json = serialize_extensions_for_web_content(m_extensions);
+    update_extensions_json();
     for (auto const& client : m_web_content_clients)
-        client->async_set_extensions(*m_extensions_json);
+        client->async_set_extensions(*extensions_json_for(*client));
 
     extension_actions_changed();
     ExtensionsUI::extensions_did_change();
@@ -1959,6 +2011,13 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
     // processes of their own. Others may read only the files the extension makes accessible to the web.
     // NB: A page of the extension that the browser is loading into a view is read by the UI process, for the process
     //     that creates its document, so no other process need read it. See NavigationLoader.
+    // Private browsing shows nothing of an extension the user didn't allow there, not even the files it makes
+    // accessible to the web, as in Firefox, so a page can't tell from them which extensions the user has.
+    // FIXME: A navigation of a private tab to an extension's file is read by NavigationLoader, which doesn't check
+    //        this yet. That belongs with keeping extension pages out of private tabs.
+    if (auto const* extension = extension_with_id(url.serialized_host()); extension && !extension_may_see_session(extension->id, page.client().is_private()))
+        return Error::from_errno(EACCES);
+
     auto requester = ExtensionFileRequester::WebPage;
     if (page.client().may_read_files_of_extension(url.serialized_host()))
         requester = ExtensionFileRequester::ExtensionPage;
@@ -2382,8 +2441,9 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
     if (m_content_blocker_list_buffer.has_value())
         client->async_set_content_blockers(*m_content_blocker_list_buffer);
 
-    if (m_extensions_json.has_value())
-        client->async_set_extensions(*m_extensions_json);
+    // A process of a private browsing session hosts nothing of an extension the user didn't allow there.
+    if (auto const& extensions_json = extensions_json_for(*client); extensions_json.has_value())
+        client->async_set_extensions(*extensions_json);
 
     m_web_content_clients.set(client);
     return client;

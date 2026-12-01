@@ -44,10 +44,21 @@ document.getElementById("go").addEventListener("click", () => {
 });
 </script>"""
 
+# Frames whose first document, about:blank, Frames's content script calls from: one the content script creates at
+# document_start, one the parser inserts, one a page script creates, and a srcdoc frame, whose about:srcdoc calls too.
+FRAMES_PAGE = b"""<!doctype html><title>frames</title>
+<iframe name="parser" src="about:blank"></iframe>
+<iframe name="srcdoc" srcdoc="<p>srcdoc"></iframe>
+<script>
+const frame = document.createElement("iframe");
+frame.name = "script";
+document.body.append(frame);
+</script>"""
+
 
 class WebPageHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = CTRL_CLICKS_PAGE if self.path == "/ctrl-clicks" else WEB_PAGE
+        body = {"/ctrl-clicks": CTRL_CLICKS_PAGE, "/frames": FRAMES_PAGE}.get(self.path, WEB_PAGE)
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -1241,26 +1252,29 @@ def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
     print("PASS: the log tells which message got a renderer killed")
 
 
-# A renderer reports the URL a document takes without a navigation, which the browser believes only if it is one of the
-# document's origin.
+# A renderer reports the URL a document takes without a navigation, which can only be one of the document's origin. The
+# browser kills a renderer that reports another.
 def check_same_document_urls(session, web_page, other_site_page, log, trust_id):
-    session.go(web_page)
-    session.wait_for("return document.readyState", lambda state: state == "complete", "the page to load")
+    kill = re.compile(r"terminating helper process \d+: request_history_operation rejected: a same-document navigation to a URL of another origin")
 
     def push(forged_url, fragment):
+        session.go(web_page)
+        session.wait_for("return document.readyState", lambda state: state == "complete", "the page to load")
         assert send_extension_ipc(session, "finalize_same_document", url=forged_url) == "undefined"
-        session.run("history.pushState(null, '', arguments[0])", fragment)
+        # NB: A renderer that is killed while it runs the script fails the command.
+        helpers["request"](session.port, "POST", f"/session/{session.id}/execute/sync", {"script": "history.pushState(null, '', arguments[0])", "args": [fragment]})
         time.sleep(0.5)
-        return Path(log).read_text(errors="replace")
+        return len(kill.findall(Path(log).read_text(errors="replace")))
 
+    kills = len(kill.findall(Path(log).read_text(errors="replace")))
     for forged in (other_site_page + "#forged", f"chrome-extension://{trust_id}/page.html", "file:///etc/passwd"):
-        text = push(forged, "#pushed")
-        assert f"to {forged}" in text and "Refusing a same-document navigation" in text, forged
-    # The page goes on, and its own same-document navigations are believed.
-    text = push(web_page + "?own#fragment", "#own")
-    assert f"to {web_page}?own#fragment" not in text
+        killed = push(forged, "#pushed")
+        assert killed == kills + 1, f"The browser killed no renderer for a same-document navigation to {forged}"
+        kills = killed
+    # A page's own same-document navigations are believed.
+    assert push(web_page + "?own#fragment", "#own") == kills
     assert session.run("return location.hash") == "#own"
-    print("PASS: a same-document URL of another origin is refused")
+    print("PASS: the browser kills a renderer that reports a same-document URL of another origin")
 
 
 def check_document_claims(session, web_page, log, trust_id):
@@ -1282,6 +1296,44 @@ def check_document_claims(session, web_page, log, trust_id):
     assert not call(documentId=None).startswith("error")
     wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names no document in frame 0" in text, "the log of a call naming no document")
     print("PASS: extension calls name their document, and the browser logs a claim of another")
+
+    # A content script's call from a frame the browser doesn't know is refused, even one that claims to show the first
+    # document of a new frame, which the browser hears of before scripts run in it.
+    for url in ("about:blank", "about:srcdoc"):
+        result = call(frameId=2**40 + 7, url=url)
+        assert result.startswith("error") and "frame of the content script is gone" in result, f"{url}: {result}"
+    print("PASS: a content script's call from a frame the browser doesn't know is refused")
+
+
+# A content script runs in a frame's first document before the frame has loaded anything, and may call the extension at
+# once, as Vimium's do. The renderer tells the browser of the frame before that, so the browser knows the frame each call
+# comes from and the document it shows.
+def check_calls_from_new_frames(session, web_page, log):
+    session.go(web_page + "frames")
+    expected_urls = {"content-script": "about:blank", "parser": "about:blank", "script": "about:blank", "srcdoc": "about:srcdoc"}
+    rows = session.wait_for(
+        """return [...document.querySelectorAll('iframe')].map(frame => {
+            const root = frame.contentDocument?.documentElement;
+            return [frame.name, root?.getAttribute('data-frames-at-once'), root?.getAttribute('data-frames-microtask')];
+        })""",
+        lambda rows: len(rows) == len(expected_urls) and all(row[1] and row[2] for row in rows),
+        "Frames's answers in every frame",
+    )
+    frame_ids = set()
+    for name, *results in rows:
+        for result in map(json.loads, results):
+            assert "error" not in result, f"A call from frame {name} failed: {result}"
+            assert result["url"] == expected_urls[name], f"Frame {name} showed {result['url']}"
+            answer = result["answer"]
+            assert answer["url"] == expected_urls[name], f"The browser took a call from frame {name} to come from {answer}"
+            assert answer["frameId"], f"The browser took a call from frame {name} to come from the top frame: {answer}"
+            frame_ids.add((name, answer["frameId"]))
+    assert len({frame_id for _, frame_id in frame_ids}) == len(expected_urls), f"Frames share an ID: {frame_ids}"
+
+    # No call came from a frame that the browser didn't know of.
+    text = Path(log).read_text(errors="replace")
+    assert "shows no document the page hosts" not in text, "A call came from a frame the browser didn't know of"
+    print("PASS: calls from the first document of a new frame come from a frame the browser knows")
 
 
 # A click gives the page one press, which opens one link in a new tab however many clicks its script dispatches. That
@@ -1452,6 +1504,7 @@ def main():
                 "persistent-ext",
                 "event-page-ext",
                 "trust-ext",
+                "frames-ext",
                 "war-ext",
                 "optional-ext",
                 "nav-ext",
@@ -1500,6 +1553,10 @@ def main():
                 check_document_claims(session, web_page, log, trust_id)
                 check_ipc_harness(session, web_page, other_site_page, log, trust_id)
                 check_same_document_urls(session, web_page, other_site_page, log, trust_id)
+
+            log = work / "frames.log"
+            with browser(webdriver_binary, work, ("frames-ext",), log=log) as session:
+                check_calls_from_new_frames(session, web_page, log)
 
             check_permissions_request_needs_ui_gesture(webdriver_binary, work)
 

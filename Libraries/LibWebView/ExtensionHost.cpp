@@ -580,6 +580,13 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
         return;
     }
 
+    // A process of private browsing was given nothing of an extension the user didn't allow there.
+    if (!Application::the().extension_may_see_session(extension->id, page.client().is_private())) {
+        dbgln("Extension API: refused {} for extension {} from private browsing, which it may not see", api, extension_id);
+        complete(error("This page has no context of the extension"sv));
+        return;
+    }
+
     auto caller = caller_for(page, *extension);
     if (!caller.has_value()) {
         dbgln("Extension API: refused {} for extension {} from a page that hosts none of its contexts", api, extension_id);
@@ -649,14 +656,13 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
             frame = navigable;
             return IterationDecision::Break;
         });
-        if (frame.has_value()) {
-            context.url = frame->active_document_url().serialize();
-        } else if (!context.url.is_one_of("about:blank"sv, "about:srcdoc"sv)) {
-            // NB: The UI process doesn't know of a frame until its first navigation, so a frame that still shows its
-            //     initial about:blank document, such as one a content script just created, is taken at its word.
+        // NB: A renderer tells of a new frame before scripts run in its first document, so every call comes from a frame
+        //     the UI process knows.
+        if (!frame.has_value()) {
             complete(error("The frame of the content script is gone"sv));
             return;
         }
+        context.url = frame->active_document_url().serialize();
     }
 
     call(page, *extension, context, api, arguments, move(complete));

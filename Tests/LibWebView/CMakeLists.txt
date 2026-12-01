@@ -167,6 +167,7 @@ if (NOT WIN32)
         TestCrashOverlay.cpp
         TestCrashReportSubmission.cpp
         TestExtensionNavigations.cpp
+        TestExtensionPrivateBrowsing.cpp
         TestExtensionProcessesWithoutSiteIsolation.cpp
         TestFavicon.cpp
         TestFileDownloader.cpp

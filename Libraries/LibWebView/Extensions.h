@@ -9,6 +9,7 @@
 #include <AK/ByteBuffer.h>
 #include <AK/ByteString.h>
 #include <AK/Error.h>
+#include <AK/Function.h>
 #include <AK/HashMap.h>
 #include <AK/HashTable.h>
 #include <AK/JsonArray.h>
@@ -236,7 +237,9 @@ WEBVIEW_API ErrorOr<IPC::File> file_with_contents(ReadonlyBytes);
 WEBVIEW_API ErrorOr<IPC::File> open_extension_resource(LoadedExtension const&, Web::Extensions::ResourcePath const&, ExtensionFileRequester, Optional<URL::Origin> const& requesting_origin);
 
 // The extensions as JSON, for a WebContent process.
-WEBVIEW_API String serialize_extensions_for_web_content(Vector<LoadedExtension> const&);
+// The extensions as a WebContent process takes them. A process of a private browsing session gets only those that may run
+// there.
+WEBVIEW_API String serialize_extensions_for_web_content(Vector<LoadedExtension> const&, Function<bool(LoadedExtension const&)> const& include = nullptr);
 
 // JSON with the comments that Chromium accepts in a manifest taken out.
 WEBVIEW_API String strip_json_comments(StringView);

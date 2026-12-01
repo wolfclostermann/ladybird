@@ -2459,12 +2459,10 @@ void WebContentPage::request_history_operation(Web::HTML::CrossProcessId operati
 
         // A document keeps its origin while its URL changes without a navigation, so the URL it reports is one of its
         // origin: the tab's URL, history, and every part of the browser that goes by URLs believe it.
-        // FIXME: Terminate the process, once renderers are known never to report another honestly.
         auto const& document = navigable->active_document();
         auto const& target = same_document->target_entry.url;
         if (!Web::HTML::may_change_url_within_document(document.origin(), document.creation_url(), navigable->active_session_history_entry()->url, target)) {
-            dbgln("Refusing a same-document navigation of document {} of origin {} to {}", document.id(), document.origin().serialize(), target);
-            async_complete_history_operation(operation_id, {}, traversable().session_history().size());
+            client().did_misbehave("request_history_operation"sv, "a same-document navigation to a URL of another origin"sv);
             return;
         }
     }

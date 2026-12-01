@@ -11,6 +11,7 @@
 #include <LibURL/Origin.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Event.h>
+#include <LibWeb/Extensions/ContentScripts.h>
 #include <LibWeb/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/DocumentState.h>
@@ -118,6 +119,11 @@ void NavigableContainer::create_new_child_navigable()
     auto history_entry = navigable->active_session_history_entry();
 
     page.client().page_did_create_child_frame(parent_navigable->id(), this->document(), navigable->id(), navigable->hosted_state(), create_pending_session_history_entry_descriptor(*history_entry), document->origin(), document->relevant_settings_object().id, document->id());
+
+    // AD-HOC: The content scripts of extensions run in a child navigable's first document as soon as it is active, but
+    //         only once the UI process has heard of the navigable: a script that calls an extension API at once would
+    //         otherwise reach the UI process from a frame it does not know.
+    Extensions::run_content_scripts(document, Extensions::RunAt::DocumentStart);
 
     // NB: An SVG image's page has no UI process to run the traversal steps.
     if (page.client().is_svg_page_client()) {
