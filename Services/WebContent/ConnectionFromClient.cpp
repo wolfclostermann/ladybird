@@ -628,6 +628,11 @@ void ConnectionFromClient::set_permission_snapshot(Web::Permissions::PermissionS
     Web::PermissionsAPI::PermissionStore::the().apply_snapshot(move(snapshot));
 }
 
+void ConnectionFromClient::add_hosted_web_ui(String host)
+{
+    Web::DOM::Document::add_web_ui_host_of_this_process(move(host));
+}
+
 void ConnectionFromClient::update_screen_rects(Web::PageId page_id, Vector<Web::DevicePixelRect> rects, Vector<Web::DevicePixelRect> available_rects, u32 main_screen)
 {
     if (auto page = this->page(page_id); page.has_value())

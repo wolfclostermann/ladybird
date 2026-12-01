@@ -2272,6 +2272,24 @@ void Document::set_id(HTML::CrossProcessId id)
 }
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#set-the-url
+// NB: The UI process gives each WebUI a process of its own, so this holds for the whole process.
+static HashTable<String>& web_ui_hosts_of_this_process()
+{
+    static NeverDestroyed<HashTable<String>> hosts;
+    return *hosts;
+}
+
+void Document::add_web_ui_host_of_this_process(String host)
+{
+    web_ui_hosts_of_this_process().set(move(host));
+}
+
+bool Document::is_web_ui() const
+{
+    auto const& url = this->url();
+    return url.scheme() == "about"sv && web_ui_hosts_of_this_process().contains(url.serialize_path());
+}
+
 void Document::set_url(URL::URL const& url)
 {
     // Link URLs resolve against the document's URL.

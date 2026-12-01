@@ -152,7 +152,7 @@ public:
     // The WebUI whose documents the process has hosted, whose channel the process may have. Site isolation gives such
     // documents processes of their own, which host nothing else.
     Optional<String> const& hosted_web_ui() const { return m_hosted_web_ui; }
-    void set_hosted_web_ui(String host) { m_hosted_web_ui = move(host); }
+    void set_hosted_web_ui(String host);
     // The extensions whose documents the process has hosted, which may then read the extension's files and call its
     // APIs. Site isolation gives such documents processes of their own, one per extension, which host nothing else.
     // Without site isolation, an extension's frame stays in the process of the page around it.

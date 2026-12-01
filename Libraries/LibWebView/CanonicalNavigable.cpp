@@ -276,6 +276,15 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
     // 19. Set the ongoing navigation for navigable to navigationId.
     // NB: It is set with the navigation's steps: evaluating a javascript: URL from step 20, or those step 23 runs.
 
+    // AD-HOC: A WebUI document, whose page talks to the browser through its bridge, runs no javascript: URL, whoever
+    //         sends it one: the address bar, WebDriver or an extension. Chromium marks its WebUI schemes as not allowing
+    //         javascript: URLs alike. The process hosting the document refuses those its own documents start.
+    if (is_javascript_url && active_document().web_ui_host().has_value()) {
+        if (auto* webdriver_bidi = WebDriverBiDi::the())
+            webdriver_bidi->navigation_failed(*this, { .id = navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = url });
+        return;
+    }
+
     // 20. If url's scheme is "javascript", then:
     if (is_javascript_url) {
         begin_evaluating_javascript_url(url, navigation_id, *host, initiator);

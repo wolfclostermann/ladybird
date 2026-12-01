@@ -144,6 +144,14 @@ bool WebContentClient::has_hosted_only_tabs_of_the_site_of(CanonicalDocument con
     return m_origin_of_hosted_tabs->is_same_site(document.origin());
 }
 
+// The process learns of each WebUI it hosts, so that its documents of them refuse javascript: URLs too.
+void WebContentClient::set_hosted_web_ui(String host)
+{
+    if (m_hosted_web_ui != host)
+        async_add_hosted_web_ui(host);
+    m_hosted_web_ui = move(host);
+}
+
 void WebContentClient::note_hosted_extension(String const& extension_id)
 {
     if (!m_hosted_extensions.contains_slow(extension_id))

@@ -102,6 +102,7 @@ endpoint WebContentServer routed by Web::PageId page_id
     compositor_process_reconnected() =|
     set_site_compatibility_data(JsonValue data) =|
     set_permission_snapshot(Web::Permissions::PermissionSnapshot snapshot) =|
+    add_hosted_web_ui(String host) =|
 
     update_system_theme(Web::PageId page_id, Core::AnonymousBuffer theme_buffer) =|
     update_screen_rects(Web::PageId page_id, Vector<Web::DevicePixelRect> rects, Vector<Web::DevicePixelRect> available_rects, u32 main_screen_index) =|
