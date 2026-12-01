@@ -1450,10 +1450,8 @@ void ViewImplementation::enqueue_input_event(Web::InputEvent event)
     if (gives_user_activation) {
         auto now = MonotonicTime::now();
         pending.user_activation_time = now;
-        m_inputs_to_open_links_in_new_tabs.remove_all_matching([&](auto const& input) {
-            return now - input.delivered_at >= longest_user_activation_delivery;
-        });
-        m_inputs_to_open_links_in_new_tabs.append({ Web::input_event_id(pending.event), now });
+        remove_inputs_that_no_longer_open_links_in_new_tabs();
+        m_inputs_to_open_links_in_new_tabs.append({ Web::input_event_id(pending.event), now, {} });
     }
     if (is_paste_shortcut(pending.event))
         pending.paste_shortcut_time = MonotonicTime::now();
@@ -1734,9 +1732,13 @@ void ViewImplementation::did_finish_handling_input_event(Badge<WebContentPage>, 
     // event the page dropped gives none, and opens no link.
     if (event_result == Web::EventResult::Dropped) {
         m_inputs_to_open_links_in_new_tabs.remove_all_matching([&](auto const& input) { return input.event_id == event_id; });
-    } else if (pending.user_activation_time.has_value()) {
-        page().give_user_activation();
-        pending.endpoint->give_user_activation();
+    } else {
+        if (auto input = m_inputs_to_open_links_in_new_tabs.first_matching([&](auto const& input) { return input.event_id == event_id; }); input.has_value())
+            input->handled_at = MonotonicTime::now();
+        if (pending.user_activation_time.has_value()) {
+            page().give_user_activation();
+            pending.endpoint->give_user_activation();
+        }
     }
 
     // A view can decide what a mouse event goes on to do by whether the page handled it, such as whether the page
@@ -1848,16 +1850,27 @@ void ViewImplementation::consume_user_activation_of_input_handled_by(Badge<WebCo
         m_pending_input_events[*index].user_activation_time.clear();
 }
 
-bool ViewImplementation::take_input_to_open_link_in_new_tab(Badge<WebContentPage>, WebContentPage const& page)
+// NB: A press stops giving activation once the transient activation duration has passed since the page handled it, or
+//     once a page that never finishes handling it has had it for too long.
+void ViewImplementation::remove_inputs_that_no_longer_open_links_in_new_tabs()
 {
-    // NB: Automation lets a renderer synthesize the input that opens a link.
-    if (WebContentClient::renderers_may_synthesize_input_for_testing() || is_running_webdriver_input_command_in(page))
-        return true;
-    // NB: Each press opens at most one link, the earliest press first, and only while a page could still be handling it.
     auto now = MonotonicTime::now();
     m_inputs_to_open_links_in_new_tabs.remove_all_matching([&](auto const& input) {
+        if (input.handled_at.has_value())
+            return now - *input.handled_at >= WebContentPage::transient_activation_duration;
         return now - input.delivered_at >= longest_user_activation_delivery;
     });
+}
+
+bool ViewImplementation::take_input_to_open_link_in_new_tab(Badge<WebContentPage>, WebContentPage const&)
+{
+    // NB: The internals object of a test fakes the user's input in the renderer, so the view never saw a press. A
+    //     WebDriver input command's pointer input goes through the view as the user's does, and opens a link as it
+    //     does.
+    if (WebContentClient::renderers_may_synthesize_input_for_testing())
+        return true;
+    // NB: Each press opens at most one link, the earliest press first, and only while it gives activation.
+    remove_inputs_that_no_longer_open_links_in_new_tabs();
     if (m_inputs_to_open_links_in_new_tabs.is_empty())
         return false;
     m_inputs_to_open_links_in_new_tabs.remove(0);

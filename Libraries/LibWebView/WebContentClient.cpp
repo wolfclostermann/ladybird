@@ -150,10 +150,10 @@ void WebContentClient::note_hosted_extension(String const& extension_id)
         m_hosted_extensions.append(extension_id);
 }
 
+// NB: Even without site isolation, an extension's documents get a process of their own, so a process that hosted those
+//     of several extensions, or anything else, speaks for none.
 bool WebContentClient::may_speak_for_extension(StringView extension_id) const
 {
-    if (Application::the().tab_processes() == TabProcesses::PerTabWithoutSiteIsolation)
-        return m_hosted_extensions.contains_slow(extension_id);
     return m_hosted_extensions.size() == 1 && m_hosted_extensions.first() == extension_id;
 }
 

@@ -2,6 +2,7 @@ set(SOURCES
     Clipboard/SystemClipboard.cpp
     ContentSecurityPolicy/Directives/SerializedDirective.cpp
     ContentSecurityPolicy/SerializedPolicy.cpp
+    ContentSecurityPolicy/SerializedPolicyDirectives.cpp
     CSS/PreferredColorScheme.cpp
     CSS/StyleSheetIdentifier.cpp
     CSS/SystemColor.cpp

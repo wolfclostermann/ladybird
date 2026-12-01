@@ -144,6 +144,9 @@ public:
     void owe_reply(OwedReply);
     bool take_owed_reply(OwedReply);
 
+    // https://html.spec.whatwg.org/multipage/interaction.html#transient-activation-duration
+    static constexpr auto transient_activation_duration = AK::Duration::from_seconds(5);
+
     // The user activation the UI process gives a page when it delivers input the user produced. Unlike the activation
     // a renderer reports, a compromised renderer cannot claim it.
     void give_user_activation();

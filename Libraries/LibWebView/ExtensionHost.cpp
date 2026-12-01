@@ -953,7 +953,12 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         return complete(notifications_call(extension, api.substring_view(14), arguments));
 
     if (api.starts_with("alarms."sv)) {
-        auto alarms_result = m_alarms->call(extension.id, api.substring_view(7), arguments);
+        // Like Chromium, packed Manifest V2 extensions' alarms go off at most once a minute, and others' once a second.
+        auto is_packed_manifest_v2 = extension.manifest.get_integer<i64>("manifest_version"sv) == 2
+            && Application::the().is_unpacked_extension_package(extension.directory);
+        auto minimum_interval = is_packed_manifest_v2 ? ExtensionAlarms::minimum_interval_of_packed_manifest_v2_in_milliseconds
+                                                      : ExtensionAlarms::minimum_interval_in_milliseconds;
+        auto alarms_result = m_alarms->call(extension.id, api.substring_view(7), arguments, minimum_interval);
         return complete(alarms_result.is_error ? error(alarms_result.error) : alarms_result.value.is_null() ? undefined_result()
                                                                                                             : result(alarms_result.value));
     }
@@ -4003,11 +4008,14 @@ void ExtensionHost::permissions_call(LoadedExtension const& extension, StringVie
         };
         for (auto const& origin : new_origins)
             describe(describe_extension_origin(origin));
-        for (auto const& permission : new_permissions)
-            describe(describe_extension_permission(permission));
+        // NB: Like Chromium, the user is told only of the permissions it warns of.
+        for (auto const& permission : new_permissions) {
+            if (auto description = describe_extension_permission(permission); description.has_value())
+                describe(description.release_value());
+        }
 
         // NB: The extension may be turned off or removed while the user decides, so it is looked up again.
-        Application::the().ask_user_to_grant_extension_permissions(extension.name, descriptions)->when_resolved([this, extension_id = extension.id, new_permissions, new_origins, complete = move(complete)](bool granted) mutable {
+        Application::the().ask_user_to_grant_extension_permissions(extension_display_text(extension.name, maximum_extension_name_length, extension.id), descriptions)->when_resolved([this, extension_id = extension.id, new_permissions, new_origins, complete = move(complete)](bool granted) mutable {
             auto const* extension = Application::the().extension_with_id(extension_id);
             if (!extension) {
                 complete(error("The extension was turned off"_string));

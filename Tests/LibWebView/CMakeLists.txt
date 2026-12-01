@@ -78,6 +78,7 @@ set(TEST_SOURCES
     TestCrashReportDiagnostics.cpp
     TestDownloadSegmentation.cpp
     TestDownloadStore.cpp
+    TestExtensionAlarms.cpp
     TestExtensionBackgroundLifetimes.cpp
     TestExtensionContextMenus.cpp
     TestExtensions.cpp
@@ -164,6 +165,7 @@ if (NOT WIN32)
         TestCompositorStartup.cpp
         TestCrashOverlay.cpp
         TestCrashReportSubmission.cpp
+        TestExtensionProcessesWithoutSiteIsolation.cpp
         TestFavicon.cpp
         TestFileDownloader.cpp
         TestFocusWithoutSystemFocus.cpp

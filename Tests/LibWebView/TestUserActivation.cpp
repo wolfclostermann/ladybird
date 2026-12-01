@@ -18,6 +18,8 @@
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/Utilities.h>
+#include <LibWebView/WebContentClient.h>
+#include <LibWebView/WebContentPage.h>
 
 namespace {
 
@@ -68,6 +70,27 @@ void click(WebView::ViewImplementation& view, Web::DevicePixelPoint position, We
         .click_count = 1,
         .browser_data = nullptr,
     });
+}
+
+void press_key(WebView::ViewImplementation& view, Web::UIEvents::KeyCode key, u32 code_point)
+{
+    for (auto type : { Web::KeyEvent::Type::KeyDown, Web::KeyEvent::Type::KeyUp }) {
+        view.enqueue_input_event(Web::KeyEvent {
+            .type = type,
+            .key = key,
+            .modifiers = Web::UIEvents::KeyModifier::Mod_None,
+            .code_point = code_point,
+            .browser_data = nullptr,
+        });
+    }
+}
+
+// Lets the views open what they will for a while, and gives how many there are then.
+size_t view_count_after_a_while()
+{
+    auto deadline = MonotonicTime::now() + AK::Duration::from_milliseconds(1500);
+    Core::EventLoop::current().spin_until([&] { return MonotonicTime::now() >= deadline; });
+    return view_count();
 }
 
 void start_using_gamepads(WebView::ViewImplementation& view)
@@ -138,6 +161,37 @@ TEST_CASE(user_activation)
 
     VERIFY(popups_opened == 4);
 
+    // A script's ctrl/cmd click on a link opens it in a new tab, as Chromium does, but a press opens one tab however
+    // many such clicks the script makes.
+    view->load_html("<!DOCTYPE html>"
+                    "<a id=link href=\"https://example.com/\" target=_blank>Link</a>"
+                    "<button style=\"position:fixed;left:0;top:0;width:800px;height:600px\">Clicks</button>"
+                    "<script>"
+                    "function ctrlClicks(count) {"
+                    "    for (let i = 0; i < count; ++i)"
+                    "        link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, metaKey: true }));"
+                    "}"
+                    "document.querySelector('button').onclick = () => ctrlClicks(20);"
+                    "let keys = 0;"
+                    "addEventListener('keydown', () => { if (++keys === 10) setTimeout(() => ctrlClicks(10), 100); });"
+                    "</script>"sv);
+    Core::EventLoop::current().spin_until([&]() { return loads_finished >= 3; });
+
+    auto views_before_script_clicks = view_count();
+    click(*view, { 400, 300 }, Web::UIEvents::MouseButton::Primary);
+    Core::EventLoop::current().spin_until([&]() { return view_count() >= views_before_script_clicks + 1; });
+    EXPECT_EQ(view_count_after_a_while(), views_before_script_clicks + 1);
+    outln("a script's ctrl-clicks open one tab per press");
+
+    // Presses the page has already handled are not kept for a script to open tabs with later: opening one uses the
+    // activation up, as opening a popup does.
+    auto views_before_key_presses = view_count();
+    for (size_t i = 0; i < 10; ++i)
+        press_key(*view, Web::UIEvents::KeyCode::Key_A, 'a');
+    Core::EventLoop::current().spin_until([&]() { return view_count() >= views_before_key_presses + 1; });
+    EXPECT_EQ(view_count_after_a_while(), views_before_key_presses + 1);
+    outln("ten key presses earlier let a script's ctrl-clicks open one tab");
+
     // A gamepad user gesture gives activation too, to a page with the user's attention.
     auto gamepad_view = WebView::HeadlessWebView::create(TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string())), { 800, 600 });
     auto& gamepad_page = gamepad_view->page();
@@ -174,4 +228,49 @@ TEST_CASE(user_activation)
     press_gamepad_button(gamepad_page.client(), gamepad);
     VERIFY(gamepad_page.has_transient_user_activation());
     outln("a gamepad user gesture for a document allowed to use gamepads again gives activation");
+}
+
+// Opening a popup uses up the activation of the press that let the page open it, in the UI process as in the renderer.
+// A compromised renderer that skips its own consumption still gets one popup per press.
+
+TEST_CASE(a_press_lets_a_renderer_open_one_popup)
+{
+    Test::HeadlessTestEnvironment environment { "TestUserActivation"sv };
+
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    VERIFY(app->blocks_pop_ups());
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto view = WebView::HeadlessWebView::create(TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string())), { 800, 600 });
+
+    size_t loads_finished = 0;
+    view->on_load_finish = [&](auto const&) { ++loads_finished; };
+    Core::EventLoop::current().spin_until([&]() { return loads_finished >= 1; });
+
+    size_t popups_opened = 0;
+    view->on_new_web_view = [&](auto, auto, auto&) {
+        ++popups_opened;
+        return String {};
+    };
+
+    view->load_html("<!DOCTYPE html><button onclick=\"document.title = 'Clicked'\" style=\"position:fixed;left:0;top:0;width:800px;height:600px\">Click</button>"sv);
+    Core::EventLoop::current().spin_until([&]() { return loads_finished >= 2; });
+
+    bool clicked = false;
+    view->on_title_change = [&](auto const&) { clicked = true; };
+    click(*view, { 400, 300 }, Web::UIEvents::MouseButton::Primary);
+    Core::EventLoop::current().spin_until([&]() { return clicked; });
+    view_count_after_a_while();
+    VERIFY(view->page().has_transient_user_activation());
+
+    // The renderer asks for two popups for the one press, without consuming the activation in between.
+    auto request_popup = [&] {
+        auto& page = view->page();
+        (void)static_cast<WebContentClientStub&>(page.client()).did_request_new_web_view(page.id(), Web::HTML::ActivateTab::Yes, {}, view->traversable().id(), {}, false, {});
+    };
+    request_popup();
+    request_popup();
+    EXPECT_EQ(popups_opened, 1u);
+    EXPECT(!view->page().has_transient_user_activation());
+    outln("a press lets a renderer open one popup");
 }

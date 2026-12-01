@@ -1485,9 +1485,6 @@ void WebContentPage::did_save_session_history_entry_states()
         view->did_save_session_history_entry_states({}, *this);
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#transient-activation-duration
-static constexpr auto transient_activation_duration = AK::Duration::from_seconds(5);
-
 void WebContentPage::give_user_activation()
 {
     m_last_user_activation = MonotonicTime::now();
@@ -1554,7 +1551,7 @@ static CanonicalDocument* document_with_privileged_user_gesture(WebContentPage c
         auto& document = navigable.active_document();
         if (document.id() != document_id)
             return IterationDecision::Continue;
-        if (auto const& time = document.last_privileged_user_activation(); time.has_value() && MonotonicTime::now() - *time < transient_activation_duration)
+        if (auto const& time = document.last_privileged_user_activation(); time.has_value() && MonotonicTime::now() - *time < WebContentPage::transient_activation_duration)
             found = &document;
         return IterationDecision::Break;
     });

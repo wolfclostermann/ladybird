@@ -40,11 +40,21 @@ public:
         // The application keeps the arguments it is created with.
         m_arguments.shrink(1);
         m_arguments.append(extra_arguments.data(), extra_arguments.size());
-        return ApplicationType::create({ .strings = m_arguments }, ladybird_binary_path());
+
+        // Tests must never read or write the profile of the user running them. Unless the test picks a profile of its
+        // own, which must then live in this environment's directory, give it a temporary one.
+        if (!selects_profile(extra_arguments))
+            m_arguments.append("--temporary-profile"sv);
+
+        auto application = TRY(ApplicationType::create({ .strings = m_arguments }, ladybird_binary_path()));
+        TRY(verify_profile_is_isolated());
+        return application;
     }
 
 private:
     static Optional<ByteString> ladybird_binary_path();
+    static bool selects_profile(ReadonlySpan<StringView> arguments);
+    ErrorOr<void> verify_profile_is_isolated() const;
 
     ByteString m_directory;
     Vector<StringView, 2> m_arguments { "TestLibWebView"sv };

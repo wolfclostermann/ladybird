@@ -31,13 +31,28 @@ EXTENSIONS = Path(__file__).parent / "Extensions" / "extensions"
 WEB_PAGE = b"<!doctype html><title>web page</title><p>A page for content scripts"
 
 
+# A button whose click handler dispatches 8 synthetic ctrl/cmd-clicks on links to open in new tabs.
+CTRL_CLICKS_PAGE = b"""<!doctype html><title>ctrl-clicks</title><button id="go">go</button><script>
+document.getElementById("go").addEventListener("click", () => {
+    for (let i = 0; i < 8; i++) {
+        const link = document.createElement("a");
+        link.href = "/opened-" + i;
+        link.target = "_blank";
+        document.body.append(link);
+        link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, metaKey: true }));
+    }
+});
+</script>"""
+
+
 class WebPageHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        body = CTRL_CLICKS_PAGE if self.path == "/ctrl-clicks" else WEB_PAGE
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(WEB_PAGE)))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(WEB_PAGE)
+        self.wfile.write(body)
 
     def log_message(self, format, *args):
         pass
@@ -435,6 +450,25 @@ def check_try_again(session, broken, good_manifest):
     )
     assert directory not in load_errors(session), "A folder that loaded is still listed as a failure"
     print("PASS: Try Again loads a folder once it is fixed")
+
+
+# An extension names itself with whatever text it likes. The browser shows that text cleaned: with tags as they are,
+# without the characters that would turn the text around them or break its lines, and cut short.
+DISPLAY_TEXT_NAME = "<img src=x><b>Bitwarden</b>\u202egnp.exe" + "x" * 100
+
+
+def check_display_text(session):
+    session.go("about:extensions")
+    name, description = session.wait_for(
+        "const row = document.querySelector('.extension');"
+        "return row && [row.querySelector('.extension-name').firstChild.textContent,"
+        " row.querySelector('.extension-description').textContent]",
+        lambda value: value is not None,
+        "the extension on about:extensions",
+    )
+    assert name == "<img src=x><b>Bitwarden</b>gnp.exe" + "x" * 41 + "\u2026", repr(name)
+    assert description == "First line second", repr(description)
+    print("PASS: about:extensions shows an extension's name and description cleaned and cut short")
 
 
 def extensions_state(work):
@@ -1157,6 +1191,24 @@ def check_document_claims(session, web_page, log, trust_id):
     print("PASS: extension calls name their document, and the browser logs a claim of another")
 
 
+# A click gives the page one press, which opens one link in a new tab however many clicks its script dispatches. That
+# holds for WebDriver's clicks as it does for the user's.
+def check_synthetic_ctrl_clicks(session, web_page):
+    original = session.request("GET", "/window")
+    session.go(web_page + "ctrl-clicks")
+    before = set(session.handles())
+    session.click("#go")
+    time.sleep(2)
+    opened = set(session.handles()) - before
+    assert len(opened) == 1, f"One click opened {len(opened)} tabs"
+
+    for handle in opened:
+        session.switch_to(handle)
+        session.request("DELETE", "/window")
+    session.switch_to(original)
+    print("PASS: a click opens one link in a new tab however many clicks its script dispatches")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments, log=None):
     # With a log, the browser's output goes there, where expect_kill() looks for the renderers it killed.
@@ -1268,6 +1320,19 @@ def main():
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=0") as session:
                 check_idle_timeout_zero(session, extension_ids(session, 1)["idle"])
+
+            display = work / "display-ext"
+            shutil.copytree(EXTENSIONS / "nothing-ext", display)
+            manifest = {
+                "manifest_version": 3,
+                "name": DISPLAY_TEXT_NAME,
+                "version": "1",
+                "description": "First\nline\u0007 \u202esecond",
+            }
+            (display / "manifest.json").write_text(json.dumps(manifest))
+            with browser(webdriver_binary, work, ("display-ext",)) as session:
+                check_display_text(session)
+                check_synthetic_ctrl_clicks(session, web_page)
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"

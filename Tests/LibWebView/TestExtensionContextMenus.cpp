@@ -137,3 +137,23 @@ TEST_CASE(clicks_toggle_checkboxes_and_radio_groups)
     menus.extension_did_unload(extension_id);
     EXPECT(!menus.click(extension_id, "\"box\""sv, target).has_value());
 }
+
+TEST_CASE(titles_are_cleaned_once_the_selection_is_in_them)
+{
+    ExtensionContextMenus menus;
+    EXPECT(!call(menus, "create"sv, R"([{"id":"search","title":"Search\n%s","contexts":["selection"]}])"sv).is_error);
+
+    // A page picks the text that goes in place of %s, so what the browser shows is cleaned only once it is in.
+    auto target = page_target();
+    target.selection_text = "evil\u202Etxt.exe\u2066\r\n\tnext"_string;
+    auto items = menus.items_for(extension_id, "Ext"_string, target);
+    EXPECT_EQ(items.size(), 1u);
+    EXPECT_EQ(items[0].title, "Search eviltxt.exe next"sv);
+
+    // An extension named with nothing to show is shown by its ID.
+    EXPECT(!call(menus, "create"sv, R"([{"id":"other","title":"\u202Eother","contexts":["selection"]}])"sv).is_error);
+    items = menus.items_for(extension_id, "\u202E\x07"_string, target);
+    EXPECT_EQ(items.size(), 3u);
+    EXPECT_EQ(items[0].title, extension_id);
+    EXPECT_EQ(items[2].title, "other"sv);
+}

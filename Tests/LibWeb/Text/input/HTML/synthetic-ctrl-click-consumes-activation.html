@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<a id="link" href="about:blank" target="_blank">Link</a>
+<script>
+    // A script's ctrl/cmd click on a link opens it in a new tab as window.open() would, so it uses the activation up.
+    test(() => {
+        const ctrlClick = () =>
+            document.getElementById("link").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, metaKey: true }));
+
+        ctrlClick();
+        println(`activation after a click without it: ${navigator.userActivation.isActive}`);
+
+        internals.grantTransientActivation();
+        println(`activation before the click: ${navigator.userActivation.isActive}`);
+        ctrlClick();
+        println(`activation after the click: ${navigator.userActivation.isActive}`);
+        println(`has been active: ${navigator.userActivation.hasBeenActive}`);
+    });
+</script>

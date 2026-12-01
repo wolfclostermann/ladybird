@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <AK/GenericLexer.h>
 #include <AK/String.h>
 #include <LibTextCodec/Decoder.h>
 #include <LibWeb/ContentSecurityPolicy/Policy.h>
@@ -12,7 +11,7 @@
 #include <LibWeb/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/SerializedDirective.h>
 #include <LibWebCommon/ContentSecurityPolicy/SerializedPolicy.h>
-#include <LibWebCommon/Infra/CharacterTypes.h>
+#include <LibWebCommon/ContentSecurityPolicy/SerializedPolicyDirectives.h>
 
 namespace Web::ContentSecurityPolicy {
 
@@ -36,50 +35,10 @@ NonnullRefPtr<Policy> Policy::parse_a_serialized_csp(Variant<ByteString, String>
     policy->m_disposition = disposition;
 
     // 3. For each token returned by strictly splitting serialized on the U+003B SEMICOLON character (;):
-    auto tokens = MUST(serialized_string.split(';', SplitBehavior::KeepEmpty));
-    for (auto const& token : tokens) {
-        // 1. Strip leading and trailing ASCII whitespace from token.
-        auto stripped_token = MUST(token.trim(Infra::ASCII_WHITESPACE));
-        auto stripped_token_view = stripped_token.bytes_as_string_view();
-
-        // 2. If token is an empty string, or if token is not an ASCII string, continue.
-        if (stripped_token.is_empty() || !stripped_token_view.is_ascii())
-            continue;
-
-        // 3. Let directive name be the result of collecting a sequence of code points from token which are not
-        //    ASCII whitespace.
-        GenericLexer lexer(stripped_token_view);
-        auto directive_name = lexer.consume_until(Infra::is_ascii_whitespace);
-
-        // 4. Set directive name to be the result of running ASCII lowercase on directive name.
-        // Spec Note: Directive names are case-insensitive, that is: script-SRC 'none' and ScRiPt-sRc 'none' are
-        //            equivalent.
-        auto lowercase_directive_name = Utf16FlyString::from_utf8(directive_name.to_ascii_lowercase_string());
-
-        // 5. If policy’s directive set contains a directive whose name is directive name, continue.
-        if (policy->contains_directive_with_name(lowercase_directive_name)) {
-            // Spec Note: In this case, the user agent SHOULD notify developers that a duplicate directive was
-            //            ignored. A console warning might be appropriate, for example.
-            dbgln("Ignoring duplicate Content Security Policy directive: {}", lowercase_directive_name.view());
-            continue;
-        }
-
-        // 6. Let directive value be the result of splitting token on ASCII whitespace.
-        auto rest_of_the_token = lexer.consume_all();
-        auto directive_value_views = rest_of_the_token.split_view_if(Infra::is_ascii_whitespace);
-
-        Vector<Utf16String> directive_value;
-        for (auto directive_value_view : directive_value_views) {
-            auto directive_value_entry = Utf16String::from_utf8(directive_value_view);
-            directive_value.append(move(directive_value_entry));
-        }
-
-        // 7. Let directive be a new directive whose name is directive name, and value is directive value.
-        auto directive = Directives::Directive::create(move(lowercase_directive_name), move(directive_value));
-
-        // 8. Append directive to policy’s directive set.
-        policy->m_directives.append(move(directive));
-    }
+    //    ...
+    // NB: The steps that split serialized into directives are shared with the browser, which reads policies too.
+    for (auto& directive : parse_the_directives_of_a_serialized_csp(serialized_string))
+        policy->m_directives.append(Directives::Directive::create(move(directive.name), move(directive.value)));
 
     // 4. Return policy.
     return policy;

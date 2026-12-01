@@ -2569,7 +2569,7 @@ void Application::crash_compositor_process()
 TabProcesses Application::tab_processes() const
 {
     // Disable site isolation when debugging WebContent. Otherwise, the process swap may interfere with the gdb session.
-    if (browser_options().debug_helper_processes.contains_slow(ProcessType::WebContent))
+    if (browser_options().debug_helper_processes.contains_slow(ProcessType::WebContent) || browser_options().disable_site_isolation_for_tests)
         return TabProcesses::PerTabWithoutSiteIsolation;
     return m_settings->tab_settings().tab_processes;
 }

@@ -1121,12 +1121,15 @@ protected:
     bool may_scroll_for_key_event_in_compositor(size_t index) const;
     Optional<size_t> index_of_input_in_flight_giving_user_activation_to(WebContentPage const&) const;
 
-    // The key and mouse presses the view delivered that have yet to open a link in a new tab.
+    // The key and mouse presses the view delivered that have yet to open a link in a new tab. A press opens one while
+    // it gives activation: while the page handles it, and for the transient activation duration once it is handled.
     struct InputToOpenLinkInNewTab {
         u64 event_id { 0 };
         MonotonicTime delivered_at;
+        Optional<MonotonicTime> handled_at;
     };
     Vector<InputToOpenLinkInNewTab> m_inputs_to_open_links_in_new_tabs;
+    void remove_inputs_that_no_longer_open_links_in_new_tabs();
     u64 m_next_input_event_id { 1 };
     bool m_debugger_is_attached { false };
     bool m_debugger_paused { false };

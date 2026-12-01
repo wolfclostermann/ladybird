@@ -1568,6 +1568,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 #endif
     app->invocation_command_line = MUST(String::join(' ', arguments.strings));
 
+    // Test mode always runs in a temporary profile. Never let a test run touch the profile of the user running it.
+    if (!WebView::Application::profile().is_temporary()) {
+        warnln("Error: test-web would use the persistent profile at '{}'.", WebView::Application::profile().paths().config);
+        return 1;
+    }
+
     if (app->repeat_count > 1 && app->rebaseline) {
         warnln("Error: --repeat cannot be used together with --rebaseline.");
         warnln("Run once with --rebaseline, or drop --rebaseline when repeating.");

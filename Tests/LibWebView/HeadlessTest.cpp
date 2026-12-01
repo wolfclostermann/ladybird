@@ -5,6 +5,7 @@
  */
 
 #include "HeadlessTest.h"
+#include <AK/AnyOf.h>
 #include <AK/Random.h>
 #include <LibCore/Directory.h>
 #include <LibCore/Environment.h>
@@ -51,6 +52,39 @@ HeadlessTestEnvironment::~HeadlessTestEnvironment()
     Core::ThreadEventQueue::destroy_current();
     MUST(FileSystem::remove(m_directory, FileSystem::RecursionMode::Allowed));
     alarm(0);
+}
+
+bool HeadlessTestEnvironment::selects_profile(ReadonlySpan<StringView> arguments)
+{
+    return any_of(arguments, [](StringView argument) {
+        for (auto option : { "--profile"sv, "--profile-path"sv, "--temporary-profile"sv }) {
+            if (argument == option || (argument.starts_with(option) && argument.substring_view(option.length()).starts_with('=')))
+                return true;
+        }
+        return false;
+    });
+}
+
+ErrorOr<void> HeadlessTestEnvironment::verify_profile_is_isolated() const
+{
+    // A temporary profile lives in a fresh directory of its own, which is removed again on shutdown.
+    auto const& profile = WebView::Application::profile();
+    if (profile.is_temporary())
+        return {};
+
+    // Any other profile must be one the test placed in this environment's directory.
+    auto directory = ByteString::formatted("{}/", TRY(FileSystem::real_path(m_directory)));
+    auto const& paths = profile.paths();
+
+    for (auto const* path : { &paths.config, &paths.data, &paths.cache }) {
+        auto real_path = FileSystem::real_path(*path);
+        if (real_path.is_error() || !real_path.value().starts_with(directory)) {
+            warnln("Headless test would use the profile at '{}', outside its temporary directory", *path);
+            return Error::from_string_literal("Headless test would use a persistent profile");
+        }
+    }
+
+    return {};
 }
 
 Optional<ByteString> HeadlessTestEnvironment::ladybird_binary_path()
