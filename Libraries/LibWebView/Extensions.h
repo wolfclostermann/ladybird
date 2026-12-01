@@ -140,11 +140,8 @@ WEBVIEW_API ExtensionPermissions optional_permissions_of(LoadedExtension const&)
 WEBVIEW_API String describe_extension_permission(StringView permission);
 WEBVIEW_API String describe_extension_origin(StringView origin);
 
-// Whether a held match pattern covers one an extension asks about: the same pattern, one for every URL, or one that
-// matches every URL the other pattern names.
-// FIXME: Chromium compares the patterns' schemes, hosts and paths, so that https://*.example.com/* also covers
-//        https://*.www.example.com/*. Here a pattern with a wildcard in its host is covered only by itself or by a
-//        pattern for every URL.
+// Whether a held host permission covers one an extension asks about: whether it matches every URL the other does, by
+// their schemes, hosts, ports and paths. A pattern that does not parse covers nothing and is covered by nothing.
 WEBVIEW_API bool match_pattern_covers(StringView held, StringView wanted);
 
 enum class HostAccess : u8 {

@@ -234,7 +234,7 @@ bool ExtensionContextMenus::is_shown(Item const& item, Target const& target) con
         return false;
 
     auto any_pattern_matches = [](Vector<String> const& patterns, URL::URL const& url) {
-        return any_of(patterns, [&](auto const& pattern) { return Web::Extensions::match_pattern_matches(pattern, url); });
+        return Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::Filter).matches(url);
     };
     if (!item.document_url_patterns.is_empty() && !any_pattern_matches(item.document_url_patterns, target.page_url))
         return false;

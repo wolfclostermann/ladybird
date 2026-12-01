@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <AK/String.h>
+#include <AK/CharacterTypes.h>
 #include <AK/StringBuilder.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
@@ -39,62 +39,109 @@ static bool glob_matches(StringView glob, StringView text)
     return glob_index == glob.length();
 }
 
-// https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns
-bool match_pattern_matches(StringView pattern, URL::URL const& url)
+static ErrorOr<u16> parse_port(StringView port)
 {
-    auto scheme = url.scheme();
+    // NB: Only the decimal form a URL serializes its port in can ever match, so nothing else is taken.
+    if (port.is_empty() || port.length() > 5 || !all_of(port, is_ascii_digit) || (port.length() > 1 && port[0] == '0'))
+        return Error::from_string_literal("Invalid port in match pattern");
+    auto value = port.to_number<u32>();
+    if (!value.has_value() || *value > 65535)
+        return Error::from_string_literal("Invalid port in match pattern");
+    return static_cast<u16>(*value);
+}
 
-    if (pattern == "<all_urls>"sv)
-        return scheme.is_one_of("http"sv, "https"sv, "ws"sv, "wss"sv, "ftp"sv, "file"sv, "data"sv);
+// https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns
+ErrorOr<MatchPattern> MatchPattern::parse(StringView text, MatchPatternKind kind)
+{
+    MatchPattern pattern;
+    pattern.m_text = TRY(String::from_utf8(text));
+    pattern.m_kind = kind;
 
-    auto scheme_separator = pattern.find("://"sv);
+    if (text == "<all_urls>"sv) {
+        pattern.m_is_all_urls = true;
+        for (auto scheme : { "http"sv, "https"sv, "ws"sv, "wss"sv, "ftp"sv, "file"sv, "data"sv })
+            pattern.m_schemes.append(MUST(String::from_utf8(scheme)));
+        pattern.m_path = "*"_string;
+        return pattern;
+    }
+
+    auto scheme_separator = text.find("://"sv);
     if (!scheme_separator.has_value())
-        return false;
+        return Error::from_string_literal("Match pattern has no scheme");
 
-    auto pattern_scheme = pattern.substring_view(0, *scheme_separator);
-    auto rest = pattern.substring_view(*scheme_separator + 3);
+    auto scheme = text.substring_view(0, *scheme_separator);
+    auto rest = text.substring_view(*scheme_separator + 3);
 
-    if (pattern_scheme == "*"sv) {
-        if (!scheme.is_one_of("http"sv, "https"sv, "ws"sv, "wss"sv))
-            return false;
-    } else if (pattern_scheme != scheme) {
-        return false;
+    if (scheme == "*"sv) {
+        for (auto any_scheme : { "http"sv, "https"sv, "ws"sv, "wss"sv })
+            pattern.m_schemes.append(MUST(String::from_utf8(any_scheme)));
+    } else {
+        // NB: URLs have their schemes in lowercase, so a scheme with any other character would never match.
+        if (scheme.is_empty() || !is_ascii_lower_alpha(scheme[0]) || !all_of(scheme, [](char c) { return is_ascii_lower_alpha(c) || is_ascii_digit(c) || c == '+' || c == '-' || c == '.'; }))
+            return Error::from_string_literal("Invalid scheme in match pattern");
+        pattern.m_schemes.append(TRY(String::from_utf8(scheme)));
     }
 
     // A pattern has a path, if only "/".
     auto path_start = rest.find('/');
     if (!path_start.has_value())
-        return false;
-    auto pattern_host = rest.substring_view(0, *path_start);
-    auto pattern_path = rest.substring_view(*path_start);
+        return Error::from_string_literal("Match pattern has no path");
+    auto host = rest.substring_view(0, *path_start);
+    pattern.m_path = TRY(String::from_utf8(rest.substring_view(*path_start)));
 
     if (scheme == "file"sv) {
-        if (!pattern_host.is_empty() && pattern_host != "*"sv)
-            return false;
-    } else {
-        // A host may name a port, which the URL then has to be on. Without one, any port matches.
-        Optional<StringView> pattern_port;
-        if (auto port_separator = pattern_host.find_last(':'); port_separator.has_value() && !pattern_host.ends_with(']')) {
-            pattern_port = pattern_host.substring_view(*port_separator + 1);
-            pattern_host = pattern_host.substring_view(0, *port_separator);
-        }
-
-        auto host = url.serialized_host();
-        if (pattern_host == "*"sv) {
-            // Any host matches.
-        } else if (pattern_host.starts_with("*."sv)) {
-            auto domain = pattern_host.substring_view(2);
-            if (!host.equals_ignoring_ascii_case(domain) && !(host.length() > domain.length() && host.ends_with(domain, CaseSensitivity::CaseInsensitive) && host[host.length() - domain.length() - 1] == '.'))
-                return false;
-        } else if (!host.equals_ignoring_ascii_case(pattern_host)) {
-            return false;
-        }
-
-        if (pattern_port.has_value() && *pattern_port != "*"sv) {
-            if (String::number(url.port_or_default()) != *pattern_port)
-                return false;
-        }
+        if (!host.is_empty() && host != "*"sv)
+            return Error::from_string_literal("A file match pattern cannot name a host");
+        return pattern;
     }
+
+    // A host may name a port, which a URL then has to be on. Without one, any port matches.
+    if (auto port_separator = host.find_last(':'); port_separator.has_value() && !host.ends_with(']')) {
+        auto port = host.substring_view(*port_separator + 1);
+        if (port != "*"sv)
+            pattern.m_port = TRY(parse_port(port));
+        host = host.substring_view(0, *port_separator);
+    }
+
+    if (host == "*"sv)
+        return pattern;
+
+    if (host.starts_with("*."sv)) {
+        pattern.m_matches_subdomains = true;
+        host = host.substring_view(2);
+    }
+    // FIXME: Canonicalize the host as a URL's would be.
+    if (host.is_empty() || host.contains('*'))
+        return Error::from_string_literal("Invalid host in match pattern");
+    pattern.m_host = TRY(String::from_utf8(host)).to_ascii_lowercase();
+    return pattern;
+}
+
+bool MatchPattern::scheme_is_matched(StringView scheme) const
+{
+    return any_of(m_schemes, [&](auto const& matched_scheme) { return matched_scheme == scheme; });
+}
+
+bool MatchPattern::matches(URL::URL const& url) const
+{
+    if (!scheme_is_matched(url.scheme()))
+        return false;
+    if (m_is_all_urls)
+        return true;
+
+    if (m_host.has_value()) {
+        auto host = url.serialized_host();
+        auto pattern_host = m_host->bytes_as_string_view();
+        auto is_subdomain = m_matches_subdomains
+            && host.length() > pattern_host.length()
+            && host.ends_with(pattern_host, CaseSensitivity::CaseInsensitive)
+            && host[host.length() - pattern_host.length() - 1] == '.';
+        if (!host.equals_ignoring_ascii_case(pattern_host) && !is_subdomain)
+            return false;
+    }
+
+    if (m_port.has_value() && url.port_or_default() != *m_port)
+        return false;
 
     // The path of a pattern is matched against the path of the URL with its query.
     StringBuilder path;
@@ -103,7 +150,76 @@ bool match_pattern_matches(StringView pattern, URL::URL const& url)
         path.append('?');
         path.append(*query);
     }
-    return glob_matches(pattern_path, path.string_view());
+    return glob_matches(m_path, path.string_view());
+}
+
+bool MatchPattern::covers(MatchPattern const& other) const
+{
+    if (!all_of(other.m_schemes, [&](auto const& scheme) { return scheme_is_matched(scheme); }))
+        return false;
+    if (m_is_all_urls)
+        return true;
+    if (other.m_is_all_urls)
+        return false;
+
+    if (m_host.has_value()) {
+        if (!other.m_host.has_value())
+            return false;
+        auto const& host = *m_host;
+        auto const& other_host = *other.m_host;
+        if (m_matches_subdomains) {
+            if (other_host != host && !other_host.ends_with_bytes(MUST(String::formatted(".{}", host))))
+                return false;
+        } else if (other.m_matches_subdomains || other_host != host) {
+            return false;
+        }
+    }
+
+    if (m_port.has_value() && other.m_port != m_port)
+        return false;
+
+    // NB: Matching this path's glob against the other's, with its "*" taken as itself, errs on the side of not covering.
+    return glob_matches(m_path, other.m_path);
+}
+
+bool MatchPattern::matches_all_hosts() const
+{
+    if (m_is_all_urls)
+        return true;
+    return !m_host.has_value() && scheme_is_matched("http"sv) && scheme_is_matched("https"sv);
+}
+
+ErrorOr<MatchPatternSet> MatchPatternSet::parse(ReadonlySpan<String> texts, MatchPatternKind kind)
+{
+    MatchPatternSet set;
+    for (auto const& text : texts)
+        set.append(TRY(MatchPattern::parse(text, kind)));
+    return set;
+}
+
+MatchPatternSet MatchPatternSet::parse_valid(ReadonlySpan<String> texts, MatchPatternKind kind)
+{
+    MatchPatternSet set;
+    for (auto const& text : texts) {
+        if (auto pattern = MatchPattern::parse(text, kind); !pattern.is_error())
+            set.append(pattern.release_value());
+    }
+    return set;
+}
+
+bool MatchPatternSet::matches(URL::URL const& url) const
+{
+    return any_of(m_patterns, [&](auto const& pattern) { return pattern.matches(url); });
+}
+
+bool MatchPatternSet::covers(MatchPattern const& other) const
+{
+    return any_of(m_patterns, [&](auto const& pattern) { return pattern.covers(other); });
+}
+
+bool looks_like_match_pattern(StringView string)
+{
+    return string == "<all_urls>"sv || string.contains("://"sv);
 }
 
 }

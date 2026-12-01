@@ -77,26 +77,6 @@ bool request_bypasses_content_security_policy(Fetch::Infrastructure::Request con
 
 static Extension const* extension_with_id(StringView id);
 
-// The match patterns of the hosts an extension may reach: Manifest V3's host_permissions, or the patterns among
-// Manifest V2's permissions, and those the user granted it since.
-static Vector<String> host_permissions_of(Extension const& extension)
-{
-    Vector<String> patterns;
-    auto add_patterns_in = [&](StringView key) {
-        auto list = extension.manifest.get_array(key);
-        if (!list.has_value())
-            return;
-        for (auto const& value : list->values()) {
-            if (value.is_string() && (value.as_string() == "<all_urls>"sv || value.as_string().contains("://"sv)))
-                patterns.append(value.as_string());
-        }
-    };
-    add_patterns_in("host_permissions"sv);
-    add_patterns_in("permissions"sv);
-    patterns.extend(extension.granted_origins);
-    return patterns;
-}
-
 bool request_bypasses_cors(Fetch::Infrastructure::Request const& request)
 {
     if (!has_extensions())
@@ -115,7 +95,7 @@ bool request_bypasses_cors(Fetch::Infrastructure::Request const& request)
         return false;
 
     auto const& url = request.current_url();
-    return any_of(host_permissions_of(*extension), [&](auto const& pattern) { return match_pattern_matches(pattern, url); });
+    return extension->host_permissions.matches(url);
 }
 
 bool has_extensions()
@@ -180,8 +160,8 @@ ErrorOr<void> set_extensions_from_json(StringView json)
                 auto const& content_script_object = content_script_value.as_object();
 
                 ContentScript content_script;
-                content_script.matches = strings_of(content_script_object, "matches"sv);
-                content_script.exclude_matches = strings_of(content_script_object, "exclude_matches"sv);
+                content_script.matches = MatchPatternSet::parse_valid(strings_of(content_script_object, "matches"sv), MatchPatternKind::ContentScript);
+                content_script.exclude_matches = MatchPatternSet::parse_valid(strings_of(content_script_object, "exclude_matches"sv), MatchPatternKind::ContentScript);
                 content_script.run_at = run_at_from_string(content_script_object.get_string("run_at"sv).value_or({}));
                 content_script.all_frames = content_script_object.get_bool("all_frames"sv).value_or(false);
                 content_script.match_about_blank = content_script_object.get_bool("match_about_blank"sv).value_or(false);
@@ -204,7 +184,13 @@ ErrorOr<void> set_extensions_from_json(StringView json)
             }
         }
 
-        extension.granted_origins = strings_of(extension_object, "granted_origins"sv);
+        Vector<String> host_permissions = strings_of(extension.manifest, "host_permissions"sv);
+        for (auto& permission : strings_of(extension.manifest, "permissions"sv)) {
+            if (looks_like_match_pattern(permission))
+                host_permissions.append(move(permission));
+        }
+        host_permissions.extend(strings_of(extension_object, "granted_origins"sv));
+        extension.host_permissions = MatchPatternSet::parse_valid(host_permissions, MatchPatternKind::HostPermission);
         extension.messages_json = extension_object.get_string("messages"sv).value_or("{}"_string);
         extension.ui_locale = extension_object.get_string("ui_locale"sv).value_or("en"_string);
 
@@ -250,8 +236,7 @@ static bool content_script_matches(DOM::Document const& document, ContentScript 
     if (!url.has_value())
         return false;
 
-    auto matches = [&](String const& pattern) { return match_pattern_matches(pattern, *url); };
-    return any_of(content_script.matches, matches) && !any_of(content_script.exclude_matches, matches);
+    return content_script.matches.matches(*url) && !content_script.exclude_matches.matches(*url);
 }
 
 static void run_script_in_realm(JS::Realm& realm, HTML::EnvironmentSettingsObject& settings, String const& filename, Utf16String source)

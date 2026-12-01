@@ -13,7 +13,6 @@
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibURL/Origin.h>
-#include <LibURL/Parser.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/WebAccessibleResources.h>
@@ -517,11 +516,6 @@ ErrorOr<IPC::File> file_with_contents(ReadonlyBytes contents)
     return IPC::File::adopt_fd(fds[0]);
 }
 
-static bool is_match_pattern(StringView string)
-{
-    return string == "<all_urls>"sv || string.contains("://"sv);
-}
-
 bool extension_has_permission(LoadedExtension const& extension, StringView permission)
 {
     return strings_of(extension.manifest, "permissions"sv).contains_slow(permission) || extension.granted_permissions.contains_slow(permission);
@@ -531,25 +525,16 @@ static ExtensionPermissions permissions_in(LoadedExtension const& extension, Str
 {
     ExtensionPermissions result;
     for (auto& permission : strings_of(extension.manifest, permissions_key))
-        (is_match_pattern(permission) ? result.origins : result.permissions).append(move(permission));
+        (Web::Extensions::looks_like_match_pattern(permission) ? result.origins : result.permissions).append(move(permission));
     result.origins.extend(strings_of(extension.manifest, host_permissions_key));
     return result;
 }
 
 bool match_pattern_covers(StringView held, StringView wanted)
 {
-    if (held == wanted || held == "<all_urls>"sv)
-        return true;
-    if (held == "*://*/*"sv)
-        return wanted.starts_with("http://"sv) || wanted.starts_with("https://"sv) || wanted.starts_with("*://"sv);
-    auto separator = wanted.find("://"sv);
-    if (!separator.has_value() || wanted.substring_view(0, *separator).contains('*'))
-        return false;
-    auto host_and_path = wanted.substring_view(*separator + 3);
-    if (host_and_path.starts_with('*'))
-        return false;
-    auto url = URL::Parser::basic_parse(MUST(MUST(String::from_utf8(wanted)).replace("*"sv, ""sv, ReplaceMode::All)));
-    return url.has_value() && Web::Extensions::match_pattern_matches(MUST(String::from_utf8(held)), *url);
+    auto held_pattern = Web::Extensions::MatchPattern::parse(held, Web::Extensions::MatchPatternKind::HostPermission);
+    auto wanted_pattern = Web::Extensions::MatchPattern::parse(wanted, Web::Extensions::MatchPatternKind::HostPermission);
+    return !held_pattern.is_error() && !wanted_pattern.is_error() && held_pattern.value().covers(wanted_pattern.value());
 }
 
 ExtensionPermissions required_permissions_of(LoadedExtension const& extension)
@@ -606,17 +591,16 @@ bool extension_has_host_access(LoadedExtension const& extension, URL::URL const&
     // Manifest V3 names hosts in host_permissions, and Manifest V2 among its permissions.
     Vector<String> patterns = strings_of(extension.manifest, "host_permissions"sv);
     for (auto& permission : strings_of(extension.manifest, "permissions"sv)) {
-        if (is_match_pattern(permission))
+        if (Web::Extensions::looks_like_match_pattern(permission))
             patterns.append(move(permission));
     }
     patterns.extend(extension.granted_origins);
-    auto matches = [&](String const& pattern) { return Web::Extensions::match_pattern_matches(pattern, url); };
-    if (any_of(patterns, matches))
+    if (Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::HostPermission).matches(url))
         return true;
 
     if (access == HostAccess::IncludingContentScripts) {
         for (auto const& content_script : extension.content_scripts.values()) {
-            if (content_script.is_object() && any_of(strings_of(content_script.as_object(), "matches"sv), matches))
+            if (content_script.is_object() && Web::Extensions::MatchPatternSet::parse_valid(strings_of(content_script.as_object(), "matches"sv), Web::Extensions::MatchPatternKind::ContentScript).matches(url))
                 return true;
         }
     }

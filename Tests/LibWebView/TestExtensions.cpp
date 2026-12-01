@@ -620,6 +620,17 @@ TEST_CASE(match_patterns_cover_narrower_ones)
     EXPECT(!WebView::match_pattern_covers("https://example.com/docs/*"sv, "https://example.com/*"sv));
     EXPECT(!WebView::match_pattern_covers("https://www.example.org/*"sv, "https://*.example.org/*"sv));
     EXPECT(!WebView::match_pattern_covers("*://*/*"sv, "file:///*"sv));
+
+    // A subdomain wildcard covers a narrower one.
+    EXPECT(WebView::match_pattern_covers("https://*.example.com/*"sv, "https://*.www.example.com/*"sv));
+    EXPECT(!WebView::match_pattern_covers("https://*.www.example.com/*"sv, "https://*.example.com/*"sv));
+
+    // <all_urls> does not reach extension pages, so it covers no pattern of them.
+    EXPECT(!WebView::match_pattern_covers("<all_urls>"sv, "chrome-extension://*/*"sv));
+    EXPECT(!WebView::match_pattern_covers("<all_urls>"sv, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/*"sv));
+
+    // A pattern that does not parse covers nothing, even itself.
+    EXPECT(!WebView::match_pattern_covers("https://exa*mple.com/*"sv, "https://exa*mple.com/*"sv));
 }
 
 static ByteString describe(Vector<WebView::TabMove> const& moves)

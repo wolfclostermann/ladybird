@@ -473,10 +473,17 @@ bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, 
         for (auto const& content_script : content_scripts) {
             if (content_script.get_string("world"sv).value_or({}) == "MAIN"sv)
                 continue;
-            auto matches = [&](JsonValue const& pattern) { return pattern.is_string() && Web::Extensions::match_pattern_matches(pattern.as_string(), url); };
-            auto patterns = content_script.get_array("matches"sv);
-            auto excluded_patterns = content_script.get_array("exclude_matches"sv);
-            if (patterns.has_value() && any_of(patterns->values(), matches) && !(excluded_patterns.has_value() && any_of(excluded_patterns->values(), matches)))
+            auto patterns_of = [&](StringView key) {
+                Vector<String> patterns;
+                if (auto array = content_script.get_array(key); array.has_value()) {
+                    for (auto const& pattern : array->values()) {
+                        if (pattern.is_string())
+                            patterns.append(pattern.as_string());
+                    }
+                }
+                return Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::ContentScript);
+            };
+            if (patterns_of("matches"sv).matches(url) && !patterns_of("exclude_matches"sv).matches(url))
                 return true;
         }
         return false;
@@ -813,7 +820,7 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
                 auto view_url = view.url();
                 if (!extension_may_see_tab_with_url(extension, view_url) && !has_active_tab_access(extension.id, view.view_id(), view_url))
                     continue;
-                if (!any_of(patterns, [&](auto const& pattern) { return Web::Extensions::match_pattern_matches(pattern, view_url); }))
+                if (!Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::Filter).matches(view_url))
                     continue;
             }
 

@@ -36,8 +36,8 @@ struct ScriptFile {
 };
 
 struct ContentScript {
-    Vector<String> matches;
-    Vector<String> exclude_matches;
+    MatchPatternSet matches;
+    MatchPatternSet exclude_matches;
     Vector<ScriptFile> js;
     Utf16String css;
     RunAt run_at { RunAt::DocumentIdle };
@@ -57,8 +57,9 @@ struct Extension {
     // Its messages for the user's language, as JSON keyed by their names in lowercase, and the locale they are for.
     String messages_json;
     String ui_locale;
-    // The host permissions the user granted it after it was installed.
-    Vector<String> granted_origins;
+    // The hosts it may reach: those of Manifest V3's host_permissions, or the patterns among Manifest V2's permissions,
+    // and those the user granted it after it was installed.
+    MatchPatternSet host_permissions;
 };
 
 // Replaces the extensions of this process with those of a JSON array that the UI process serialized.
