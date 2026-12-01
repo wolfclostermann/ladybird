@@ -165,6 +165,8 @@ public:
     // Asks the user whether to grant an extension the permissions that the descriptions describe. False if they
     // decline, or without a UI.
     virtual NonnullRefPtr<Core::Promise<bool>> ask_user_to_grant_extension_permissions(String const& extension_name, Vector<String> const& descriptions) const;
+    // Asks the user, as above, unless tests answer for them.
+    NonnullRefPtr<Core::Promise<bool>> confirm_extension_permissions(String const& extension_name, Vector<String> const& descriptions) const;
     // Asks the user whether to install an extension, telling them what it may do. False if they decline, or without a
     // UI.
     virtual NonnullRefPtr<Core::Promise<bool>> ask_user_to_confirm_extension_install(ExtensionInstallPrompt const&) const;
@@ -799,8 +801,16 @@ private:
 #endif
     OwnPtr<ExtensionUpdater> m_extension_updater;
     Optional<URL::URL> m_extension_web_store_url;
-    // The answer to give for the user when an extension is to be installed, which only tests may give.
-    Optional<bool> m_extension_prompt_answer_for_tests;
+    // The answer to give for the user when an extension is to be installed or asks for permissions, which only tests may
+    // give. Holding leaves the prompt open, as a user who has yet to answer does.
+    enum class ExtensionPromptAnswerForTests : u8 {
+        Accept,
+        Decline,
+        Hold,
+    };
+    Optional<ExtensionPromptAnswerForTests> m_extension_prompt_answer_for_tests;
+    // The answer tests give, if they give one.
+    Optional<NonnullRefPtr<Core::Promise<bool>>> extension_prompt_answer_for_tests() const;
     HashTable<String> m_extension_installs_awaiting_confirmation;
     struct PendingContentBlockerListUpdate {
         String identifier;

@@ -617,6 +617,7 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
         context.type = object.get_string("contextType"sv).value_or({});
         context.frame_id = object.get_integer<u64>("frameId"sv).value_or(0);
         context.url = object.get_string("url"sv).value_or({});
+        context.document_id = object.get_string("documentId"sv).map([](auto const& id) { return Web::Extensions::parse_document_id(id); }).value_or({});
         note_claimed_document(page, object, extension_id, api);
     }
 
@@ -974,7 +975,7 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
 
     // https://developer.chrome.com/docs/extensions/reference/api/permissions
     if (api.starts_with("permissions."sv))
-        return permissions_call(extension, api.substring_view(12), arguments, move(complete));
+        return permissions_call(page, extension, context, api.substring_view(12), arguments, move(complete));
 
     complete(error(MUST(String::formatted("chrome.{} is not implemented yet", api))));
 }
@@ -3520,6 +3521,9 @@ void ExtensionHost::extension_did_unload(String const& extension_id)
     m_started_background_pages.remove(extension_id);
     m_background_lifetimes->extension_did_unload(extension_id);
     m_active_tab_grants.remove(extension_id);
+    // NB: The prompt of a permissions.request may still be open, which answers nothing now; an extension loaded again
+    //     may ask again.
+    m_pending_permission_prompts.remove(extension_id);
     // Its content scripts' ends of ports are told that the extension's ends went.
     close_ports_matching([&](Port const& port, PortEnd const& end) {
         return port.extension_id == extension_id && end.context_type == "extension_page"sv;
@@ -3944,7 +3948,7 @@ static JsonObject permissions_as_json(Vector<String> const& permissions, Vector<
     return object;
 }
 
-void ExtensionHost::permissions_call(LoadedExtension const& extension, StringView function, JsonArray const& arguments, Completion complete)
+void ExtensionHost::permissions_call(WebContentPage& page, LoadedExtension const& extension, Context const& context, StringView function, JsonArray const& arguments, Completion complete)
 {
     auto wanted = !arguments.is_empty() && arguments.at(0).is_object() ? arguments.at(0).as_object() : JsonObject {};
     auto wanted_permissions = strings_in(wanted, "permissions"sv);
@@ -3988,6 +3992,11 @@ void ExtensionHost::permissions_call(LoadedExtension const& extension, StringVie
                 return complete(error(MUST(String::formatted("Only permissions specified in the manifest may be requested. \"{}\" is not.", origin))));
         }
 
+        // Like Chromium, the extension may ask only when the user did something that led to it, even for what it holds.
+        // NB: The UI process decides by input it delivered to the calling document itself, which a renderer can't claim.
+        if (!context.document_id.has_value() || !page.consume_user_gesture_for_privileged_action(*context.document_id))
+            return complete(error("This function must be called during a user gesture"_string));
+
         Vector<String> new_permissions;
         for (auto const& permission : wanted_permissions) {
             if (!holds_permission(permission) && !new_permissions.contains_slow(permission))
@@ -4001,10 +4010,17 @@ void ExtensionHost::permissions_call(LoadedExtension const& extension, StringVie
         if (new_permissions.is_empty() && new_origins.is_empty())
             return complete(result(true));
 
+        if (m_pending_permission_prompts.contains(extension.id))
+            return complete(error("A permission request is already pending"_string));
+        auto prompt = ++m_next_permission_prompt;
+        m_pending_permission_prompts.set(extension.id, prompt);
+
         auto descriptions = describe_extension_permissions({ .permissions = new_permissions, .origins = new_origins });
 
         // NB: The extension may be turned off or removed while the user decides, so it is looked up again.
-        Application::the().ask_user_to_grant_extension_permissions(extension_display_text(extension.name, maximum_extension_name_length, extension.id), descriptions)->when_resolved([this, extension_id = extension.id, new_permissions, new_origins, complete = move(complete)](bool granted) mutable {
+        Application::the().confirm_extension_permissions(extension_display_text(extension.name, maximum_extension_name_length, extension.id), descriptions)->when_resolved([this, extension_id = extension.id, prompt, new_permissions, new_origins, complete = move(complete)](bool granted) mutable {
+            if (m_pending_permission_prompts.get(extension_id) == prompt)
+                m_pending_permission_prompts.remove(extension_id);
             auto const* extension = Application::the().extension_with_id(extension_id);
             if (!extension) {
                 complete(error("The extension was turned off"_string));

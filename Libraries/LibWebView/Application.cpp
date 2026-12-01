@@ -375,7 +375,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     Vector<ByteString> extension_paths;
     Optional<u32> extension_background_idle_timeout_in_seconds;
     Optional<URL::URL> extension_web_store_url;
-    Optional<bool> extension_prompt_answer_for_tests;
+    Optional<ExtensionPromptAnswerForTests> extension_prompt_answer_for_tests;
     Optional<StringView> resource_substitution_map_path;
     bool enable_autoplay = false;
     bool expose_experimental_interfaces = false;
@@ -540,14 +540,16 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     });
     args_parser.add_option(Core::ArgsParser::Option {
         .argument_mode = Core::ArgsParser::OptionArgumentMode::Required,
-        .help_string = "Answer for the user whenever an extension is to be installed (only with --test-mode, or under WebDriver)",
+        .help_string = "Answer for the user whenever an extension is to be installed or asks for permissions, or never answer (only with --test-mode, or under WebDriver)",
         .long_name = "extension-prompt-answer-for-tests",
-        .value_name = "accept|decline",
+        .value_name = "accept|decline|hold",
         .accept_value = [&](StringView value) {
             if (value == "accept"sv)
-                extension_prompt_answer_for_tests = true;
+                extension_prompt_answer_for_tests = ExtensionPromptAnswerForTests::Accept;
             else if (value == "decline"sv)
-                extension_prompt_answer_for_tests = false;
+                extension_prompt_answer_for_tests = ExtensionPromptAnswerForTests::Decline;
+            else if (value == "hold"sv)
+                extension_prompt_answer_for_tests = ExtensionPromptAnswerForTests::Hold;
             return extension_prompt_answer_for_tests.has_value();
         },
         .hide_mode = Core::ArgsParser::OptionHideMode::CommandLineAndMarkdown,
@@ -1061,6 +1063,26 @@ NonnullRefPtr<Core::Promise<bool>> Application::ask_user_to_grant_extension_perm
     return Core::Promise<bool>::resolved(false);
 }
 
+NonnullRefPtr<Core::Promise<bool>> Application::confirm_extension_permissions(String const& extension_name, Vector<String> const& descriptions) const
+{
+    return extension_prompt_answer_for_tests().value_or_lazy_evaluated([&] { return ask_user_to_grant_extension_permissions(extension_name, descriptions); });
+}
+
+Optional<NonnullRefPtr<Core::Promise<bool>>> Application::extension_prompt_answer_for_tests() const
+{
+    if (!m_extension_prompt_answer_for_tests.has_value())
+        return {};
+    switch (*m_extension_prompt_answer_for_tests) {
+    case ExtensionPromptAnswerForTests::Accept:
+        return Core::Promise<bool>::resolved(true);
+    case ExtensionPromptAnswerForTests::Decline:
+        return Core::Promise<bool>::resolved(false);
+    case ExtensionPromptAnswerForTests::Hold:
+        return Core::Promise<bool>::construct();
+    }
+    VERIFY_NOT_REACHED();
+}
+
 void Application::load_extensions_state()
 {
     m_extensions_state = {};
@@ -1376,9 +1398,7 @@ void Application::start_confirming_extension_install(ExtensionInstallPrompt prom
 {
     VERIFY(!m_extension_installs_awaiting_confirmation.contains(prompt.id));
     m_extension_installs_awaiting_confirmation.set(prompt.id);
-    auto answer = m_extension_prompt_answer_for_tests.has_value()
-        ? Core::Promise<bool>::resolved(bool { *m_extension_prompt_answer_for_tests })
-        : ask_user_to_confirm_extension_install(prompt);
+    auto answer = extension_prompt_answer_for_tests().value_or_lazy_evaluated([&] { return ask_user_to_confirm_extension_install(prompt); });
     answer->when_resolved([this, id = prompt.id, on_answer = move(on_answer)](bool accepted) mutable {
         m_extension_installs_awaiting_confirmation.remove(id);
         on_answer(accepted);

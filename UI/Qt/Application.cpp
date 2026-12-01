@@ -2599,8 +2599,17 @@ void Application::ask_user_to_grant_extension_permissions(u64 request_id, String
 
     QObject::connect(dialog, &QMessageBox::finished, [request_id, dialog = QPointer { dialog }, allow = QPointer { allow }](auto) {
         bool granted = dialog && allow && dialog->clickedButton() == allow;
+        if (dialog)
+            dialog->setProperty("answered", true);
         if (auto* hub = HubConnection::the_if_connected())
             hub->async_answer_extension_permissions(request_id, granted);
+    });
+    // NB: A dialog that goes with its window was never answered, which declines, so that the extension may ask again.
+    QObject::connect(dialog, &QObject::destroyed, [request_id](QObject* object) {
+        if (object->property("answered").toBool())
+            return;
+        if (auto* hub = HubConnection::the_if_connected())
+            hub->async_answer_extension_permissions(request_id, false);
     });
 
     dialog->open();
@@ -2642,8 +2651,16 @@ void Application::ask_user_to_confirm_extension_install(u64 request_id, String c
 
     QObject::connect(dialog, &QMessageBox::finished, [request_id, dialog = QPointer { dialog }, install = QPointer { install }](auto) {
         bool accepted = dialog && install && dialog->clickedButton() == install;
+        if (dialog)
+            dialog->setProperty("answered", true);
         if (auto* hub = HubConnection::the_if_connected())
             hub->async_answer_extension_install(request_id, accepted);
+    });
+    QObject::connect(dialog, &QObject::destroyed, [request_id](QObject* object) {
+        if (object->property("answered").toBool())
+            return;
+        if (auto* hub = HubConnection::the_if_connected())
+            hub->async_answer_extension_install(request_id, false);
     });
 
     dialog->open();

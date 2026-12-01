@@ -729,6 +729,13 @@ GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::
                 return promise->promise();
             }
 
+            // NB: A call that needs a user gesture uses up the window's activation here, as the UI process uses up the
+            //     gesture it decides by, so that the two agree, and one click asks once.
+            if (api == "permissions.request"sv) {
+                if (auto window = document->window(); window && window->has_transient_activation())
+                    window->consume_user_activation();
+            }
+
             send_api_call(*document, realm, promise, extension_id, context_json_for(*document, type), api, arguments_json);
             return promise->promise();
         }),

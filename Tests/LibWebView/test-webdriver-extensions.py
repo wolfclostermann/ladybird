@@ -126,6 +126,72 @@ setTimeout(() => { port.disconnect(); done(replies.sort()); }, 1000);
 """
 
 
+# A button on an extension page that asks for window.wanted with permissions.request when clicked, and logs the answer.
+REQUEST_BUTTON = """
+window.log = [];
+window.wanted = {};
+const button = document.createElement("button");
+button.id = "test-request";
+button.textContent = "Request";
+button.addEventListener("click", () => {
+    const wanted = window.wanted;
+    chrome.permissions.request(wanted).then(
+        granted => window.log.push({ granted }),
+        error => window.log.push({ error: error.message }));
+});
+document.body.append(button);
+"""
+
+# Asks with permissions.request from script alone, with the page's own check of user activation made to say yes.
+REQUEST_WITH_FORGED_ACTIVATION = """
+const [wanted, done] = arguments;
+Object.defineProperty(UserActivation.prototype, "isActive", { get: () => true, configurable: true });
+chrome.permissions.request(wanted).then(granted => done({ granted }), error => done({ error: error.message }));
+"""
+
+GESTURE_ERROR = {"error": "This function must be called during a user gesture"}
+
+
+def click_request(session, wanted, count):
+    session.run("window.wanted = arguments[0]", wanted)
+    session.click("#test-request")
+    return session.wait_for("return window.log", lambda log: len(log) >= count, f"{count} answers to permissions.request")[count - 1]
+
+
+# permissions.request asks the user only after their own click, which the UI process saw itself: what the extension's
+# page says of its activation counts for nothing, nor does the internals object's.
+def check_permissions_request_needs_ui_gesture(webdriver_binary, work):
+    for arguments in ((), ("--expose-internals-object",)):
+        with browser(webdriver_binary, work, ("optional-ext",), *arguments) as session:
+            extension_id = extension_ids(session, 1)["optional"]
+            session.go(f"chrome-extension://{extension_id}/popup.html")
+            history = {"permissions": ["history"]}
+            assert session.run_async(REQUEST_WITH_FORGED_ACTIVATION, history) == GESTURE_ERROR
+            # Even for what it holds already, as Chromium checks the gesture first.
+            assert session.run_async(REQUEST_WITH_FORGED_ACTIVATION, {"permissions": ["storage"]}) == GESTURE_ERROR
+
+            session.run(REQUEST_BUTTON)
+            assert click_request(session, {"permissions": ["storage"]}, 1) == {"granted": True}
+            # Headless, nobody grants it.
+            assert click_request(session, history, 2) == {"granted": False}
+            # A click asks once.
+            time.sleep(0.5)
+            assert session.run_async(REQUEST_WITH_FORGED_ACTIVATION, history) == GESTURE_ERROR
+    print("PASS: permissions.request needs a click the browser saw, whatever the page says")
+
+    # While the user decides, the extension can't ask again.
+    with browser(webdriver_binary, work, ("optional-ext",), "--extension-prompt-answer-for-tests=hold") as session:
+        extension_id = extension_ids(session, 1)["optional"]
+        session.go(f"chrome-extension://{extension_id}/popup.html")
+        session.run(REQUEST_BUTTON)
+        session.run("window.wanted = arguments[0]", {"permissions": ["history"]})
+        session.click("#test-request")
+        time.sleep(1)
+        assert session.run("return window.log") == []
+        assert click_request(session, {"permissions": ["bookmarks"]}, 1) == {"error": "A permission request is already pending"}
+    print("PASS: permissions.request asks one thing at a time")
+
+
 # The IDs of the loaded extensions, by the first word of each one's name.
 def extension_ids(session, count):
     session.go("about:extensions")
@@ -1263,6 +1329,7 @@ def main():
                 "event-page-ext",
                 "trust-ext",
                 "war-ext",
+                "optional-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1307,6 +1374,8 @@ def main():
                 trust_id = extension_ids(session, 1)["trust"]
                 check_document_claims(session, web_page, log, trust_id)
                 check_ipc_harness(session, web_page, other_site_page, log, trust_id)
+
+            check_permissions_request_needs_ui_gesture(webdriver_binary, work)
 
             with browser(webdriver_binary, work, ("war-ext",)) as session:
                 check_war_paths(session, web_page, extension_ids(session, 1)["war"])
