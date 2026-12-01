@@ -2115,10 +2115,9 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
         if (!navigation->history_entry)
             return;
         // NB: The browser fetched the entry's document from its URL, which the page that populated it can't change.
-        // FIXME: Terminate the process, once renderers are known never to report another honestly.
         if (!history_entry_descriptor.url.equals(navigation->history_entry->url)) {
-            dbgln("Ignoring URL {} reported for the entry of {}, which a navigation populated", history_entry_descriptor.url, navigation->history_entry->url);
-            history_entry_descriptor.url = navigation->history_entry->url;
+            source_page.client().did_misbehave("request_history_operation"sv, "the URL of an entry a navigation populated changed"sv);
+            return;
         }
         if (history_entry_descriptor.document_state.id == navigation->history_entry->document_state->id
             && navigation->history_entry->update_from_descriptor(history_entry_descriptor).is_error()) {
@@ -2151,9 +2150,8 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
 
     // NB: newDocument has the URL of the entry it replaces, which its process reports. So it is a URL the active document
     //     could have had.
-    // FIXME: Terminate the process, once renderers are known never to report another honestly.
     if (auto const& active_document = navigable->active_document(); !Web::HTML::may_change_url_within_document(active_document.origin(), active_document.creation_url(), navigable->active_session_history_entry()->url, history_entry->url)) {
-        dbgln("Refusing the document of a javascript: URL with URL {} in place of {}", history_entry->url, navigable->active_session_history_entry()->url);
+        source_page.client().did_misbehave("request_history_operation"sv, "the document of a javascript: URL has a URL its document could not have"sv);
         return;
     }
 

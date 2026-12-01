@@ -1236,26 +1236,29 @@ def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
     print("PASS: the log tells which message got a renderer killed")
 
 
-# A renderer reports the URL a document takes without a navigation, which the browser believes only if it is one of the
-# document's origin.
+# A renderer reports the URL a document takes without a navigation, which can only be one of the document's origin. The
+# browser kills a renderer that reports another.
 def check_same_document_urls(session, web_page, other_site_page, log, trust_id):
-    session.go(web_page)
-    session.wait_for("return document.readyState", lambda state: state == "complete", "the page to load")
+    kill = re.compile(r"terminating helper process \d+: request_history_operation rejected: a same-document navigation to a URL of another origin")
 
     def push(forged_url, fragment):
+        session.go(web_page)
+        session.wait_for("return document.readyState", lambda state: state == "complete", "the page to load")
         assert send_extension_ipc(session, "finalize_same_document", url=forged_url) == "undefined"
-        session.run("history.pushState(null, '', arguments[0])", fragment)
+        # NB: A renderer that is killed while it runs the script fails the command.
+        helpers["request"](session.port, "POST", f"/session/{session.id}/execute/sync", {"script": "history.pushState(null, '', arguments[0])", "args": [fragment]})
         time.sleep(0.5)
-        return Path(log).read_text(errors="replace")
+        return len(kill.findall(Path(log).read_text(errors="replace")))
 
+    kills = len(kill.findall(Path(log).read_text(errors="replace")))
     for forged in (other_site_page + "#forged", f"chrome-extension://{trust_id}/page.html", "file:///etc/passwd"):
-        text = push(forged, "#pushed")
-        assert f"to {forged}" in text and "Refusing a same-document navigation" in text, forged
-    # The page goes on, and its own same-document navigations are believed.
-    text = push(web_page + "?own#fragment", "#own")
-    assert f"to {web_page}?own#fragment" not in text
+        killed = push(forged, "#pushed")
+        assert killed == kills + 1, f"The browser killed no renderer for a same-document navigation to {forged}"
+        kills = killed
+    # A page's own same-document navigations are believed.
+    assert push(web_page + "?own#fragment", "#own") == kills
     assert session.run("return location.hash") == "#own"
-    print("PASS: a same-document URL of another origin is refused")
+    print("PASS: the browser kills a renderer that reports a same-document URL of another origin")
 
 
 def check_document_claims(session, web_page, log, trust_id):

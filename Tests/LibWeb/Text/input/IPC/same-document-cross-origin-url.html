@@ -1,0 +1,8 @@
+<!doctype html>
+<script>
+    // The renderer reports that a pushState() took the document to a URL of another origin, which no document can have.
+    internals.sendExtensionIpcForTesting("finalize_same_document", JSON.stringify({ url: "https://another-origin.example/" })).then(() => {
+        history.pushState(null, "", "#pushed");
+        setTimeout(() => internals.signalTestIsDone("Same-document URL of another origin was not refused.\n"), 500);
+    });
+</script>
