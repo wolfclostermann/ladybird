@@ -79,6 +79,10 @@ public:
     // The renderer can report entry URLs, but cannot supply this root.
     Optional<LocalFileRoot> local_file_root;
 
+    // Whether the navigation that made the document state may make it a WebUI document, whose page talks to the browser.
+    // Traversing to it again, or reloading it, keeps what that navigation could. No renderer can supply this either.
+    bool may_display_web_ui { false };
+
 private:
     explicit CanonicalDocumentState(Web::HTML::CrossProcessId);
 };

@@ -1142,6 +1142,8 @@ ErrorOr<CanonicalNavigable::PageToPopulateDocument> CanonicalNavigable::obtain_p
     NonnullRefPtr document_state = entry.document_state;
     response_document->document_id = Application::the().allocate_ui_process_cross_process_id();
     auto document = create_and_initialize_a_document(*response_document);
+    if (document->web_ui_host().has_value() && !document_state->may_display_web_ui)
+        return Error::from_string_literal("Only the user may open a page of the browser's WebUI");
     loader.set_document(*document, *this);
     populate_document(document_state, document, loader.result().inline_content_origin, loader.local_file_root());
 

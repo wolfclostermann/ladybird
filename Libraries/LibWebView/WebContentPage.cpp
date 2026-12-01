@@ -321,6 +321,21 @@ RefPtr<WebContentPage> WebContentPage::endpoint_hosting_navigable_represented_by
     return endpoint;
 }
 
+// Only the user makes a document of the browser's WebUI, whose page talks to the browser: through the browser's UI,
+// WebDriver or DevTools, or with a link or script of another WebUI document. A web page, or an extension, that navigates
+// to about:settings gets no settings page.
+static bool may_display_web_ui(NavigationInitiator const& initiator)
+{
+    if (initiator.has<NavigationInitiator::BrowserUI>() || initiator.has<NavigationInitiator::WebDriver>() || initiator.has<NavigationInitiator::DevTools>())
+        return true;
+    // NB: A navigation is made again as a traversal only for the document a view showed, which it may then show again.
+    if (initiator.has<NavigationInitiator::Traversal>())
+        return true;
+    if (auto const* document = initiator.get_pointer<NavigationInitiator::Document>())
+        return document->web_ui_host.has_value();
+    return false;
+}
+
 bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
 {
     // The population steps up to the response ran in the population worker, which delivered the result here.
@@ -336,6 +351,7 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
     navigation->loader()->check_the_responses_adherence_to_its_embedder_policy(*navigable);
 
     NonnullRefPtr history_entry = *navigation->history_entry;
+    history_entry->document_state->may_display_web_ui = may_display_web_ui(navigation->initiator);
     auto host_or_error = navigable->obtain_page_to_populate_document(history_entry, *navigation->loader(), *this);
     if (host_or_error.is_error()) {
         warnln("Unable to obtain a page to populate the navigation's document: {}", host_or_error.error());
@@ -780,7 +796,7 @@ void WebContentPage::did_request_navigation_of_navigable(Web::HTML::CrossProcess
     //    3. Set initiatorOriginSnapshot to sourceDocument's origin.
     navigation.initiator_origin_snapshot = source_document.origin();
 
-    NavigationInitiator::Document initiator { source_document.origin(), source_document.id() };
+    NavigationInitiator::Document initiator { source_document.origin(), source_document.id(), source_document.web_ui_host() };
     target->begin_navigation(move(navigation), move(initiator), move(source_page), client().local_file_access());
 }
 
@@ -2819,6 +2835,15 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
 
     auto retry = prepare_navigation_to_retry(*start_request);
     auto initiator = NavigationInitiator::Document { start_request->initiator_origin, {} };
+    // NB: The source document is the fetch client's, which the process hosts, as initiator_origin_snapshot() checked.
+    if (auto const& fetch_client = start_request->source_snapshot_params.fetch_client; fetch_client.has_value()) {
+        if (auto source_settings = client().hosted_environment(fetch_client->id); source_settings.has_value()) {
+            if (auto const* source_document = source_settings->associated_document()) {
+                initiator.document_id = source_document->id();
+                initiator.web_ui_host = source_document->web_ui_host();
+            }
+        }
+    }
     target_navigable->set_ongoing_navigation(CanonicalNavigation::Start {
         .url = move(url),
         .navigation_id = navigation_id,
