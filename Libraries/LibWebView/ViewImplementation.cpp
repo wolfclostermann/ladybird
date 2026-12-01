@@ -382,20 +382,6 @@ Optional<URL::URL const&> ViewImplementation::browser_ui_load_url() const
     return m_browser_ui_load->url;
 }
 
-Optional<URL::URL const&> ViewImplementation::load_started_by_browser_url() const
-{
-    if (!m_top_level_traversable)
-        return {};
-    auto ongoing_navigation_id = m_top_level_traversable->ongoing_navigation_id();
-    if (!ongoing_navigation_id.has_value())
-        return {};
-    for (auto const* load : { &m_browser_ui_load, &m_webdriver_load }) {
-        if (load->has_value() && !(*load)->is_initiated_by_page && (*load)->navigation_id == *ongoing_navigation_id)
-            return (*load)->url;
-    }
-    return {};
-}
-
 void ViewImplementation::did_change_ongoing_navigation(Badge<CanonicalNavigable>)
 {
     update_displayed_url();
@@ -929,7 +915,7 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
     if (navigation.url.scheme() != "javascript"sv) {
         if (navigation.url.fragment().has_value() && navigation.url.fragment()->contains(":~:"sv))
             m_text_fragment_indication_is_visible = true;
-        m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url, navigation.source_snapshot_params.fetch_client.has_value() };
+        m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url };
     }
     traversable().begin_navigation(move(navigation), move(initiator), {}, move(local_file_access));
     if (traversable().has_uncommitted_navigation())
@@ -4645,7 +4631,6 @@ void ViewImplementation::load_for_webdriver_navigation(URL::URL const& url)
 {
     auto navigation = traversable().prepare_navigation(url);
     prepare_for_navigation_after_crash(NavigationToRetry { url, prepare_navigation_to_retry(navigation), UserSelectedLocalFile {}, NavigationInitiator::WebDriver {} });
-    m_webdriver_load = BrowserUILoad { navigation.navigation_id, navigation.url, false };
     traversable().begin_navigation(move(navigation), NavigationInitiator::WebDriver {}, {}, UserSelectedLocalFile {});
 }
 

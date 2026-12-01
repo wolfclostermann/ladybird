@@ -1484,6 +1484,21 @@ void fetch_response_handover(JS::Realm& realm, Infrastructure::FetchParams const
     }
 }
 
+// NB: A navigation's request has the reserved client its document is to have; an object element's own fetch, also in
+//     "navigate" mode, has none.
+static bool is_navigation_whose_document_the_ui_process_reads(Infrastructure::Request const& request)
+{
+    return request.mode() == Infrastructure::Request::Mode::Navigate && request.reserved_client_snapshot();
+}
+
+// The response to a navigation whose body, and headers, the UI process supplies to the process creating the document.
+static NonnullRefPtr<Infrastructure::Response> response_whose_body_the_ui_process_supplies()
+{
+    auto response = Infrastructure::Response::create();
+    response->set_status_message("OK"sv);
+    return response;
+}
+
 // https://fetch.spec.whatwg.org/#concept-scheme-fetch
 GC::Ref<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::FetchParams const& fetch_params)
 {
@@ -1512,6 +1527,12 @@ GC::Ref<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::FetchPar
 
             return PendingResponse::create(fetch_params, response);
         }
+
+        // NB: A navigation's population steps run in the process with its source document, which can host web content.
+        //     That process does not make a page of the browser's own, which talks to the browser: the UI process reads
+        //     it, and hands it to the process creating the document. See the file: case below.
+        if (is_navigation_whose_document_the_ui_process_reads(*request))
+            return PendingResponse::create(fetch_params, response_whose_body_the_ui_process_supplies());
 
         // FIXME: This is actually wrong, see note above.
         return nonstandard_resource_loader_file_or_http_network_fetch(realm, fetch_params);
@@ -1742,11 +1763,8 @@ GC::Ref<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::FetchPar
         //     That process does not read the file a navigation names: the UI process reads it, and hands it to the
         //     process creating the document, with the response's headers. A navigation's request has the reserved
         //     client its document is to have; an object element's own fetch, also in "navigate" mode, has none.
-        if (request->current_url().scheme() == "file"sv && request->mode() == Infrastructure::Request::Mode::Navigate && request->reserved_client_snapshot()) {
-            auto response = Infrastructure::Response::create();
-            response->set_status_message("OK"sv);
-            return PendingResponse::create(fetch_params, response);
-        }
+        if (request->current_url().scheme() == "file"sv && is_navigation_whose_document_the_ui_process_reads(*request))
+            return PendingResponse::create(fetch_params, response_whose_body_the_ui_process_supplies());
 
         // Allow file:// pages to load subresources (scripts, styles, fonts, etc.) from other file:// URLs,
         // but block the fetch() API and other requests without a destination from reading arbitrary files.
@@ -1760,7 +1778,11 @@ GC::Ref<PendingResponse> scheme_fetch(JS::Realm& realm, Infrastructure::FetchPar
     }
     // AD-HOC: "chrome-extension"
     else if (request->current_url().scheme() == "chrome-extension"sv) {
-        // NB: The UI process holds the files of extensions, and decides which of them a client may read.
+        // NB: The UI process holds the files of extensions, and decides which of them a client may read. It reads the
+        //     document of a navigation itself, for the process creating it, as a navigation's population steps run in
+        //     the process with its source document, which can host web content.
+        if (is_navigation_whose_document_the_ui_process_reads(*request))
+            return PendingResponse::create(fetch_params, response_whose_body_the_ui_process_supplies());
         return nonstandard_resource_loader_file_or_http_network_fetch(realm, fetch_params);
     }
     // -> HTTP(S) scheme

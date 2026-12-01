@@ -1,0 +1,144 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include "HeadlessTest.h"
+#include <AK/LexicalPath.h>
+#include <LibCore/Directory.h>
+#include <LibCore/EventLoop.h>
+#include <LibCore/File.h>
+#include <LibCore/Socket.h>
+#include <LibCore/TCPServer.h>
+#include <LibGfx/SystemTheme.h>
+#include <LibTest/TestCase.h>
+#include <LibURL/Parser.h>
+#include <LibWebView/Application.h>
+#include <LibWebView/HeadlessWebView.h>
+#include <LibWebView/Utilities.h>
+#include <LibWebView/WebContentClient.h>
+#include <LibWebView/WebContentPage.h>
+
+namespace {
+
+class TestApplication : public Test::HeadlessApplication {
+    WEB_VIEW_APPLICATION(TestApplication)
+
+public:
+    explicit TestApplication(Optional<ByteString> ladybird_binary_path)
+        : Test::HeadlessApplication(move(ladybird_binary_path))
+    {
+    }
+
+    virtual void create_platform_options(WebView::BrowserOptions& browser_options, WebView::RequestServerOptions&, WebView::WebContentOptions&) override
+    {
+        browser_options.headless_mode = WebView::HeadlessMode::Test;
+        browser_options.disable_sql_database = WebView::DisableSQLDatabase::Yes;
+    }
+};
+
+// Answers every connection with a web page.
+class TestWebServer {
+public:
+    TestWebServer()
+    {
+        m_server = MUST(Core::TCPServer::try_create());
+        MUST(m_server->listen(IPv4Address { 127, 0, 0, 1 }, 0));
+        m_server->on_ready_to_accept = [this] {
+            auto connection = MUST(m_server->accept());
+            constexpr auto body = "<!DOCTYPE html><title>web page</title>"sv;
+            auto response = ByteString::formatted("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.length(), body);
+            MUST(connection->write_until_depleted(response.bytes()));
+            m_connections.append(move(connection));
+        };
+    }
+
+    URL::URL url() const { return URL::Parser::basic_parse(ByteString::formatted("http://127.0.0.1:{}/", *m_server->local_port())).release_value(); }
+
+private:
+    RefPtr<Core::TCPServer> m_server;
+    Vector<NonnullOwnPtr<Core::TCPSocket>> m_connections;
+};
+
+ErrorOr<void> write_file(ByteString const& path, StringView contents)
+{
+    auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
+    TRY(file->write_until_depleted(contents.bytes()));
+    return {};
+}
+
+}
+
+// The document of a navigation to a page of an extension is read by the UI process, for the process creating it. So the
+// process of the page the navigation replaces, which can host web content, may read no more of the extension's files
+// while the page loads than at any other time: only those the extension makes accessible to it. The user may open any
+// page of the extension, and a web page only those it makes accessible.
+TEST_CASE(extension_pages_are_read_for_the_navigations_that_load_them)
+{
+    Test::HeadlessTestEnvironment environment { "TestExtensionNavigations"sv };
+
+    auto extension_directory = LexicalPath::join(environment.directory(), "navigated-ext"sv).string();
+    TRY_OR_FAIL(Core::Directory::create(extension_directory, Core::Directory::CreateDirectories::Yes));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "manifest.json"sv).string(), R"({
+        "manifest_version": 3, "name": "Navigated", "version": "1",
+        "web_accessible_resources": [{"resources": ["shared.html"], "matches": ["<all_urls>"]}]
+    })"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "page.html"sv).string(), "<!DOCTYPE html><title>private page</title>"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "shared.html"sv).string(), "<!DOCTYPE html><title>shared page</title>"sv));
+
+    // NB: A profile of the test's own keeps the user's extensions out.
+    auto profile_path = ByteString::formatted("--profile-path={}", LexicalPath::join(environment.directory(), "profile"sv).string());
+    auto load_extension = ByteString::formatted("--load-extension={}", extension_directory);
+    StringView arguments[] = { profile_path.view(), load_extension.view() };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>(arguments));
+    VERIFY(app->extensions().size() == 1);
+    auto extension_id = app->extensions().first().id;
+    auto page_url = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/page.html", extension_id))).release_value();
+    auto shared_url = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/shared.html", extension_id))).release_value();
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto view = WebView::HeadlessWebView::create(TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string())), { 800, 600 });
+
+    Optional<URL::URL> loaded_url;
+    Utf16String title;
+    view->on_load_finish = [&](auto const& url) { loaded_url = url; };
+    view->on_title_change = [&](auto const& new_title) { title = new_title; };
+    auto wait_for_load_of = [&](URL::URL const& url) {
+        Core::EventLoop::current().spin_until([&] { return loaded_url == url; });
+    };
+    auto load = [&](URL::URL const& url) {
+        loaded_url = {};
+        view->load_from_browser_ui(url);
+        wait_for_load_of(url);
+    };
+
+    TestWebServer server;
+    auto web_page_url = server.url();
+    load(web_page_url);
+    NonnullRefPtr<WebView::WebContentPage> web_page = view->page();
+    VERIFY(!web_page->client().may_speak_for_extension(extension_id));
+
+    // While the browser loads the extension's page, the web page's process may not read it.
+    loaded_url = {};
+    view->load_from_browser_ui(page_url);
+    if (!app->open_extension_file_for_page(*web_page, page_url, {}).is_error())
+        FAIL("The process of a web page read the extension's page that the browser was loading");
+    wait_for_load_of(page_url);
+    Core::EventLoop::current().spin_until([&] { return title == "private page"sv; });
+
+    // A web page that navigates to the page gets an error document, but one the extension makes accessible loads.
+    load(web_page_url);
+    title = {};
+    loaded_url = {};
+    view->run_javascript(MUST(String::formatted("location.href = '{}';", page_url)));
+    wait_for_load_of(page_url);
+    if (title == "private page"sv)
+        FAIL("A web page navigated to a page the extension does not make accessible to it, and got its content");
+
+    load(web_page_url);
+    loaded_url = {};
+    view->run_javascript(MUST(String::formatted("location.href = '{}';", shared_url)));
+    wait_for_load_of(shared_url);
+    Core::EventLoop::current().spin_until([&] { return title == "shared page"sv; });
+}
