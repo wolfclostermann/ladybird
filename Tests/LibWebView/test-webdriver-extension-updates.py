@@ -193,7 +193,9 @@ def check_installing(session, store, owner_key, other_key, extension_id, work):
     install_from_store(session, f"https://chromewebstore.google.com/detail/updatable/{extension_id}?hl=en")
     wait_for_version(session, extension_id, "1.0")
     installed_by(session, extension_id, {"reason": "install", "previousVersion": None})
-    print("PASS: Add from Web Store… installs the extension a link names")
+    assert version_shown(session, extension_id) == "1.0"
+    assert "From the Chrome Web Store" in row_text(session, extension_id), row_text(session, extension_id)
+    print("PASS: Add from Web Store… installs the extension a link names, which about:extensions says it came from")
 
 
 def check_updates_while_idle(session, store, owner_key, extension_id, work):
@@ -305,6 +307,7 @@ def check_impostors(webdriver_binary, store, owner_key, other_key, extension_id)
             install_failure(session, "already installed from elsewhere")
             assert not packed_folder(work, extension_id).exists()
             assert "Impostor" in row_text(session, extension_id)
+            assert "Loaded from a folder on the command line" in row_text(session, extension_id), row_text(session, extension_id)
             print("PASS: the Web Store's extension does not replace a folder that holds its ID")
 
             # Nor may a folder that --load-extension names change the ID it holds, when it is loaded again.

@@ -155,6 +155,9 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
     serialized.set("version"sv, extension.version);
     serialized.set("description"sv, extension_display_text(manifest.get_string("description"sv).value_or({}), maximum_extension_description_length));
     serialized.set("directory"sv, String::from_utf8_with_replacement_character(extension.directory));
+    // Where it came from, which tells the user who put its files where they are, and who updates them.
+    serialized.set("location"sv, extension_location_name(extension.location));
+    serialized.set("source"sv, describe_extension_location(extension.location));
     serialized.set("fromCommandLine"sv, Application::the().is_extension_folder_from_command_line(extension.directory));
     serialized.set("packed"sv, Application::the().is_unpacked_extension_package(extension.directory));
     serialized.set("manifestVersion"sv, manifest.get_integer<i64>("manifest_version"sv).value_or(0));

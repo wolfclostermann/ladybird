@@ -101,6 +101,11 @@
                 display: none;
             }
 
+            .extension-source {
+                color: var(--secondary-text-color);
+                font-size: 0.9em;
+            }
+
             details {
                 grid-column: 2 / span 2;
                 margin-top: 4px;
@@ -675,7 +680,8 @@
                     renderIcon(extension),
                     name,
                     actions,
-                    element("div", "extension-description", extension.description)
+                    element("div", "extension-description", extension.description),
+                    element("div", "extension-source", extension.source)
                 );
                 for (const warning of extension.warnings ?? []) row.append(element("div", "extension-warning", warning));
                 if (extension.update) row.append(renderUpdate(extension));
