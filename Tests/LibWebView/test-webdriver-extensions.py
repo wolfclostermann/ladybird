@@ -327,6 +327,8 @@ def check_extension_page_csp(session, web_page, csp_id, log):
     sandboxed = session.wait_for("return window.sandboxedScriptRan ? window.sandboxed : null", lambda value: value is not None, "the sandboxed page")
     assert sandboxed["inlineRan"] and sandboxed["origin"] == "null", sandboxed
     print("PASS: extension pages are served with the extension's Content Security Policy, and sandboxed pages are sandboxed")
+    assert sandboxed["runtime"] == "undefined", f"A sandboxed page got the extension's APIs: {sandboxed}"
+    print("PASS: a sandboxed page of an extension gets none of its APIs")
 
 
 def check_manifest_csp_allowing_wasm(session, csp_id):
