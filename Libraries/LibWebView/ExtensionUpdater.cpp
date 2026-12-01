@@ -175,18 +175,6 @@ int compare_extension_versions(StringView a, StringView b)
     return 0;
 }
 
-// The permissions that Chromium warns of, so that an update that adds only others installs without asking.
-// https://developer.chrome.com/docs/extensions/reference/permissions-list
-static bool permission_has_warning(StringView permission)
-{
-    return permission.is_one_of(
-        "bookmarks"sv, "clipboardRead"sv, "clipboardWrite"sv, "contentSettings"sv, "debugger"sv,
-        "declarativeNetRequest"sv, "declarativeNetRequestWithHostAccess"sv, "desktopCapture"sv, "downloads"sv,
-        "geolocation"sv, "history"sv, "management"sv, "nativeMessaging"sv, "notifications"sv, "pageCapture"sv,
-        "privacy"sv, "proxy"sv, "readingList"sv, "sessions"sv, "system.storage"sv, "tabCapture"sv, "tabGroups"sv,
-        "tabs"sv, "topSites"sv, "ttsEngine"sv, "webNavigation"sv, "webAuthenticationProxy"sv);
-}
-
 static Vector<String> host_patterns_of(LoadedExtension const& extension, bool include_granted)
 {
     auto patterns = required_permissions_of(extension).origins;
@@ -213,7 +201,8 @@ ExtensionPermissions permissions_added_by_update(LoadedExtension const& installe
 
     ExtensionPermissions added;
     for (auto const& permission : required_permissions_of(update).permissions) {
-        if (permission_has_warning(permission) && !held_permissions.contains_slow(permission) && !added.permissions.contains_slow(permission))
+        // NB: An update that adds only permissions Chromium doesn't warn of installs without asking.
+        if (describe_extension_permission(permission).has_value() && !held_permissions.contains_slow(permission) && !added.permissions.contains_slow(permission))
             added.permissions.append(permission);
     }
     for (auto const& origin : host_patterns_of(update, false)) {

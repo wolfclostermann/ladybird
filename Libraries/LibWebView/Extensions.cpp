@@ -12,6 +12,8 @@
 #include <LibCore/StandardPaths.h>
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
+#include <LibUnicode/CharacterTypes.h>
+#include <LibUnicode/Segmenter.h>
 #include <LibURL/Origin.h>
 #include <LibURL/Parser.h>
 #include <LibURL/URL.h>
@@ -564,25 +566,55 @@ ExtensionPermissions optional_permissions_of(LoadedExtension const& extension)
 
 // What the user is told an extension asks for, much as Chromium words its warnings.
 // https://developer.chrome.com/docs/extensions/reference/permissions-list
-String describe_extension_permission(StringView permission)
+Optional<String> describe_extension_permission(StringView permission)
 {
-    if (permission == "history"sv)
-        return "Read and change your browsing history"_string;
     if (permission == "bookmarks"sv)
         return "Read and change your bookmarks"_string;
-    if (permission == "tabs"sv)
-        return "Read your browsing history"_string;
-    if (permission == "sessions"sv)
-        return "Read your recently closed tabs"_string;
-    if (permission == "webNavigation"sv)
-        return "Read your browsing history"_string;
-    if (permission == "notifications"sv)
-        return "Display notifications"_string;
     if (permission == "clipboardRead"sv)
         return "Read data you copy and paste"_string;
     if (permission == "clipboardWrite"sv)
         return "Modify data you copy and paste"_string;
-    return MUST(String::formatted("Use \"{}\"", permission));
+    if (permission == "contentSettings"sv)
+        return "Change your settings that control websites' access to features such as cookies, JavaScript, geolocation, microphone and camera"_string;
+    if (permission == "debugger"sv)
+        return "Access the page debugger backend"_string;
+    if (permission == "declarativeNetRequest"sv)
+        return "Block content on any page"_string;
+    if (permission == "declarativeNetRequestWithHostAccess"sv)
+        return "Block content on the pages it may access"_string;
+    if (permission == "desktopCapture"sv)
+        return "Capture content of your screen"_string;
+    if (permission == "downloads"sv)
+        return "Manage your downloads"_string;
+    if (permission == "geolocation"sv)
+        return "Detect your physical location"_string;
+    if (permission == "history"sv)
+        return "Read and change your browsing history"_string;
+    if (permission == "management"sv)
+        return "Manage your apps, extensions, and themes"_string;
+    if (permission == "nativeMessaging"sv)
+        return "Communicate with cooperating native applications"_string;
+    if (permission == "notifications"sv)
+        return "Display notifications"_string;
+    if (permission.is_one_of("pageCapture"sv, "proxy"sv, "tabCapture"sv, "webAuthenticationProxy"sv))
+        return "Read and change all your data on all websites"_string;
+    if (permission == "privacy"sv)
+        return "Change your privacy-related settings"_string;
+    if (permission == "readingList"sv)
+        return "Read and change entries in the reading list"_string;
+    if (permission == "sessions"sv)
+        return "Read your recently closed tabs"_string;
+    if (permission == "system.storage"sv)
+        return "Identify and eject storage devices"_string;
+    if (permission == "tabGroups"sv)
+        return "View and manage your tab groups"_string;
+    if (permission == "tabs"sv || permission == "webNavigation"sv)
+        return "Read your browsing history"_string;
+    if (permission == "topSites"sv)
+        return "Read a list of your most frequently visited websites"_string;
+    if (permission == "ttsEngine"sv)
+        return "Read all text spoken using synthesized speech"_string;
+    return {};
 }
 
 String describe_extension_origin(StringView origin)
@@ -594,8 +626,71 @@ String describe_extension_origin(StringView origin)
         host = host.substring_view(*separator + 3);
     host = host.substring_view(0, host.find('/').value_or(host.length()));
     if (host.starts_with("*."sv))
-        return MUST(String::formatted("Read and change your data on all {} sites", host.substring_view(2)));
-    return MUST(String::formatted("Read and change your data on {}", host));
+        return MUST(String::formatted("Read and change your data on all {} sites", extension_display_text(host.substring_view(2), maximum_extension_title_length)));
+    return MUST(String::formatted("Read and change your data on {}", extension_display_text(host, maximum_extension_title_length)));
+}
+
+static bool is_shown_as_space(u32 code_point)
+{
+    // NB: Line and paragraph separators and the other ASCII whitespace would break the line the text is shown on.
+    return code_point == '\t' || code_point == '\n' || code_point == '\v' || code_point == '\f' || code_point == '\r'
+        || code_point == 0x2028 || code_point == 0x2029 || Unicode::code_point_has_space_separator_general_category(code_point);
+}
+
+static bool is_left_out_of_display_text(u32 code_point)
+{
+    if (Unicode::code_point_has_control_general_category(code_point))
+        return true;
+
+    // The embeddings, overrides and isolates of the bidirectional algorithm, which would turn the text around them.
+    if ((code_point >= 0x202A && code_point <= 0x202E) || (code_point >= 0x2066 && code_point <= 0x2069))
+        return true;
+
+    // Other invisible formatting characters, but the joiners that emoji and some scripts need, and the marks that set
+    // the direction of right-to-left text only where they are.
+    static auto format = Unicode::general_category_from_string("Cf"sv);
+    if (format.has_value() && Unicode::code_point_has_general_category(code_point, *format))
+        return !(code_point == 0x200C || code_point == 0x200D || code_point == 0x200E || code_point == 0x200F);
+
+    return false;
+}
+
+String extension_display_text(StringView text, size_t maximum_length, StringView fallback)
+{
+    StringBuilder builder;
+    bool space_before_next = false;
+    for (auto code_point : Utf8View { text }) {
+        if (is_shown_as_space(code_point)) {
+            space_before_next = !builder.is_empty();
+            continue;
+        }
+        if (is_left_out_of_display_text(code_point))
+            continue;
+        if (space_before_next)
+            builder.append(' ');
+        space_before_next = false;
+        builder.append_code_point(code_point);
+    }
+    if (builder.is_empty())
+        return fallback.is_empty() ? String {} : extension_display_text(fallback, maximum_length);
+
+    auto cleaned = builder.to_string_without_validation();
+    size_t graphemes = 0;
+    size_t end_of_last_kept = 0;
+    bool is_cut_short = false;
+    Unicode::Segmenter::create(Unicode::SegmenterGranularity::Grapheme)->for_each_boundary(cleaned, [&](size_t boundary) {
+        if (boundary == 0)
+            return IterationDecision::Continue;
+        if (++graphemes > maximum_length) {
+            is_cut_short = true;
+            return IterationDecision::Break;
+        }
+        end_of_last_kept = boundary;
+        return IterationDecision::Continue;
+    });
+    if (!is_cut_short)
+        return cleaned;
+    return MUST(String::formatted("{}…", cleaned.bytes_as_string_view().substring_view(0, end_of_last_kept).trim_whitespace(TrimMode::Right)));
 }
 
 bool extension_has_host_access(LoadedExtension const& extension, URL::URL const& url, HostAccess access)

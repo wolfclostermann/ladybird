@@ -134,7 +134,7 @@ static JsonArray serialize_commands(LoadedExtension const& extension, Vector<Ass
         if (command.description.is_empty() && is_execute_action_command(command.name))
             serialized.set("description"sv, "Activate the extension"sv);
         else
-            serialized.set("description"sv, command.description.is_empty() ? command.name : command.description);
+            serialized.set("description"sv, extension_display_text(command.description, maximum_extension_title_length, command.name));
         for (auto const& assignment : assigned) {
             if (assignment.extension_id == extension.id && assignment.command == command.name)
                 serialized.set("shortcut"sv, display_shortcut_text(assignment.shortcut, platform));
@@ -144,6 +144,7 @@ static JsonArray serialize_commands(LoadedExtension const& extension, Vector<Ass
     return commands;
 }
 
+// NB: This is what the page shows of an extension, so the text the extension gave is cleaned here.
 static JsonObject serialize_extension(LoadedExtension const& extension, bool enabled, Vector<AssignedExtensionShortcut> const& assigned)
 {
     auto const& manifest = extension.manifest;
@@ -151,9 +152,9 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
     JsonObject serialized;
     serialized.set("id"sv, extension.id);
     serialized.set("enabled"sv, enabled);
-    serialized.set("name"sv, extension.name);
+    serialized.set("name"sv, extension_display_text(extension.name, maximum_extension_name_length, extension.id));
     serialized.set("version"sv, extension.version);
-    serialized.set("description"sv, manifest.get_string("description"sv).value_or({}));
+    serialized.set("description"sv, extension_display_text(manifest.get_string("description"sv).value_or({}), maximum_extension_description_length));
     serialized.set("directory"sv, String::from_utf8_with_replacement_character(extension.directory));
     serialized.set("fromCommandLine"sv, Application::the().is_extension_folder_from_command_line(extension.directory));
     serialized.set("packed"sv, Application::the().is_unpacked_extension_package(extension.directory));
@@ -163,12 +164,16 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
 
     // Manifest V2 lists the hosts it may access among its permissions; Manifest V3 has a key of their own for them.
     JsonArray permissions;
-    JsonArray host_permissions = strings_of(manifest, "host_permissions"sv);
+    JsonArray host_permissions;
+    auto display = [](JsonValue const& permission) { return extension_display_text(permission.as_string(), maximum_extension_title_length); };
+    strings_of(manifest, "host_permissions"sv).for_each([&](JsonValue const& permission) {
+        host_permissions.must_append(display(permission));
+    });
     strings_of(manifest, "permissions"sv).for_each([&](JsonValue const& permission) {
         if (is_match_pattern(permission.as_string()))
-            host_permissions.must_append(permission);
+            host_permissions.must_append(display(permission));
         else
-            permissions.must_append(permission);
+            permissions.must_append(display(permission));
     });
     serialized.set("permissions"sv, move(permissions));
     serialized.set("hostPermissions"sv, move(host_permissions));
@@ -179,13 +184,15 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         JsonObject item;
         item.set("kind"sv, kind);
         item.set("value"sv, value);
+        item.set("displayValue"sv, extension_display_text(value, maximum_extension_title_length));
         item.set("description"sv, move(description));
         granted.must_append(move(item));
     };
     for (auto const& origin : extension.granted_origins)
         add_granted("origin"sv, origin, describe_extension_origin(origin));
+    // NB: A permission the browser doesn't warn of is shown by its name.
     for (auto const& permission : extension.granted_permissions)
-        add_granted("permission"sv, permission, describe_extension_permission(permission));
+        add_granted("permission"sv, permission, describe_extension_permission(permission).value_or_lazy_evaluated([&] { return extension_display_text(permission, maximum_extension_title_length); }));
     serialized.set("grantedPermissions"sv, move(granted));
 
     Vector<String> content_script_matches;
@@ -193,8 +200,9 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         if (!content_script.is_object())
             return;
         strings_of(content_script.as_object(), "matches"sv).for_each([&](JsonValue const& match) {
-            if (!content_script_matches.contains_slow(match.as_string()))
-                content_script_matches.append(match.as_string());
+            auto display_match = extension_display_text(match.as_string(), maximum_extension_title_length);
+            if (!content_script_matches.contains_slow(display_match))
+                content_script_matches.append(move(display_match));
         });
     });
     JsonArray serialized_content_script_matches;
@@ -218,8 +226,10 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         update.set("version"sv, pending->version);
         update.set("waitsUntilIdle"sv, pending->waits_until_idle);
         JsonArray added;
-        for (auto const& permission : pending->added_permissions.permissions)
-            added.must_append(describe_extension_permission(permission));
+        for (auto const& permission : pending->added_permissions.permissions) {
+            if (auto description = describe_extension_permission(permission); description.has_value())
+                added.must_append(description.release_value());
+        }
         for (auto const& origin : pending->added_permissions.origins)
             added.must_append(describe_extension_origin(origin));
         update.set("addedPermissions"sv, move(added));

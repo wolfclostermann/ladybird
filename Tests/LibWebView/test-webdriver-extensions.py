@@ -376,6 +376,25 @@ def check_try_again(session, broken, good_manifest):
     print("PASS: Try Again loads a folder once it is fixed")
 
 
+# An extension names itself with whatever text it likes. The browser shows that text cleaned: with tags as they are,
+# without the characters that would turn the text around them or break its lines, and cut short.
+DISPLAY_TEXT_NAME = "<img src=x><b>Bitwarden</b>\u202egnp.exe" + "x" * 100
+
+
+def check_display_text(session):
+    session.go("about:extensions")
+    name, description = session.wait_for(
+        "const row = document.querySelector('.extension');"
+        "return row && [row.querySelector('.extension-name').firstChild.textContent,"
+        " row.querySelector('.extension-description').textContent]",
+        lambda value: value is not None,
+        "the extension on about:extensions",
+    )
+    assert name == "<img src=x><b>Bitwarden</b>gnp.exe" + "x" * 41 + "\u2026", repr(name)
+    assert description == "First line second", repr(description)
+    print("PASS: about:extensions shows an extension's name and description cleaned and cut short")
+
+
 def extensions_state(work):
     (path,) = [path for path in (work / "profile").rglob("extensions.json") if path.parent.name == "Extensions"]
     return path
@@ -1106,6 +1125,18 @@ def main():
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=0") as session:
                 check_idle_timeout_zero(session, extension_ids(session, 1)["idle"])
+
+            display = work / "display-ext"
+            shutil.copytree(EXTENSIONS / "nothing-ext", display)
+            manifest = {
+                "manifest_version": 3,
+                "name": DISPLAY_TEXT_NAME,
+                "version": "1",
+                "description": "First\nline\u0007 \u202esecond",
+            }
+            (display / "manifest.json").write_text(json.dumps(manifest))
+            with browser(webdriver_binary, work, ("display-ext",)) as session:
+                check_display_text(session)
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"

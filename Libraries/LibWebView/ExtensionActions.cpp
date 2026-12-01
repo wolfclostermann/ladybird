@@ -314,17 +314,18 @@ void ExtensionActions::view_will_be_destroyed(u64 view_id)
         did_change();
 }
 
+// NB: This is what the browser's UI shows of a button, so the text is cleaned here. The extension gets back what it set.
 static JsonObject properties_to_json(auto const& properties)
 {
     JsonObject object;
     if (properties.title.has_value())
-        object.set("title"sv, *properties.title);
+        object.set("title"sv, extension_display_text(*properties.title, maximum_extension_title_length));
     if (properties.icon_png.has_value()) {
         if (auto encoded = encode_base64(properties.icon_png->bytes()); !encoded.is_error())
             object.set("icon"sv, encoded.release_value());
     }
     if (properties.badge_text.has_value())
-        object.set("badgeText"sv, *properties.badge_text);
+        object.set("badgeText"sv, extension_display_text(*properties.badge_text, maximum_extension_badge_text_length));
     if (properties.badge_background_color.has_value())
         object.set("badgeBackgroundColor"sv, color_to_json(*properties.badge_background_color));
     if (properties.badge_text_color.has_value())
@@ -364,7 +365,7 @@ String ExtensionActions::serialized(ReadonlySpan<LoadedExtension> extensions, Re
 
         JsonObject button;
         button.set("extensionId"sv, extension.id);
-        button.set("name"sv, extension.name);
+        button.set("name"sv, extension_display_text(extension.name, maximum_extension_name_length, extension.id));
         button.set("hasOptionsPage"sv, options_page_path(extension).has_value());
         button.set("pinned"sv, i < pinned_count);
         button.set("defaults"sv, properties_to_json(state.defaults));

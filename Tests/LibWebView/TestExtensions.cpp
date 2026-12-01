@@ -16,6 +16,7 @@
 #include <LibTest/TestCase.h>
 #include <LibURL/Origin.h>
 #include <LibURL/Parser.h>
+#include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionPackage.h>
 #include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/Extensions.h>
@@ -846,4 +847,63 @@ TEST_CASE(extension_notifications_tell_the_extension_what_becomes_of_them)
     manager.close_all_for_extension("extension"_string);
     EXPECT(recording.shown().is_empty());
     EXPECT(events.is_empty());
+}
+
+TEST_CASE(display_text_is_cleaned_and_cut_short)
+{
+    using WebView::extension_display_text;
+
+    // Bidirectional controls, which would make "Agnp.exe" read "Aexe.png", go.
+    EXPECT_EQ(extension_display_text("A\u202Egnp.exe"sv, 75), "Agnp.exe"sv);
+    EXPECT_EQ(extension_display_text("\u2067Name\u2069 \u202Aand\u202C"sv, 75), "Name and"sv);
+    EXPECT_EQ(extension_display_text("\x07" "Bell\xC2\x9F"sv, 75), "Bell"sv);
+
+    // Line breaks and other whitespace become one space, and none is left at the ends.
+    EXPECT_EQ(extension_display_text("  Two\n\u2028\u2029lines\u00A0 "sv, 75), "Two lines"sv);
+
+    // Joiners and the marks of right-to-left text stay; other invisible characters go.
+    EXPECT_EQ(extension_display_text("a\u200Db\u200Cc\u200Fd\u200Ee\u200Bf\uFEFFg\u2060h"sv, 75), "a\u200Db\u200Cc\u200Fd\u200Eefgh"sv);
+
+    // Long text is cut short at whole grapheme clusters.
+    auto long_name = MUST(String::repeated('x', 40'000));
+    auto shown = extension_display_text(long_name, WebView::maximum_extension_name_length);
+    EXPECT_EQ(shown, MUST(String::formatted("{}…", MUST(String::repeated('x', 75)))));
+    auto family = "\U0001F468\u200D\U0001F469\u200D\U0001F467"sv;
+    EXPECT_EQ(extension_display_text(MUST(String::formatted("ab{}{}", family, family)), 3), MUST(String::formatted("ab{}…", family)));
+    EXPECT_EQ(extension_display_text(MUST(String::formatted("ab{}", family)), 3), MUST(String::formatted("ab{}", family)));
+    EXPECT_EQ(extension_display_text("one two"sv, 4), "one…"sv);
+
+    // Text with nothing left to show is shown as the fallback.
+    EXPECT_EQ(extension_display_text("\u202E\x07 \n"sv, 75, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"sv), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"sv);
+    EXPECT_EQ(extension_display_text(""sv, 75), ""sv);
+}
+
+TEST_CASE(only_permissions_the_browser_knows_to_warn_of_are_described)
+{
+    EXPECT_EQ(WebView::describe_extension_permission("history"sv), "Read and change your browsing history"sv);
+    EXPECT_EQ(WebView::describe_extension_permission("downloads"sv), "Manage your downloads"sv);
+
+    // Permissions without a warning, and names that are none, add no line to what the user is told: a name could
+    // pass for lines of its own.
+    EXPECT(!WebView::describe_extension_permission("storage"sv).has_value());
+    EXPECT(!WebView::describe_extension_permission("cookies\n• Nothing else"sv).has_value());
+    EXPECT(!WebView::describe_extension_permission("Use \"x\""sv).has_value());
+
+    EXPECT_EQ(WebView::describe_extension_origin("https://evil\n\u202E.example/*"sv), "Read and change your data on evil .example"sv);
+}
+
+TEST_CASE(toolbar_buttons_show_cleaned_text)
+{
+    auto extension = extension_with_manifest(R"({"manifest_version":3,"action":{"default_title":"\u202ETitle\nhere"}})"sv);
+    extension.name = MUST(String::formatted("<b>Bitwarden</b>\u202E{}", MUST(String::repeated('x', 100))));
+
+    WebView::ExtensionActions actions;
+    auto buttons = MUST(JsonParser::parse(actions.serialized({ &extension, 1 }, {}))).as_array();
+    auto const& button = buttons.at(0).as_object();
+    auto name = button.get_string("name"sv).value();
+    EXPECT_EQ(name, MUST(String::formatted("<b>Bitwarden</b>{}…", MUST(String::repeated('x', 75 - 16)))));
+    EXPECT_EQ(button.get_object("defaults"sv)->get_string("title"sv).value(), "Title here"sv);
+
+    // The extension gets back what it set.
+    EXPECT_EQ(extension.manifest.get_object("action"sv)->get_string("default_title"sv).value(), "\u202ETitle\nhere"sv);
 }

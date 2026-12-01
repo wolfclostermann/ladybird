@@ -8,6 +8,7 @@
 #include <AK/Utf8View.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebView/ExtensionContextMenus.h>
+#include <LibWebView/Extensions.h>
 
 namespace WebView {
 
@@ -275,7 +276,7 @@ void ExtensionContextMenus::append_items(Vector<ExtensionContextMenuItem>& shown
         shown.append({
             .extension_id = extension_id,
             .item_id = item.key,
-            .title = title_for(item.title, target.selection_text),
+            .title = extension_display_text(title_for(item.title, target.selection_text), maximum_extension_title_length),
             .type = item.type,
             .checked = item.checked,
             .enabled = item.enabled,
@@ -301,7 +302,7 @@ Vector<ExtensionContextMenuItem> ExtensionContextMenus::items_for(String const& 
     if (top_level_count > 1) {
         for (auto& item : shown)
             ++item.depth;
-        shown.prepend({ .extension_id = extension_id, .item_id = {}, .title = extension_name, .type = "normal"_string, .checked = false, .enabled = true, .depth = 0 });
+        shown.prepend({ .extension_id = extension_id, .item_id = {}, .title = extension_display_text(extension_name, maximum_extension_name_length, extension_id), .type = "normal"_string, .checked = false, .enabled = true, .depth = 0 });
     }
     return shown;
 }

@@ -137,8 +137,23 @@ WEBVIEW_API ExtensionPermissions required_permissions_of(LoadedExtension const&)
 // What it may ask the user for later, with permissions.request.
 WEBVIEW_API ExtensionPermissions optional_permissions_of(LoadedExtension const&);
 // What the user is told a permission or host permission gives an extension, much as Chromium words its warnings.
-WEBVIEW_API String describe_extension_permission(StringView permission);
+// Like Chromium, the browser warns of only some permissions, and says nothing of others or of names it doesn't know.
+WEBVIEW_API Optional<String> describe_extension_permission(StringView permission);
 WEBVIEW_API String describe_extension_origin(StringView origin);
+
+// How long the text extensions give, which the browser shows, may be, in grapheme clusters. Names are as long as
+// Chromium's Web Store and Firefox let them be.
+static constexpr size_t maximum_extension_name_length = 75;
+static constexpr size_t maximum_extension_description_length = 132;
+static constexpr size_t maximum_extension_title_length = 256;
+static constexpr size_t maximum_extension_badge_text_length = 4;
+
+// Text an extension or a page gave, made fit for the browser to show: without control characters, line breaks and
+// characters that change the direction of the text around them, with its runs of whitespace made one space, and cut
+// short at a number of grapheme clusters. Text that ends up empty is shown as the fallback.
+// NB: The text an extension set is kept as it is, and given back to it so. Only what the browser shows of it is
+//     cleaned, where LibWebView hands it to the browser's UI.
+WEBVIEW_API String extension_display_text(StringView, size_t maximum_length, StringView fallback = {});
 
 // Whether a held match pattern covers one an extension asks about: the same pattern, one for every URL, or one that
 // matches every URL the other pattern names.

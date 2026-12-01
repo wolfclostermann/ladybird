@@ -3937,11 +3937,14 @@ void ExtensionHost::permissions_call(LoadedExtension const& extension, StringVie
         };
         for (auto const& origin : new_origins)
             describe(describe_extension_origin(origin));
-        for (auto const& permission : new_permissions)
-            describe(describe_extension_permission(permission));
+        // NB: Like Chromium, the user is told only of the permissions it warns of.
+        for (auto const& permission : new_permissions) {
+            if (auto description = describe_extension_permission(permission); description.has_value())
+                describe(description.release_value());
+        }
 
         // NB: The extension may be turned off or removed while the user decides, so it is looked up again.
-        Application::the().ask_user_to_grant_extension_permissions(extension.name, descriptions)->when_resolved([this, extension_id = extension.id, new_permissions, new_origins, complete = move(complete)](bool granted) mutable {
+        Application::the().ask_user_to_grant_extension_permissions(extension_display_text(extension.name, maximum_extension_name_length, extension.id), descriptions)->when_resolved([this, extension_id = extension.id, new_permissions, new_origins, complete = move(complete)](bool granted) mutable {
             auto const* extension = Application::the().extension_with_id(extension_id);
             if (!extension) {
                 complete(error("The extension was turned off"_string));
