@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        globalThis.pageVariable = "page";
+        document.body.pageExpando = "page";
+        const evaluate = (worldId, source) => internals.evaluateInIsolatedWorld(worldId, source);
+
+        // The world has a global object of its own, but shares the DOM with the page.
+        println(`page variable seen in world 1: ${evaluate(1, "typeof pageVariable")}`);
+        println(`page expando seen in world 1: ${evaluate(1, "typeof document.body.pageExpando")}`);
+        println(`world 1 sees the page's body: ${evaluate(1, "document.body instanceof HTMLBodyElement && document.body === document.querySelector('body')")}`);
+        evaluate(1, "document.body.dataset.fromWorld = 'one'");
+        println(`page sees the world's DOM change: ${document.body.dataset.fromWorld}`);
+
+        // Each ID is one world, kept for later calls.
+        evaluate(1, "globalThis.worldVariable = 'one'");
+        evaluate(2, "globalThis.worldVariable = 'two'");
+        println(`world 1 variable: ${evaluate(1, "worldVariable")}`);
+        println(`world 2 variable: ${evaluate(2, "worldVariable")}`);
+        println(`world variable seen by the page: ${typeof worldVariable}`);
+
+        // Results are strings made in the world; a script that does not parse says so.
+        println(`object result: ${evaluate(1, "({ toString() { return 'made in world 1'; } })")}`);
+        println(`syntax error: ${evaluate(1, "{").startsWith("Exception: SyntaxError")}`);
+    });
+</script>

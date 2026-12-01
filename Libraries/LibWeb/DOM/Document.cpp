@@ -1019,6 +1019,8 @@ void Document::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_style_sheets);
     for (auto const& it : m_extension_contexts)
         visitor.visit(it.value);
+    for (auto const& it : m_isolated_worlds_for_testing)
+        visitor.visit(it.value);
     visitor.visit(m_hovered_node);
     visitor.visit(m_inspected_node);
     visitor.visit(m_highlighted_node);
@@ -6497,6 +6499,9 @@ void Document::destroy()
             world.detach();
     }
     m_extension_contexts.clear();
+    for (auto const& it : m_isolated_worlds_for_testing)
+        Bindings::host_defined_wrapper_world(*it.value).detach();
+    m_isolated_worlds_for_testing.clear();
 
     // AD-HOC: Notify document observers that this document became inactive.
     //         This handles iframe-removal destruction, which doesn't otherwise go through

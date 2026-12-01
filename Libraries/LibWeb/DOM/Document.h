@@ -1892,6 +1892,14 @@ public:
         return nullptr;
     }
     void set_extension_context(String const& extension_id, GC::Ref<Extensions::ExtensionContext>);
+    // The isolated worlds that internals.evaluateInIsolatedWorld() made in this document, by the IDs its tests give them.
+    GC::Ptr<JS::Realm> isolated_world_for_testing(u32 world_id) const
+    {
+        if (auto realm = m_isolated_worlds_for_testing.get(world_id); realm.has_value())
+            return *realm;
+        return nullptr;
+    }
+    void set_isolated_world_for_testing(u32 world_id, GC::Ref<JS::Realm> realm) { m_isolated_worlds_for_testing.set(world_id, realm); }
     bool extension_content_scripts_have_run(Extensions::RunAt run_at) const { return m_extension_content_scripts_run & (1u << to_underlying(run_at)); }
     void set_extension_content_scripts_have_run(Extensions::RunAt run_at) { m_extension_content_scripts_run |= (1u << to_underlying(run_at)); }
     void invalidate_content_blocker_style_sheet();
@@ -2567,6 +2575,7 @@ private:
     Optional<Utf16String> m_extension_style_sheet;
     Vector<Utf16String> m_injected_extension_css;
     HashMap<String, GC::Ref<Extensions::ExtensionContext>> m_extension_contexts;
+    HashMap<u32, GC::Ref<JS::Realm>> m_isolated_worlds_for_testing;
     u8 m_extension_content_scripts_run { 0 };
 
     Optional<AK::UnixDateTime> m_last_modified;
