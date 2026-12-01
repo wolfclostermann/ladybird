@@ -97,6 +97,10 @@ struct ContentScriptDeclaration {
 // is not one of the extension's files fails it.
 WEBVIEW_API ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension const&, ContentScriptDeclaration const&);
 
+// Whether a manifest's version is one Chromium takes: one to four integers from 0 to 65535, separated by dots, none of
+// them but 0 itself starting with a 0. https://developer.chrome.com/docs/extensions/reference/manifest/version
+WEBVIEW_API bool is_valid_extension_version(StringView);
+
 // Loads the extension in a directory. Its ID is id_without_key, if given, when the manifest has no "key".
 WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {}, ExtensionLocation = ExtensionLocation::Unpacked);
 

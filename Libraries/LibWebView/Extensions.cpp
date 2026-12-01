@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AllOf.h>
 #include <AK/Base64.h>
+#include <AK/CharacterTypes.h>
 #include <AK/JsonParser.h>
 #include <AK/LexicalPath.h>
 #include <AK/StringBuilder.h>
@@ -213,6 +215,20 @@ ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension const& extens
     return serialized;
 }
 
+bool is_valid_extension_version(StringView version)
+{
+    auto parts = version.split_view('.', SplitBehavior::KeepEmpty);
+    if (parts.is_empty() || parts.size() > 4)
+        return false;
+    return all_of(parts, [](StringView part) {
+        if (part.is_empty() || part.length() > 5 || !all_of(part, is_ascii_digit))
+            return false;
+        if (part.length() > 1 && part[0] == '0')
+            return false;
+        return part.to_number<u32>().value() <= 65535;
+    });
+}
+
 ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key, ExtensionLocation location)
 {
     LoadedExtension extension;
@@ -230,9 +246,17 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
     if (!manifest_version.has_value() || (*manifest_version != 2 && *manifest_version != 3))
         return Error::from_string_literal("manifest.json has no supported manifest_version");
 
+    // NB: The version decides which of two packages is the newer, which a version that is not one would leave to chance.
+    auto version = manifest.get_string("version"sv);
+    if (!version.has_value() || !is_valid_extension_version(*version)) {
+        auto value = manifest.get("version"sv);
+        dbgln("Extension in {}: invalid value for 'version': {}", directory, value.has_value() ? value->serialized() : "nothing"_string);
+        return Error::from_string_literal("manifest.json has no valid version");
+    }
+
     extension.id = TRY(extension_id_for(manifest, directory, id_without_key));
     extension.name = manifest.get_string("name"sv).value_or(extension.id);
-    extension.version = manifest.get_string("version"sv).value_or({});
+    extension.version = version.release_value();
     extension.manifest = manifest;
 
     if (auto content_scripts = manifest.get_array("content_scripts"sv); content_scripts.has_value()) {

@@ -641,6 +641,34 @@ TEST_CASE(invalid_exclude_matches_fail_the_load)
     }
 }
 
+// Like Chromium, a version is one to four integers from 0 to 65535, separated by dots, none of them but 0 starting with
+// a 0, so that comparing two versions can never be fooled by what one says.
+// https://developer.chrome.com/docs/extensions/reference/manifest/version
+TEST_CASE(manifest_versions_must_be_chromium_versions)
+{
+    Test::TemporaryDirectory directory { "TestExtensions"sv };
+    auto loads_with_version = [&](Optional<StringView> version) {
+        auto manifest = ByteString::formatted(R"({{ "manifest_version": 3, "name": "Versioned"{} }})",
+            version.has_value() ? ByteString::formatted(R"(, "version": "{}")", *version) : ByteString {});
+        write_file(directory.path().append("manifest.json"sv), manifest.bytes());
+        return !WebView::load_unpacked_extension(directory.path().string()).is_error();
+    };
+
+    for (auto version : { "0"sv, "1"sv, "1.0"sv, "2.4.2"sv, "2026.11.0"sv, "1.2.3.4"sv, "65535.65535.65535.65535"sv, "10.0.0"sv })
+        EXPECT(loads_with_version(version));
+    for (auto version : { ""sv, "1."sv, ".1"sv, "1..2"sv, "1.2.3.4.5"sv, "2.0.evil"sv, "65536"sv, "99999999999999999999"sv,
+             "01"sv, "1.02"sv, "1.00"sv, "-1"sv, "+1"sv, "1.2a"sv, " 1"sv, "1 "sv, "1,2"sv, "0x10"sv }) {
+        if (loads_with_version(version))
+            FAIL(ByteString::formatted("version \"{}\" loaded", version));
+    }
+    EXPECT(!loads_with_version({}));
+
+    EXPECT(WebView::is_valid_extension_version("1.0.0.0"sv));
+    EXPECT(!WebView::is_valid_extension_version("1.0.0.0.0"sv));
+    EXPECT(!WebView::is_valid_extension_version("00"sv));
+    EXPECT(!WebView::is_valid_extension_version("1.65536"sv));
+}
+
 // The first format of extensions.json listed the folders to load, and kept what the user chose in lists by ID. Each
 // folder becomes the record of the extension it loads as, with where it came from, which only its files tell.
 TEST_CASE(extensions_json_of_the_first_format_is_migrated)
