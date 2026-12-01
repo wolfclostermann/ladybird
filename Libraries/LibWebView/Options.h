@@ -115,6 +115,8 @@ struct BrowserOptions {
     Vector<ByteString> content_blocker_list_paths {};
     // In test mode, opening a file under this directory grants access to the whole directory.
     Optional<ByteString> local_file_root_for_tests {};
+    // Tabs go without site isolation, as they do while WebContent is debugged, for tests of what holds then.
+    bool disable_site_isolation_for_tests { false };
     // How much memory a WebContent process may use before it is ended. Zero means that there is no limit, and no value
     // means the default limit for this machine.
     Optional<u64> web_content_memory_limit_in_bytes {};

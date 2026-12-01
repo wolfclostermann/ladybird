@@ -998,14 +998,20 @@ RefPtr<WebContentClient> CanonicalNavigable::process_to_host_for_site_isolation(
 RefPtr<WebContentClient> CanonicalNavigable::process_to_host(CanonicalDocument const& document, Optional<URL::Origin> const& initiator_origin) const
 {
     auto process = process_to_host_for_site_isolation(document, initiator_origin);
+    auto process_has_hosted_an_extension = process && process->has_hosted_an_extension();
 
     // NB: Without site isolation, every document stays with the process holding its navigable, local file content and
     //     WebUI documents too, and that process may then read local files or speak for the WebUI for as long as it lives.
-    if (Application::the().tab_processes() == TabProcesses::PerTabWithoutSiteIsolation)
-        return process;
+    //     An extension's documents are kept apart even so, as a web page could otherwise call the extension's APIs.
+    if (Application::the().tab_processes() == TabProcesses::PerTabWithoutSiteIsolation) {
+        if (auto extension_id = document.extension_id(); extension_id.has_value())
+            return process && process->may_speak_for_extension(*extension_id) ? process : nullptr;
+        if (!process_has_hosted_an_extension || document.relevant_global_object().agent().hosting_process() == process)
+            return process;
+        return Web::HTML::url_matches_about_blank(document.creation_url()) ? process : nullptr;
+    }
     auto process_has_hosted_local_file_content = process && process->may_read_local_files();
     auto process_has_hosted_web_ui = process && process->hosted_web_ui().has_value();
-    auto process_has_hosted_an_extension = process && process->has_hosted_an_extension();
 
     if (document.web_ui_host().has_value())
         return process && process->hosted_web_ui() == document.web_ui_host() ? process : nullptr;
