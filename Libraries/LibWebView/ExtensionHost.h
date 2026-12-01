@@ -205,7 +205,7 @@ private:
     void scripting_call(WebContentPage&, LoadedExtension const&, StringView function, JsonArray const& arguments, Completion);
     void sessions_call(LoadedExtension const&, StringView function, JsonArray const& arguments, Completion);
     void history_call(StringView function, JsonArray const& arguments, Completion);
-    void search_query(WebContentPage&, JsonArray const& arguments, Completion);
+    void search_query(WebContentPage&, LoadedExtension const&, JsonArray const& arguments, Completion);
     void bookmarks_call(StringView function, JsonArray const& arguments, Completion);
     void permissions_call(LoadedExtension const&, StringView function, JsonArray const& arguments, Completion);
     CallResult notifications_call(LoadedExtension const&, StringView function, JsonArray const& arguments);

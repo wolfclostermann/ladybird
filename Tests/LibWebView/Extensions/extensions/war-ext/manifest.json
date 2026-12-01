@@ -46,6 +46,14 @@
    "matches": [
     "<all_urls>"
    ]
+  },
+  {
+   "resources": [
+    "nul/*.js"
+   ],
+   "matches": [
+    "<all_urls>"
+   ]
   }
  ]
 }

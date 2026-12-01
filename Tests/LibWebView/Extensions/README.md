@@ -41,7 +41,8 @@ repeated.
     `tools/csp-server.py`).
   - `host-ext`, `inject-ext`, `noperm-ext`: permission and host permission enforcement (`sites/perm-page`).
   - `iso-ext`, `war-ext`, `war-other-ext`: process isolation of extension frames and `web_accessible_resources`
-    (`sites/iso-site`, `sites/war-site`, `sites/neg-site`).
+    (`sites/iso-site`, `sites/war-site`, `sites/neg-site`). `test-webdriver-extensions.py` loads `war-ext`'s `nul/`
+    files by paths that spell a NUL, '/' or '\' with percent-encoding, which must not reach `nul/hidden.txt`.
   - `active-tab-ext`: `activeTab`. Its badge says every second whether it can script the active tab: "no" until its
     button is clicked, "yes" after, and "no" again once the tab goes to another origin.
   - `optional-ext`: optional permissions. Its popup asks for `history` and a host and gives them back;
@@ -52,6 +53,10 @@ repeated.
   - `notify-ext`: `chrome.notifications`. `page.html` has buttons for basic, list and progress notifications, an
     update and Clear all; the background page logs clicks and closings as `NOTIFY ...` lines. Needs the Qt UI (no
     notifications show headless).
+  - `trust-ext`: "Trust". A target for the tests that send the browser extension messages with chosen fields, through
+    `internals.sendExtensionIpcForTesting()`, as a renderer that lies would. Its content script runs on
+    `http://127.0.0.1` only; its background answers messages and changes storage when asked, and `frame.html` may be
+    embedded by any page. `test-webdriver-extensions.py` uses it.
   - `mv3-ext`: the APIs Manifest V3 extensions such as Bitwarden start with. Its service worker uses `importScripts()`
     and its name comes from `_locales/en`; `test-webdriver-extensions.py` runs its checks of `i18n`, `alarms`, `idle`,
     `offscreen`, `runtime.getContexts`, `contextMenus`, registered content scripts and CORS-free fetches in `page.html`.

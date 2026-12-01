@@ -7,7 +7,6 @@
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
 #include <AK/JsonParser.h>
-#include <AK/LexicalPath.h>
 #include <AK/StringBuilder.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibGC/Heap.h>
@@ -70,32 +69,14 @@ bool request_bypasses_content_security_policy(Fetch::Infrastructure::Request con
     else if (auto const& client = request.client_snapshot())
         requesting_origin = client->origin;
 
-    // NB: As the UI process does, the path is resolved once decoded, for the dot segments of "sub/..%2fpage.html".
-    auto path = LexicalPath::canonicalized_path(ByteString::formatted("/{}", URL::percent_decode(url.serialize_path())));
-    return is_web_accessible_resource(extension->manifest, path.view().trim("/"sv, TrimMode::Left), requesting_origin);
+    // NB: A path that names no file of an extension is refused by the UI process anyway, and the page's policy applies.
+    auto path = ResourcePath::from_url_path(url.serialize_path());
+    if (!path.has_value())
+        return false;
+    return is_web_accessible_resource(extension->manifest, *path, requesting_origin);
 }
 
 static Extension const* extension_with_id(StringView id);
-
-// The match patterns of the hosts an extension may reach: Manifest V3's host_permissions, or the patterns among
-// Manifest V2's permissions, and those the user granted it since.
-static Vector<String> host_permissions_of(Extension const& extension)
-{
-    Vector<String> patterns;
-    auto add_patterns_in = [&](StringView key) {
-        auto list = extension.manifest.get_array(key);
-        if (!list.has_value())
-            return;
-        for (auto const& value : list->values()) {
-            if (value.is_string() && (value.as_string() == "<all_urls>"sv || value.as_string().contains("://"sv)))
-                patterns.append(value.as_string());
-        }
-    };
-    add_patterns_in("host_permissions"sv);
-    add_patterns_in("permissions"sv);
-    patterns.extend(extension.granted_origins);
-    return patterns;
-}
 
 bool request_bypasses_cors(Fetch::Infrastructure::Request const& request)
 {
@@ -115,7 +96,7 @@ bool request_bypasses_cors(Fetch::Infrastructure::Request const& request)
         return false;
 
     auto const& url = request.current_url();
-    return any_of(host_permissions_of(*extension), [&](auto const& pattern) { return match_pattern_matches(pattern, url); });
+    return extension->access.has_host_access(url);
 }
 
 bool has_extensions()
@@ -179,13 +160,16 @@ ErrorOr<void> set_extensions_from_json(StringView json)
                     continue;
                 auto const& content_script_object = content_script_value.as_object();
 
+                // NB: An exclusion that does not parse would exclude nothing, so a script with one does not run at all.
+                auto matcher = ContentScriptMatcher::from_json(content_script_object);
+                if (matcher.is_error()) {
+                    dbgln("Extension {}: not running a content script whose exclude_matches do not all parse", extension.id);
+                    continue;
+                }
+
                 ContentScript content_script;
-                content_script.matches = strings_of(content_script_object, "matches"sv);
-                content_script.exclude_matches = strings_of(content_script_object, "exclude_matches"sv);
+                content_script.matcher = matcher.release_value();
                 content_script.run_at = run_at_from_string(content_script_object.get_string("run_at"sv).value_or({}));
-                content_script.all_frames = content_script_object.get_bool("all_frames"sv).value_or(false);
-                content_script.match_about_blank = content_script_object.get_bool("match_about_blank"sv).value_or(false);
-                content_script.runs_in_main_world = content_script_object.get_string("world"sv).value_or({}) == "MAIN"sv;
                 content_script.css = Utf16String::from_utf8(content_script_object.get_string("css"sv).value_or({}));
 
                 if (auto js = content_script_object.get_array("js"sv); js.has_value()) {
@@ -204,7 +188,7 @@ ErrorOr<void> set_extensions_from_json(StringView json)
             }
         }
 
-        extension.granted_origins = strings_of(extension_object, "granted_origins"sv);
+        extension.access = ExtensionAccess::from(extension.id, extension.manifest, strings_of(extension_object, "granted_origins"sv));
         extension.messages_json = extension_object.get_string("messages"sv).value_or("{}"_string);
         extension.ui_locale = extension_object.get_string("ui_locale"sv).value_or("en"_string);
 
@@ -215,43 +199,47 @@ ErrorOr<void> set_extensions_from_json(StringView json)
     return {};
 }
 
-// The URL that the content scripts of document are matched against: that of the document itself, or for an
-// about:blank or about:srcdoc document whose content scripts match about:blank documents, that of its parent.
-static Optional<URL::URL> url_for_matching(DOM::Document const& document, ContentScript const& content_script)
+InjectionTarget injection_target_for(DOM::Document const& document)
 {
-    auto const& url = document.url();
-    if (url.scheme() != "about"sv)
-        return url;
-
-    if (!content_script.match_about_blank)
-        return {};
-
     auto navigable = document.navigable();
-    if (!navigable)
-        return {};
-    auto parent = navigable->parent();
-    if (!parent)
-        return {};
-    auto* local_parent = as_if<HTML::LocalNavigable>(parent.ptr());
-    if (!local_parent || !local_parent->active_document())
-        return {};
-    return url_for_matching(*local_parent->active_document(), content_script);
+
+    // NB: Only the ancestors whose documents are in this process can be seen from it.
+    Vector<FrameInfo> ancestors;
+    for (auto frame = navigable ? navigable->parent() : nullptr; frame; frame = frame->parent()) {
+        auto* local_frame = as_if<HTML::LocalNavigable>(frame.ptr());
+        if (!local_frame || !local_frame->active_document())
+            break;
+        ancestors.append({ local_frame->active_document()->url(), local_frame->active_document()->origin() });
+    }
+    auto ancestor = [&ancestors](size_t depth) -> Optional<FrameInfo> {
+        if (depth == 0 || depth > ancestors.size())
+            return {};
+        return ancestors[depth - 1];
+    };
+
+    InjectionTarget target {
+        .url = document.url(),
+        .origin = document.origin(),
+        .url_for_matching = url_for_matching({ document.url(), document.origin() }, true, move(ancestor)),
+        .top_level_url = document.url(),
+        .top_level_origin = document.origin(),
+        .is_top_level = navigable && navigable->is_top_level_traversable(),
+    };
+    if (document.window()) {
+        auto const& settings = document.relevant_settings_object();
+        if (settings.top_level_creation_url.has_value())
+            target.top_level_url = *settings.top_level_creation_url;
+        if (settings.top_level_origin.has_value())
+            target.top_level_origin = *settings.top_level_origin;
+    }
+    return target;
 }
 
-static bool content_script_matches(DOM::Document const& document, ContentScript const& content_script)
+static bool content_script_matches(DOM::Document const& document, Extension const& extension, ContentScript const& content_script)
 {
-    auto navigable = document.navigable();
-    if (!navigable)
+    if (!document.navigable())
         return false;
-    if (!content_script.all_frames && !navigable->is_top_level_traversable())
-        return false;
-
-    auto url = url_for_matching(document, content_script);
-    if (!url.has_value())
-        return false;
-
-    auto matches = [&](String const& pattern) { return match_pattern_matches(pattern, *url); };
-    return any_of(content_script.matches, matches) && !any_of(content_script.exclude_matches, matches);
+    return Extensions::content_script_matches(content_script.matcher, extension.access, injection_target_for(document));
 }
 
 static void run_script_in_realm(JS::Realm& realm, HTML::EnvironmentSettingsObject& settings, String const& filename, Utf16String source)
@@ -339,32 +327,58 @@ static void set_up_extension_page(DOM::Document& document)
     document.set_extension_context(extension->id, ExtensionContext::create(document, realm, *extension, ExtensionContext::Type::ExtensionPage));
 }
 
+// Extensions run in the documents that browsing contexts show, not in those that an SVG image is decoded into.
+static bool may_run_extensions_in(DOM::Document const& document)
+{
+    return document.window() && !document.is_decoded_svg();
+}
+
+// Whether an extension's scripts and styles may enter document at all, whatever asks for it.
+static bool may_inject_into(DOM::Document const& document, Extension const& extension)
+{
+    return may_run_extensions_in(document) && !is_restricted_for_injection(injection_target_for(document), extension.id);
+}
+
+enum class World : u8 {
+    Isolated,
+    Main,
+};
+
+// The realm an extension's code runs in, in a world of document, or null if the extension's code may not enter it. Every
+// piece of code an extension supplies, from content scripts or chrome.scripting, gets its realm here.
+static JS::Realm* realm_for_extension_code(DOM::Document& document, Extension const& extension, World world)
+{
+    if (!may_inject_into(document, extension)) {
+        dbgln("Extension {}: refusing to run code in {}", extension.id, document.url());
+        return nullptr;
+    }
+    if (world == World::Main)
+        return &HTML::relevant_realm(*document.window());
+    return &isolated_world_for(document, extension);
+}
+
 static void run_content_scripts_at(DOM::Document& document, RunAt run_at)
 {
     for (auto const& extension : extensions()) {
         for (auto const& content_script : extension.content_scripts) {
             if (content_script.run_at != run_at || content_script.js.is_empty())
                 continue;
-            if (!content_script_matches(document, content_script))
+            if (!content_script_matches(document, extension, content_script))
                 continue;
 
             // The document may have gone away while an earlier script ran.
             if (!document.window() || !document.navigable())
                 return;
 
-            auto& realm = content_script.runs_in_main_world ? HTML::relevant_realm(*document.window()) : isolated_world_for(document, extension);
+            auto* realm = realm_for_extension_code(document, extension, content_script.matcher.runs_in_main_world ? World::Main : World::Isolated);
+            if (!realm)
+                continue;
             for (auto const& file : content_script.js) {
                 auto filename = MUST(String::formatted("chrome-extension://{}/{}", extension.id, file.path));
-                run_script_in_realm(realm, document.relevant_settings_object(), filename, file.source);
+                run_script_in_realm(*realm, document.relevant_settings_object(), filename, file.source);
             }
         }
     }
-}
-
-// Extensions run in the documents that browsing contexts show, not in those that an SVG image is decoded into.
-static bool may_run_extensions_in(DOM::Document const& document)
-{
-    return document.window() && !document.is_decoded_svg();
 }
 
 void run_content_scripts(DOM::Document& document, RunAt run_at)
@@ -399,7 +413,7 @@ Utf16String style_sheet_for_document(DOM::Document const& document)
     Utf16StringBuilder builder;
     for (auto const& extension : extensions()) {
         for (auto const& content_script : extension.content_scripts) {
-            if (content_script.css.is_empty() || !content_script_matches(document, content_script))
+            if (content_script.css.is_empty() || !content_script_matches(document, extension, content_script))
                 continue;
             if (!builder.is_empty())
                 builder.append_ascii('\n');
@@ -469,6 +483,11 @@ static void inject_into_document(DOM::Document& document, Extension const& exten
     auto frame_id = frame_id_of(document);
     auto kind = details.get_string("kind"sv).value_or({});
 
+    if (!may_inject_into(document, extension)) {
+        results->add(frame_id, {});
+        return;
+    }
+
     if (kind == "insert_css"sv || kind == "remove_css"sv) {
         auto css = Utf16String::from_utf8(details.get_string("css"sv).value_or({}));
         if (kind == "insert_css"sv)
@@ -479,8 +498,15 @@ static void inject_into_document(DOM::Document& document, Extension const& exten
         return;
     }
 
-    auto& isolated_world = isolated_world_for(document, extension);
-    auto& realm = details.get_string("world"sv).value_or({}) == "MAIN"sv ? HTML::relevant_realm(*document.window()) : isolated_world;
+    // NB: The result is reported from the isolated world even for code that runs in the page's.
+    auto* isolated_world_pointer = realm_for_extension_code(document, extension, World::Isolated);
+    auto* realm_pointer = realm_for_extension_code(document, extension, details.get_string("world"sv).value_or({}) == "MAIN"sv ? World::Main : World::Isolated);
+    if (!isolated_world_pointer || !realm_pointer) {
+        results->add(frame_id, {});
+        return;
+    }
+    auto& isolated_world = *isolated_world_pointer;
+    auto& realm = *realm_pointer;
     auto& settings = document.relevant_settings_object();
 
     JS::Value value = JS::js_undefined();
@@ -546,7 +572,7 @@ void inject_into_frames(Page& page, String const& extension_id, String const& ta
     Vector<GC::Root<DOM::Document>> documents;
     for (auto const& navigable : page.hosted_navigables()) {
         auto document = navigable->active_document();
-        if (!document || !may_run_extensions_in(*document))
+        if (!document || !may_inject_into(*document, *extension))
             continue;
         auto frame_id = frame_id_of(*document);
         if (frame_ids.has_value() ? !frame_ids->contains_slow(frame_id) : (!all_frames && frame_id != 0))

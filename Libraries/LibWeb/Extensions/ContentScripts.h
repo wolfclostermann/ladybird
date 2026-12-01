@@ -14,7 +14,7 @@
 #include <LibURL/Forward.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
-#include <LibWebCommon/Extensions/MatchPattern.h>
+#include <LibWebCommon/Extensions/InjectionPolicy.h>
 
 // Content scripts of WebExtensions: https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts
 //
@@ -36,16 +36,13 @@ struct ScriptFile {
 };
 
 struct ContentScript {
-    Vector<String> matches;
-    Vector<String> exclude_matches;
+    // Where it runs. Its runs_in_main_world says whether the scripts run in the page's own realm rather than in the
+    // extension's isolated world, without the extension APIs.
+    // https://developer.chrome.com/docs/extensions/reference/api/scripting#type-ExecutionWorld
+    ContentScriptMatcher matcher;
     Vector<ScriptFile> js;
     Utf16String css;
     RunAt run_at { RunAt::DocumentIdle };
-    bool all_frames { false };
-    bool match_about_blank { false };
-    // Whether the scripts run in the page's own realm rather than in the extension's isolated world, without the
-    // extension APIs. https://developer.chrome.com/docs/extensions/reference/api/scripting#type-ExecutionWorld
-    bool runs_in_main_world { false };
 };
 
 struct Extension {
@@ -57,8 +54,8 @@ struct Extension {
     // Its messages for the user's language, as JSON keyed by their names in lowercase, and the locale they are for.
     String messages_json;
     String ui_locale;
-    // The host permissions the user granted it after it was installed.
-    Vector<String> granted_origins;
+    // The hosts it may reach, including those the user granted it after it was installed.
+    ExtensionAccess access;
 };
 
 // Replaces the extensions of this process with those of a JSON array that the UI process serialized.
@@ -78,6 +75,9 @@ WEB_API bool request_bypasses_content_security_policy(Fetch::Infrastructure::Req
 // permissions cover as if they were of the same origin.
 // https://developer.chrome.com/docs/extensions/develop/concepts/network-requests
 WEB_API bool request_bypasses_cors(Fetch::Infrastructure::Request const&);
+
+// The document as the shared checks of where extensions' scripts run take it, from what this process can see of it.
+InjectionTarget injection_target_for(DOM::Document const&);
 
 // Runs the content scripts of document that are to run at run_at, and those of the earlier points that have not run yet.
 void run_content_scripts(DOM::Document&, RunAt);

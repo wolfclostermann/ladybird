@@ -762,7 +762,15 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     m_content_blocker_lists_directory = LexicalPath::join(profile().paths().data, "ContentBlocking/Lists"sv).string();
     rebuild_content_blocker_list_paths();
 
-    ExtensionUpdater::install_waiting_updates(extension_packages_path());
+    // NB: An update that waited is installed only over a signed package that was installed, so the records come first.
+    load_extensions_state();
+    ExtensionUpdater::install_waiting_updates(extension_packages_path(), [&](StringView id) {
+        auto record = m_extensions_state.extensions.get(id);
+        if (!record.has_value() || !record->install.has_value())
+            return false;
+        auto location = record->install->location;
+        return location == ExtensionLocation::WebStore || location == ExtensionLocation::CrxFile;
+    });
     load_extensions();
     m_extension_updater = make<ExtensionUpdater>(move(m_extension_web_store_url));
     m_extension_updater->start_automatic_checks();
@@ -955,25 +963,29 @@ bool Application::is_unpacked_extension_package(ByteString const& directory) con
     return LexicalPath { directory }.parent().string() == packages.value();
 }
 
-ErrorOr<LoadedExtension> Application::load_extension_from(StringView path) const
+ErrorOr<LoadedExtension> Application::load_extension_from(StringView path, Optional<ExtensionLocation> location) const
 {
     // A packed extension's folder is named after its ID. A .crx file's manifest has the key that gives that ID; a .zip
     // archive's has none, so the folder's name is taken as the ID.
     auto directory = TRY(FileSystem::real_path(path));
     Optional<String> id_without_key;
-    if (is_unpacked_extension_package(directory))
+    auto is_package = is_unpacked_extension_package(directory);
+    if (is_package)
         id_without_key = MUST(String::from_byte_string(LexicalPath::basename(directory)));
-    auto extension = TRY(load_unpacked_extension(directory, id_without_key));
+    // NB: Until its files tell where it came from, only whether the browser unpacked them matters.
+    auto extension = TRY(load_unpacked_extension(directory, id_without_key, location.value_or(is_package ? ExtensionLocation::ZipFile : ExtensionLocation::Unpacked)));
+    extension.location = location.has_value() ? *location : infer_extension_location(extension, extension_packages_path());
     localize_extension(extension, settings().languages());
 
     // It keeps the optional permissions the user granted it, of those its manifest still asks for.
-    if (auto granted = m_granted_extension_permissions.get(extension.id); granted.has_value()) {
+    if (auto record = m_extensions_state.extensions.get(extension.id); record.has_value()) {
+        auto const& granted = record->granted;
         auto optional = optional_permissions_of(extension);
-        for (auto const& permission : granted->permissions) {
+        for (auto const& permission : granted.permissions) {
             if (optional.permissions.contains_slow(permission))
                 extension.granted_permissions.append(permission);
         }
-        for (auto const& origin : granted->origins) {
+        for (auto const& origin : granted.origins) {
             if (any_of(optional.origins, [&](auto const& declared) { return match_pattern_covers(declared, origin); }))
                 extension.granted_origins.append(origin);
         }
@@ -991,11 +1003,7 @@ void Application::set_extension_granted_permissions(StringView id, ExtensionPerm
             }
         }
     }
-    auto key = MUST(String::from_utf8(id));
-    if (granted.permissions.is_empty() && granted.origins.is_empty())
-        m_granted_extension_permissions.remove(key);
-    else
-        m_granted_extension_permissions.set(key, move(granted));
+    m_extensions_state.record_for(id).granted = move(granted);
     save_extensions_state();
     // NB: The renderers learn of the hosts the extension may now fetch from, or no longer may.
     extensions_did_change();
@@ -1003,7 +1011,7 @@ void Application::set_extension_granted_permissions(StringView id, ExtensionPerm
 
 Vector<AssignedExtensionShortcut> Application::assigned_extension_shortcuts() const
 {
-    return assign_extension_shortcuts(m_extensions, m_extension_shortcut_choices, current_shortcut_platform());
+    return assign_extension_shortcuts(m_extensions, m_extensions_state.shortcut_choices(), current_shortcut_platform());
 }
 
 Optional<String> Application::set_extension_shortcut(StringView id, StringView command, Optional<ExtensionShortcut> shortcut)
@@ -1027,8 +1035,7 @@ Optional<String> Application::set_extension_shortcut(StringView id, StringView c
         }
     }
 
-    auto key = MUST(String::from_utf8(id));
-    m_extension_shortcut_choices.ensure(key).set(MUST(String::from_utf8(command)), shortcut.has_value() ? stored_shortcut_text(*shortcut) : String {});
+    m_extensions_state.record_for(id).shortcuts.set(MUST(String::from_utf8(command)), shortcut.has_value() ? stored_shortcut_text(*shortcut) : String {});
     save_extensions_state();
     ExtensionsUI::extensions_did_change();
     return {};
@@ -1039,87 +1046,131 @@ NonnullRefPtr<Core::Promise<bool>> Application::ask_user_to_grant_extension_perm
     return Core::Promise<bool>::resolved(false);
 }
 
+void Application::load_extensions_state()
+{
+    m_extensions_state = {};
+    auto path = extensions_state_path();
+    auto state = read_json_file(path);
+    if (state.is_error()) {
+        warnln("Unable to read the state of extensions: {}", state.error());
+        return;
+    }
+    if (!is_first_extensions_state_format(state.value())) {
+        m_extensions_state = ExtensionsState::from_json(state.value());
+        return;
+    }
+
+    // NB: The first format did not say where each extension came from, which its files tell once, here. It is kept
+    //     beside the records, as it was.
+    auto backup_path = ByteString::formatted("{}.v1", path);
+    auto backup = [&]() -> ErrorOr<void> {
+        auto original = TRY(Core::File::open(path, Core::File::OpenMode::Read));
+        auto contents = TRY(original->read_until_eof());
+        auto copy = TRY(Core::File::open(backup_path, Core::File::OpenMode::Write));
+        TRY(copy->write_until_depleted(contents));
+        return {};
+    }();
+    if (backup.is_error())
+        warnln("Unable to keep the first format of extensions.json at {}: {}", backup_path, backup.error());
+
+    m_extensions_state = migrate_extensions_state(state.value(), extension_packages_path(), [&](ByteString const& directory) {
+        return load_extension_from(directory);
+    });
+    save_extensions_state();
+}
+
+ErrorOr<LoadedExtension> Application::load_unrecorded_folder(ByteString const& directory)
+{
+    auto extension = TRY(load_extension_from(directory));
+
+    // One folder holds an installed extension, which another may not take over.
+    auto& record = m_extensions_state.record_for(extension.id);
+    if (record.install.has_value() && record.install->directory != extension.directory) {
+        dbgln("Extension {} in {} is installed from {} already", extension.id, extension.directory, record.install->directory);
+        return Error::from_string_literal("An extension with this ID is already installed from another folder");
+    }
+    record.install = ExtensionInstall { .location = extension.location, .directory = extension.directory, .version = extension.version };
+    m_extensions_state.unpacked_failures.remove_all_matching([&](ByteString const& path) { return path == directory; });
+    save_extensions_state();
+    return extension;
+}
+
+void Application::note_loaded_version(LoadedExtension const& extension)
+{
+    auto record = m_extensions_state.extensions.get(extension.id);
+    if (!record.has_value() || !record->install.has_value() || record->install->directory != extension.directory || record->install->version == extension.version)
+        return;
+    record->install->version = extension.version;
+    save_extensions_state();
+}
+
 void Application::load_extensions()
 {
     m_extensions.clear();
     m_disabled_extensions.clear();
     m_extension_load_errors.clear();
 
-    // NB: The extensions' own folders are named after their IDs, which are never this file's name.
-    m_disabled_extension_ids.clear();
-    m_installed_extension_paths.clear();
-    m_pinned_extension_ids.clear();
-    m_granted_extension_permissions.clear();
-    m_extension_shortcut_choices.clear();
-    if (auto state = read_json_file(extensions_state_path()); !state.is_error()) {
-        if (auto disabled = state.value().get_array("disabled"sv); disabled.has_value()) {
-            disabled->for_each([&](JsonValue const& id) {
-                if (id.is_string())
-                    m_disabled_extension_ids.set(id.as_string());
-            });
-        }
-        if (auto unpacked = state.value().get_array("unpacked"sv); unpacked.has_value()) {
-            unpacked->for_each([&](JsonValue const& path) {
-                if (path.is_string())
-                    m_installed_extension_paths.append(path.as_string().to_byte_string());
-            });
-        }
-        if (auto pinned = state.value().get_array("pinned"sv); pinned.has_value()) {
-            pinned->for_each([&](JsonValue const& id) {
-                if (id.is_string() && !m_pinned_extension_ids.contains_slow(id.as_string()))
-                    m_pinned_extension_ids.append(id.as_string());
-            });
-        }
-        if (auto granted = state.value().get_object("granted"sv); granted.has_value()) {
-            granted->for_each_member([&](String const& id, JsonValue const& value) {
-                if (!value.is_object())
-                    return;
-                ExtensionPermissions permissions;
-                auto read = [&](StringView key, Vector<String>& into) {
-                    if (auto array = value.as_object().get_array(key); array.has_value())
-                        array->for_each([&](JsonValue const& string) { if (string.is_string()) into.append(string.as_string()); });
-                };
-                read("permissions"sv, permissions.permissions);
-                read("origins"sv, permissions.origins);
-                m_granted_extension_permissions.set(id, move(permissions));
-            });
-        }
-        if (auto shortcuts = state.value().get_object("shortcuts"sv); shortcuts.has_value()) {
-            shortcuts->for_each_member([&](String const& id, JsonValue const& commands) {
-                if (!commands.is_object())
-                    return;
-                auto& chosen = m_extension_shortcut_choices.ensure(id);
-                commands.as_object().for_each_member([&](String const& command, JsonValue const& shortcut) {
-                    if (shortcut.is_string())
-                        chosen.set(command, shortcut.as_string());
-                });
-            });
-        }
-    }
-
-    Vector<ByteString> paths = m_extension_paths;
-    paths.extend(m_installed_extension_paths);
-    for (auto const& path : paths) {
-        auto extension = load_extension_from(path);
-        if (extension.is_error()) {
-            warnln("Unable to load extension from {}: {}", path, extension.error());
-            m_extension_load_errors.append({ path, MUST(String::formatted("{}", extension.error())) });
-            continue;
-        }
-
+    auto did_not_load = [&](ByteString const& directory, Error const& error) {
+        warnln("Unable to load extension from {}: {}", directory, error);
+        m_extension_load_errors.append({ directory, MUST(String::formatted("{}", error)) });
+    };
+    auto add = [&](LoadedExtension extension) {
         // The same folder may be named twice, by different paths.
-        auto const& id = extension.value().id;
+        auto const& id = extension.id;
         auto is_loaded = [&](LoadedExtension const& loaded) { return loaded.id == id; };
         if (any_of(m_extensions, is_loaded) || any_of(m_disabled_extensions, is_loaded))
-            continue;
+            return;
 
-        if (m_disabled_extension_ids.contains(id)) {
-            dbgln("Extension {} ({}) is turned off", extension.value().name, id);
-            m_disabled_extensions.append(extension.release_value());
+        if (auto record = m_extensions_state.extensions.get(id); record.has_value() && !record->settings.enabled) {
+            dbgln("Extension {} ({}) is turned off", extension.name, id);
+            m_disabled_extensions.append(move(extension));
+            return;
+        }
+        dbgln("Loaded extension {} {} ({}) from {}", extension.name, extension.version, id, extension.directory);
+        m_extensions.append(move(extension));
+    };
+
+    // The folders --load-extension names come first, as they did before any was installed.
+    for (auto const& path : m_extension_paths) {
+        auto extension = load_extension_from(path, ExtensionLocation::CommandLine);
+        if (extension.is_error())
+            did_not_load(path, extension.release_error());
+        else
+            add(extension.release_value());
+    }
+
+    // Then the installed extensions, each from the folder its record names.
+    auto state_changed = false;
+    for (auto& [id, record] : m_extensions_state.extensions) {
+        if (!record.install.has_value())
+            continue;
+        auto extension = load_extension_from(record.install->directory, record.install->location);
+        if (extension.is_error()) {
+            did_not_load(record.install->directory, extension.release_error());
             continue;
         }
-        dbgln("Loaded extension {} {} ({}) from {}", extension.value().name, extension.value().version, id, extension.value().directory);
-        m_extensions.append(extension.release_value());
+        if (extension.value().id != id) {
+            dbgln("The folder {} of extension {} holds extension {} now", record.install->directory, id, extension.value().id);
+            did_not_load(record.install->directory, Error::from_string_literal("The folder holds another extension now"));
+            continue;
+        }
+        if (record.install->version != extension.value().version) {
+            record.install->version = extension.value().version;
+            state_changed = true;
+        }
+        add(extension.release_value());
+    }
+    if (state_changed)
+        save_extensions_state();
+
+    // And last the folders that did not load before, which become installed extensions once they do.
+    auto failures = m_extensions_state.unpacked_failures;
+    for (auto const& directory : failures) {
+        auto extension = load_unrecorded_folder(directory);
+        if (extension.is_error())
+            did_not_load(directory, extension.release_error());
+        else
+            add(extension.release_value());
     }
 
     if (m_extensions.is_empty())
@@ -1130,59 +1181,7 @@ void Application::load_extensions()
 
 void Application::save_extensions_state()
 {
-    JsonArray disabled;
-    // Sorted, so that the file changes only when the set does.
-    auto ids = m_disabled_extension_ids.values();
-    quick_sort(ids);
-    for (auto const& id : ids)
-        disabled.must_append(id);
-
-    JsonArray unpacked;
-    for (auto const& path : m_installed_extension_paths)
-        unpacked.must_append(String::from_utf8_with_replacement_character(path));
-
-    // NB: Unlike the others, this list keeps its order, which is the order of the pinned buttons.
-    JsonArray pinned;
-    for (auto const& id : m_pinned_extension_ids)
-        pinned.must_append(id);
-
-    JsonObject granted;
-    auto granted_ids = m_granted_extension_permissions.keys();
-    quick_sort(granted_ids);
-    for (auto const& id : granted_ids) {
-        auto const& permissions = m_granted_extension_permissions.get(id).value();
-        JsonArray permissions_json;
-        for (auto const& permission : permissions.permissions)
-            permissions_json.must_append(permission);
-        JsonArray origins_json;
-        for (auto const& origin : permissions.origins)
-            origins_json.must_append(origin);
-        JsonObject object;
-        object.set("permissions"sv, move(permissions_json));
-        object.set("origins"sv, move(origins_json));
-        granted.set(id, move(object));
-    }
-
-    JsonObject shortcuts;
-    auto shortcut_ids = m_extension_shortcut_choices.keys();
-    quick_sort(shortcut_ids);
-    for (auto const& id : shortcut_ids) {
-        auto const& chosen = m_extension_shortcut_choices.get(id).value();
-        auto commands = chosen.keys();
-        quick_sort(commands);
-        JsonObject object;
-        for (auto const& command : commands)
-            object.set(command, chosen.get(command).value());
-        shortcuts.set(id, move(object));
-    }
-
-    JsonObject state;
-    state.set("disabled"sv, move(disabled));
-    state.set("unpacked"sv, move(unpacked));
-    state.set("pinned"sv, move(pinned));
-    state.set("granted"sv, move(granted));
-    state.set("shortcuts"sv, move(shortcuts));
-    if (auto result = write_json_file(extensions_state_path(), state); result.is_error())
+    if (auto result = write_json_file(extensions_state_path(), m_extensions_state.to_json()); result.is_error())
         warnln("Unable to save the state of extensions: {}", result.error());
 }
 
@@ -1198,13 +1197,14 @@ ErrorOr<void> Application::set_extension_enabled(StringView id, bool enabled)
             return find_in(m_extensions).has_value() ? ErrorOr<void> {} : Error::from_string_literal("No such extension");
 
         // Its files may have changed while it was off, so it is loaded afresh, as Chromium does.
-        auto reloaded = load_extension_from(m_disabled_extensions[*index].directory);
+        auto reloaded = load_extension_from(m_disabled_extensions[*index].directory, m_disabled_extensions[*index].location);
         if (reloaded.is_error())
             return reloaded.release_error();
 
         m_disabled_extensions.remove(*index);
-        m_disabled_extension_ids.remove(id);
+        m_extensions_state.record_for(id).settings.enabled = true;
         save_extensions_state();
+        note_loaded_version(reloaded.value());
 
         m_extensions.append(reloaded.release_value());
         extensions_did_change();
@@ -1216,7 +1216,7 @@ ErrorOr<void> Application::set_extension_enabled(StringView id, bool enabled)
         return find_in(m_disabled_extensions).has_value() ? ErrorOr<void> {} : Error::from_string_literal("No such extension");
 
     auto extension = m_extensions.take(*index);
-    m_disabled_extension_ids.set(extension.id);
+    m_extensions_state.record_for(extension.id).settings.enabled = false;
     save_extensions_state();
 
     unload_extension(extension.id);
@@ -1243,8 +1243,13 @@ ErrorOr<void> Application::install_unpacked_extension(StringView directory)
 {
     auto extension = TRY(load_extension_from(directory));
 
-    if (!any_of(m_installed_extension_paths, [&](ByteString const& path) { return names_folder(path, extension.directory); }))
-        m_installed_extension_paths.append(extension.directory);
+    // NB: The folder an extension was installed from stays its folder, though another holding it is loaded now.
+    auto& record = m_extensions_state.record_for(extension.id);
+    if (!record.install.has_value())
+        record.install = ExtensionInstall { .location = extension.location, .directory = extension.directory, .version = extension.version };
+    else if (record.install->directory == extension.directory)
+        record.install->version = extension.version;
+    m_extensions_state.unpacked_failures.remove_all_matching([&](ByteString const& path) { return names_folder(path, extension.directory); });
     m_extension_load_errors.remove_all_matching([&](ExtensionLoadError const& error) { return names_folder(error.directory, extension.directory); });
 
     // Loading an extension that is there already loads it afresh, and turns it on, as the user asked for it.
@@ -1258,7 +1263,7 @@ ErrorOr<void> Application::install_unpacked_extension(StringView directory)
         return set_extension_enabled(extension.id, true);
     }
 
-    m_disabled_extension_ids.remove(extension.id);
+    record.settings.enabled = true;
     save_extensions_state();
 
     dbgln("Installed extension {} {} ({}) from {}", extension.name, extension.version, extension.id, extension.directory);
@@ -1291,8 +1296,10 @@ ErrorOr<void> Application::install_extension_update(StringView id, StringView cr
 
     auto index = m_disabled_extensions.find_first_index_if([&](LoadedExtension const& extension) { return extension.id == id; });
     if (index.has_value()) {
-        if (auto reloaded = load_extension_from(m_disabled_extensions[*index].directory); !reloaded.is_error())
+        if (auto reloaded = load_extension_from(m_disabled_extensions[*index].directory, m_disabled_extensions[*index].location); !reloaded.is_error()) {
+            note_loaded_version(reloaded.value());
             m_disabled_extensions[*index] = reloaded.release_value();
+        }
     }
     extensions_did_change();
     return {};
@@ -1314,7 +1321,15 @@ void Application::forget_extension_folder(StringView directory)
     auto folder = ByteString { directory };
     m_extension_load_errors.remove_all_matching([&](ExtensionLoadError const& error) { return error.directory == folder; });
     m_extension_paths.remove_all_matching([&](ByteString const& path) { return path == folder; });
-    if (m_installed_extension_paths.remove_all_matching([&](ByteString const& path) { return path == folder; }))
+    auto forgotten = m_extensions_state.unpacked_failures.remove_all_matching([&](ByteString const& path) { return path == folder; });
+    // NB: What the user chose for the extension is kept, as for one that --load-extension named.
+    for (auto& [id, record] : m_extensions_state.extensions) {
+        if (record.install.has_value() && record.install->directory == folder) {
+            record.install.clear();
+            forgotten = true;
+        }
+    }
+    if (forgotten)
         save_extensions_state();
 }
 
@@ -1335,12 +1350,11 @@ ErrorOr<void> Application::remove_extension(StringView id)
     // It is not loaded again in this run, whichever path named its folder, nor in later runs unless --load-extension
     // names it.
     m_extension_paths.remove_all_matching([&](ByteString const& path) { return names_folder(path, removed->directory); });
-    m_installed_extension_paths.remove_all_matching([&](ByteString const& path) { return names_folder(path, removed->directory); });
-    m_disabled_extension_ids.remove(removed->id);
-    m_pinned_extension_ids.remove_all_matching([&](String const& pinned_id) { return pinned_id == removed->id; });
-    // Like Chromium, a removed extension's optional permissions are no longer granted if it is installed again.
-    m_granted_extension_permissions.remove(removed->id);
-    m_extension_shortcut_choices.remove(removed->id);
+    m_extensions_state.unpacked_failures.remove_all_matching([&](ByteString const& path) { return names_folder(path, removed->directory); });
+    m_extensions_state.pinned.remove_all_matching([&](String const& pinned_id) { return pinned_id == removed->id; });
+    // Like Chromium, a removed extension's optional permissions are no longer granted if it is installed again, nor are
+    // its shortcuts kept.
+    m_extensions_state.extensions.remove(removed->id);
     save_extensions_state();
     if (m_extension_updater)
         m_extension_updater->extension_was_removed(removed->id);
@@ -1374,7 +1388,8 @@ ErrorOr<void> Application::reload_extension(StringView id)
         m_extension_updater->unpack_waiting_update(id);
 
     // If it no longer loads, the version that runs keeps running, and the user is told why.
-    auto reloaded = TRY(load_extension_from(m_extensions[*index].directory));
+    auto reloaded = TRY(load_extension_from(m_extensions[*index].directory, m_extensions[*index].location));
+    note_loaded_version(reloaded);
 
     unload_extension(m_extensions[*index].id);
     m_extensions[*index] = move(reloaded);
@@ -1389,7 +1404,20 @@ ErrorOr<void> Application::retry_extension_load(StringView directory)
     if (!index.has_value())
         return Error::from_string_literal("No such folder");
 
-    auto extension = load_extension_from(directory);
+    auto folder = ByteString { directory };
+    auto extension = [&]() -> ErrorOr<LoadedExtension> {
+        // A folder that --load-extension names is loaded only while it does, and one installed by its record.
+        if (m_extension_paths.contains_slow(folder))
+            return load_extension_from(folder, ExtensionLocation::CommandLine);
+        auto id = m_extensions_state.id_installed_from(folder);
+        if (!id.has_value())
+            return load_unrecorded_folder(folder);
+        auto loaded = TRY(load_extension_from(folder, m_extensions_state.extensions.get(*id)->install->location));
+        if (loaded.id != *id)
+            return Error::from_string_literal("The folder holds another extension now");
+        note_loaded_version(loaded);
+        return loaded;
+    }();
     if (extension.is_error()) {
         m_extension_load_errors[*index].error = MUST(String::formatted("{}", extension.error()));
         return extension.release_error();
@@ -1401,7 +1429,7 @@ ErrorOr<void> Application::retry_extension_load(StringView directory)
     if (any_of(m_extensions, is_loaded) || any_of(m_disabled_extensions, is_loaded))
         return {};
 
-    if (m_disabled_extension_ids.contains(id)) {
+    if (auto record = m_extensions_state.extensions.get(id); record.has_value() && !record->settings.enabled) {
         m_disabled_extensions.append(extension.release_value());
         return {};
     }
@@ -1481,7 +1509,7 @@ void Application::open_extension_options_page(StringView id)
 
 bool Application::is_extension_pinned(StringView id) const
 {
-    return any_of(m_pinned_extension_ids, [&](String const& pinned_id) { return pinned_id == id; });
+    return any_of(m_extensions_state.pinned, [&](String const& pinned_id) { return pinned_id == id; });
 }
 
 void Application::set_extension_pinned(StringView id, bool pinned)
@@ -1493,9 +1521,9 @@ void Application::set_extension_pinned(StringView id, bool pinned)
         auto is_it = [&](LoadedExtension const& extension) { return extension.id == id; };
         if (!any_of(m_extensions, is_it) && !any_of(m_disabled_extensions, is_it))
             return;
-        m_pinned_extension_ids.append(MUST(String::from_utf8(id)));
+        m_extensions_state.pinned.append(MUST(String::from_utf8(id)));
     } else {
-        m_pinned_extension_ids.remove_all_matching([&](String const& pinned_id) { return pinned_id == id; });
+        m_extensions_state.pinned.remove_all_matching([&](String const& pinned_id) { return pinned_id == id; });
     }
     save_extensions_state();
     extension_actions_changed();
@@ -1503,14 +1531,14 @@ void Application::set_extension_pinned(StringView id, bool pinned)
 
 void Application::move_pinned_extension(StringView id, size_t index)
 {
-    auto current = m_pinned_extension_ids.find_first_index_if([&](String const& pinned_id) { return pinned_id == id; });
+    auto current = m_extensions_state.pinned.find_first_index_if([&](String const& pinned_id) { return pinned_id == id; });
     if (!current.has_value())
         return;
-    index = min(index, m_pinned_extension_ids.size() - 1);
+    index = min(index, m_extensions_state.pinned.size() - 1);
     if (index == *current)
         return;
-    auto moved = m_pinned_extension_ids.take(*current);
-    m_pinned_extension_ids.insert(index, move(moved));
+    auto moved = m_extensions_state.pinned.take(*current);
+    m_extensions_state.pinned.insert(index, move(moved));
     save_extensions_state();
     extension_actions_changed();
 }
@@ -1561,7 +1589,7 @@ ErrorOr<void> Application::create_extension_offscreen_document(StringView extens
             exchange(on_load, nullptr)();
     };
     m_extension_offscreen_views.set(key, move(view));
-    m_extension_offscreen_views.get(key).value()->load_from_browser_ui(url);
+    m_extension_offscreen_views.get(key).value()->load_url(url, NavigationInitiator::Extension { extension->id });
     return {};
 }
 
@@ -1599,9 +1627,14 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
 {
     if (url.scheme() != "chrome-extension"sv)
         return Error::from_errno(EINVAL);
+    // NB: A page learns no more from asking about an extension that is not there, or a path that names no file of one,
+    //     than from asking for a file it may not read.
     auto const* extension = extension_with_id(url.serialized_host());
     if (!extension)
-        return Error::from_errno(ENOENT);
+        return Error::from_errno(EACCES);
+    auto path = Web::Extensions::ResourcePath::from_url_path(url.serialize_path());
+    if (!path.has_value())
+        return Error::from_errno(EACCES);
 
     // A process that hosted the extension's own documents, such as its background page or a frame of it in a tab, may
     // read any of its files. Site isolation gives those documents processes of their own. Others may read only the
@@ -1624,20 +1657,18 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
     if (claimed_requesting_origin.has_value() && page.client().may_make_requests_for_origin(*claimed_requesting_origin))
         requesting_origin = claimed_requesting_origin;
 
-    auto path = URL::percent_decode(url.serialize_path());
-    auto relative_path = path.view().trim("/"sv, TrimMode::Left);
-    if (relative_path.trim("/"sv, TrimMode::Right) == favicon_path)
-        return open_favicon_for_extension(*extension, url, relative_path, requester, requesting_origin);
+    if (path->string().trim("/"sv, TrimMode::Right) == favicon_path)
+        return open_favicon_for_extension(*extension, url, *path, requester, requesting_origin);
 
-    return open_extension_file(*extension, url.serialize_path(), requester, requesting_origin);
+    return open_extension_resource(*extension, *path, requester, requesting_origin);
 }
 
 // https://developer.chrome.com/docs/extensions/how-to/ui/favicons
-ErrorOr<IPC::File> Application::open_favicon_for_extension(LoadedExtension const& extension, URL::URL const& url, StringView relative_path, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
+ErrorOr<IPC::File> Application::open_favicon_for_extension(LoadedExtension const& extension, URL::URL const& url, Web::Extensions::ResourcePath const& path, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
 {
     if (!extension_has_permission(extension, "favicon"sv))
         return Error::from_errno(EACCES);
-    if (requester == ExtensionFileRequester::WebPage && !is_web_accessible(extension, relative_path, requesting_origin))
+    if (requester == ExtensionFileRequester::WebPage && !is_web_accessible(extension, path, requesting_origin))
         return Error::from_errno(EACCES);
 
     // The query is form-encoded, as URLSearchParams writes it. The favicon is scaled down to the size, in pixels, which
@@ -1692,7 +1723,7 @@ void Application::start_extension_background_page(LoadedExtension const& extensi
     // The background page is never shown, so it is hosted by a view without a window.
     auto view = HeadlessWebView::create(theme, { 800, 600 });
     m_extension_background_views.set(extension.id, move(view));
-    m_extension_background_views.get(extension.id).value()->load_from_browser_ui(*url);
+    m_extension_background_views.get(extension.id).value()->load_url(*url, NavigationInitiator::Extension { extension.id });
 }
 
 void Application::rebuild_content_blocker_list_paths()
@@ -1970,10 +2001,10 @@ void Application::activate_or_open_tab_with_url(URL::URL const& url) const
         open_url_in_new_tab(url, Web::HTML::ActivateTab::Yes);
 }
 
-void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, ViewImplementation const* source_view) const
+void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, NavigationInitiator initiator, ViewImplementation const* source_view) const
 {
     if (auto view = open_blank_new_tab(activate_tab, source_view); view.has_value())
-        view->load(move(navigation));
+        view->load(move(navigation), move(initiator));
 }
 
 void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
@@ -4303,7 +4334,7 @@ void Application::navigate_tab(DevTools::TabDescription const& description, Stri
     if (!parsed_url.has_value())
         return;
 
-    view->load_from_browser_ui(*parsed_url);
+    view->load_url(*parsed_url, NavigationInitiator::DevTools {});
 }
 
 void Application::traverse_the_history_by_delta(DevTools::TabDescription const& description, int delta) const

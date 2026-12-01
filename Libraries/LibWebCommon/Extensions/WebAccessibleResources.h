@@ -10,13 +10,14 @@
 #include <AK/Optional.h>
 #include <LibURL/Forward.h>
 #include <LibWebCommon/Export.h>
+#include <LibWebCommon/Extensions/ResourcePath.h>
 
 namespace Web::Extensions {
 
-// Whether an extension, by its manifest, lets what made a request, of an origin, load the file at the path, relative to
-// the extension's root. Manifest V2 makes its web-accessible resources accessible to every page; Manifest V3 names the
-// sites and extensions that may load each of them, so it needs the requesting origin.
+// Whether an extension, by its manifest, lets what made a request, of an origin, load the file at the path. Manifest V2
+// makes its web-accessible resources accessible to every page; Manifest V3 names the sites and extensions that may load
+// each of them, so it needs the requesting origin.
 // https://developer.chrome.com/docs/extensions/reference/manifest/web-accessible-resources
-WEBCOMMON_API bool is_web_accessible_resource(JsonObject const& manifest, StringView path, Optional<URL::Origin> const& requesting_origin);
+WEBCOMMON_API bool is_web_accessible_resource(JsonObject const& manifest, ResourcePath const&, Optional<URL::Origin> const& requesting_origin);
 
 }

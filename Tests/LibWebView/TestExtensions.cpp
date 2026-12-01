@@ -16,7 +16,9 @@
 #include <LibTest/TestCase.h>
 #include <LibURL/Origin.h>
 #include <LibURL/Parser.h>
+#include <LibWebView/ExtensionInstaller.h>
 #include <LibWebView/ExtensionPackage.h>
+#include <LibWebView/ExtensionRecords.h>
 #include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/NotificationManager.h>
@@ -44,13 +46,18 @@ static Optional<URL::Origin> origin_of(StringView url)
     return URL::Parser::basic_parse(url)->origin();
 }
 
+static Web::Extensions::ResourcePath resource(StringView path)
+{
+    return Web::Extensions::ResourcePath::from_manifest_string(path).release_value();
+}
+
 TEST_CASE(manifest_v2_resources_are_accessible_to_every_page)
 {
     auto extension = extension_with_manifest(R"({ "manifest_version": 2, "web_accessible_resources": ["images/*.png", "/page.html"] })"sv);
 
-    EXPECT(WebView::is_web_accessible(extension, "images/icon.png"sv, origin_of("https://example.com/"sv)));
-    EXPECT(WebView::is_web_accessible(extension, "page.html"sv, {}));
-    EXPECT(!WebView::is_web_accessible(extension, "secret.html"sv, origin_of("https://example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("images/icon.png"sv), origin_of("https://example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("page.html"sv), {}));
+    EXPECT(!WebView::is_web_accessible(extension, resource("secret.html"sv), origin_of("https://example.com/"sv)));
 }
 
 TEST_CASE(manifest_v3_resources_are_accessible_to_the_sites_they_match)
@@ -60,15 +67,15 @@ TEST_CASE(manifest_v3_resources_are_accessible_to_the_sites_they_match)
         { "resources": ["everywhere.css"], "matches": ["<all_urls>"] }
     ] })"sv);
 
-    EXPECT(WebView::is_web_accessible(extension, "frame.html"sv, origin_of("https://www.example.com/page"sv)));
-    EXPECT(WebView::is_web_accessible(extension, "frame.html"sv, origin_of("https://example.com/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "frame.html"sv, origin_of("https://example.org/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "frame.html"sv, origin_of("http://www.example.com/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "frame.html"sv, {}));
+    EXPECT(WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("https://www.example.com/page"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("https://example.com/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("https://example.org/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("http://www.example.com/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("frame.html"sv), {}));
 
-    EXPECT(WebView::is_web_accessible(extension, "everywhere.css"sv, origin_of("http://127.0.0.1:8000/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "everywhere.css"sv, URL::Origin::create_opaque()));
-    EXPECT(!WebView::is_web_accessible(extension, "secret.html"sv, origin_of("https://www.example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("everywhere.css"sv), origin_of("http://127.0.0.1:8000/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("everywhere.css"sv), URL::Origin::create_opaque()));
+    EXPECT(!WebView::is_web_accessible(extension, resource("secret.html"sv), origin_of("https://www.example.com/"sv)));
 }
 
 TEST_CASE(manifest_v3_resources_are_accessible_to_the_extensions_they_name)
@@ -82,11 +89,11 @@ TEST_CASE(manifest_v3_resources_are_accessible_to_the_extensions_they_name)
     auto named = origin_of("chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/"sv);
     auto other = origin_of("chrome-extension://cccccccccccccccccccccccccccccccc/"sv);
 
-    EXPECT(WebView::is_web_accessible(extension, "for-one.js"sv, named));
-    EXPECT(!WebView::is_web_accessible(extension, "for-one.js"sv, other));
-    EXPECT(WebView::is_web_accessible(extension, "for-all.js"sv, other));
-    EXPECT(!WebView::is_web_accessible(extension, "for-pages.js"sv, other));
-    EXPECT(!WebView::is_web_accessible(extension, "for-all.js"sv, origin_of("https://example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("for-one.js"sv), named));
+    EXPECT(!WebView::is_web_accessible(extension, resource("for-one.js"sv), other));
+    EXPECT(WebView::is_web_accessible(extension, resource("for-all.js"sv), other));
+    EXPECT(!WebView::is_web_accessible(extension, resource("for-pages.js"sv), other));
+    EXPECT(!WebView::is_web_accessible(extension, resource("for-all.js"sv), origin_of("https://example.com/"sv)));
 }
 
 namespace {
@@ -127,9 +134,21 @@ private:
 
 }
 
+// Opens the file a chrome-extension: URL with the path names, as the browser does for a page of https://example.com.
+static ErrorOr<IPC::File> open_url_path(WebView::LoadedExtension const& extension, StringView url_path, WebView::ExtensionFileRequester requester)
+{
+    auto url = URL::Parser::basic_parse(ByteString::formatted("chrome-extension://{}{}", extension.id, url_path));
+    if (!url.has_value())
+        return Error::from_errno(EACCES);
+    auto path = Web::Extensions::ResourcePath::from_url_path(url->serialize_path());
+    if (!path.has_value())
+        return Error::from_errno(EACCES);
+    return WebView::open_extension_resource(extension, *path, requester, origin_of("https://example.com/"sv));
+}
+
 static ByteString read_file_of(WebView::LoadedExtension const& extension, StringView url_path, WebView::ExtensionFileRequester requester = WebView::ExtensionFileRequester::ExtensionPage)
 {
-    auto file = WebView::open_extension_file(extension, url_path, requester, origin_of("https://example.com/"sv));
+    auto file = open_url_path(extension, url_path, requester);
     if (file.is_error())
         return {};
     auto stream = MUST(Core::File::adopt_fd(file.value().take_fd(), Core::File::OpenMode::Read));
@@ -139,7 +158,7 @@ static ByteString read_file_of(WebView::LoadedExtension const& extension, String
 
 static void expect_refused(WebView::LoadedExtension const& extension, StringView url_path, WebView::ExtensionFileRequester requester = WebView::ExtensionFileRequester::ExtensionPage)
 {
-    if (!WebView::open_extension_file(extension, url_path, requester, origin_of("https://example.com/"sv)).is_error())
+    if (!open_url_path(extension, url_path, requester).is_error())
         FAIL(ByteString::formatted("{} was opened", url_path));
 }
 
@@ -222,7 +241,130 @@ TEST_CASE(web_pages_read_only_web_accessible_files)
     expect_refused(extension, "/sub/%2e%2e/page.html"sv, WebView::ExtensionFileRequester::WebPage);
     expect_refused(extension, "/sub/..%2fpage.html"sv, WebView::ExtensionFileRequester::WebPage);
     expect_refused(extension, "/sub%2f..%2fpage.html"sv, WebView::ExtensionFileRequester::WebPage);
-    EXPECT_EQ(read_file_of(extension, "/page.html/..%2fsub/script.js"sv, WebView::ExtensionFileRequester::WebPage), "script"sv);
+    // An encoded '/' names no file, even where it would lead to one that is web accessible.
+    expect_refused(extension, "/page.html/..%2fsub/script.js"sv, WebView::ExtensionFileRequester::WebPage);
+}
+
+// A NUL, '/' or '\' that a path spells with percent-encoding would let what checks the path and what opens the file
+// disagree about which file it is: "hidden.txt%00.js" is web accessible as a .js file, but was opened as hidden.txt.
+TEST_CASE(encoded_nuls_and_separators_do_not_reach_web_accessible_files)
+{
+    ExtensionDirectory directory;
+    directory.write_file("ext/hidden.txt"sv, "hidden"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["*.js"], "matches": ["<all_urls>"] }
+    ] })"sv);
+
+    EXPECT_EQ(read_file_of(extension, "/sub/script.js"sv, WebView::ExtensionFileRequester::WebPage), "script"sv);
+    for (auto path : { "/hidden.txt%00.js"sv, "/hidden.txt%00/x.js"sv, "/sub%2fscript.js"sv, "/sub%2Fscript.js"sv, "/sub%5cscript.js"sv, "/hidden.txt%0a.js"sv })
+        expect_refused(extension, path, WebView::ExtensionFileRequester::WebPage);
+}
+
+// A web page learns nothing from why it may not read a file: whether it is there, private, or named by a malformed path.
+TEST_CASE(web_pages_get_the_same_error_for_missing_and_private_files)
+{
+    ExtensionDirectory directory;
+    directory.write_file("ext/hidden.txt"sv, "hidden"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["*.js"], "matches": ["<all_urls>"] }
+    ] })"sv);
+
+    for (auto path : { "/hidden.txt"sv, "/missing.txt"sv, "/missing.js"sv, "/hidden.txt%00.js"sv, "/missing.txt%00.js"sv, "/..%2fsecret.txt"sv }) {
+        auto file = open_url_path(extension, path, WebView::ExtensionFileRequester::WebPage);
+        EXPECT(file.is_error());
+        if (file.is_error()) {
+            EXPECT(file.error().is_errno());
+            EXPECT_EQ(file.error().code(), EACCES);
+        }
+    }
+}
+
+// The browser keeps what it knows of the extension in _metadata, which no page may read, in any case.
+TEST_CASE(the_metadata_folder_is_not_a_file_of_the_extension)
+{
+    ExtensionDirectory directory;
+    MUST(Core::System::mkdir(directory.join("ext/_metadata"sv), 0700));
+    directory.write_file("ext/_metadata/verified_contents.json"sv, "{}"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 2, "web_accessible_resources": ["*"] })"sv);
+
+    for (auto path : { "/_metadata/verified_contents.json"sv, "/_METADATA/verified_contents.json"sv, "/_Metadata/verified_contents.json"sv }) {
+        expect_refused(extension, path);
+        expect_refused(extension, path, WebView::ExtensionFileRequester::WebPage);
+    }
+}
+
+// On a file system that ignores case, a path may name a file whose name on disk is spelled otherwise. A web page may
+// read it only if its name on disk is web accessible too.
+TEST_CASE(web_accessible_files_are_matched_by_their_names_on_disk)
+{
+    ExtensionDirectory directory;
+    directory.write_file("ext/Hidden.txt"sv, "hidden"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["hidden.txt", "HIDDEN.TXT"], "matches": ["<all_urls>"] }
+    ] })"sv);
+
+    expect_refused(extension, "/hidden.txt"sv, WebView::ExtensionFileRequester::WebPage);
+    expect_refused(extension, "/HIDDEN.TXT"sv, WebView::ExtensionFileRequester::WebPage);
+    EXPECT_EQ(read_file_of(extension, "/Hidden.txt"sv), "hidden"sv);
+}
+
+// The browser unpacks a package's files with one name each. Another name of one would be a hard link from elsewhere.
+TEST_CASE(files_of_packages_with_other_names_are_refused)
+{
+    ExtensionDirectory directory;
+    MUST(Core::System::link(directory.join("secret.txt"sv), directory.join("ext/linked.txt"sv)));
+    auto extension = directory.extension(R"({ "manifest_version": 2, "web_accessible_resources": ["*"] })"sv);
+
+    EXPECT_EQ(read_file_of(extension, "/linked.txt"sv), "secret"sv);
+
+    extension.location = WebView::ExtensionLocation::ZipFile;
+    EXPECT_EQ(read_file_of(extension, "/page.html"sv), "page"sv);
+    EXPECT_EQ(read_file_of(extension, "/page.html"sv, WebView::ExtensionFileRequester::WebPage), "page"sv);
+    expect_refused(extension, "/linked.txt"sv);
+    expect_refused(extension, "/linked.txt"sv, WebView::ExtensionFileRequester::WebPage);
+    EXPECT(WebView::read_extension_resource(extension, resource("linked.txt"sv)).is_error());
+}
+
+// The files a manifest names are read through the same opener as those pages ask for: a link may not lead out of the
+// extension's directory, and a path with a NUL names no file.
+TEST_CASE(manifest_files_may_not_be_links_out_of_the_extension)
+{
+    ExtensionDirectory directory;
+    directory.write_file("secret.json"sv, R"({ "secret": { "message": "secret" } })"sv);
+    directory.write_file("ext/messages.json"sv, R"({ "name": { "message": "name" } })"sv);
+    MUST(Core::System::mkdir(directory.join("ext/_locales"sv), 0700));
+    MUST(Core::System::mkdir(directory.join("ext/_locales/en"sv), 0700));
+    MUST(Core::System::mkdir(directory.join("ext/_locales/de"sv), 0700));
+
+    auto write_manifest = [&](StringView js) {
+        directory.write_file("ext/manifest.json"sv, ByteString::formatted(R"({{ "manifest_version": 3, "name": "__MSG_name__", "version": "1",
+            "default_locale": "en", "content_scripts": [{{ "matches": ["<all_urls>"], "js": [{}] }}] }})", js));
+    };
+
+    // A link inside the directory is followed.
+    MUST(Core::System::symlink(directory.join("ext/sub/script.js"sv), directory.join("ext/inside.js"sv)));
+    MUST(Core::System::symlink(directory.join("ext/messages.json"sv), directory.join("ext/_locales/en/messages.json"sv)));
+    write_manifest(R"("inside.js")"sv);
+    auto extension = MUST(WebView::load_unpacked_extension(directory.directory()));
+    WebView::localize_extension(extension, Vector { "en"_string });
+    EXPECT_EQ(extension.content_scripts.serialized().contains("script"sv), true);
+    EXPECT_EQ(extension.name, "name"sv);
+
+    // One that leads out of it is not.
+    MUST(Core::System::symlink(directory.join("secret.txt"sv), directory.join("ext/content.js"sv)));
+    write_manifest(R"("content.js")"sv);
+    EXPECT(WebView::load_unpacked_extension(directory.directory()).is_error());
+
+    MUST(Core::System::symlink(directory.join("secret.json"sv), directory.join("ext/_locales/de/messages.json"sv)));
+    write_manifest(R"("sub/script.js")"sv);
+    extension = MUST(WebView::load_unpacked_extension(directory.directory()));
+    WebView::localize_extension(extension, Vector { "de"_string });
+    EXPECT(!extension.messages_json.contains("secret"sv));
+
+    for (auto js : { R"("sub/script.js\u0000.txt")"sv, R"("../secret.txt")"sv, R"("./sub/script.js")"sv, R"("sub//script.js")"sv, R"("sub\\script.js")"sv }) {
+        write_manifest(js);
+        EXPECT(WebView::load_unpacked_extension(directory.directory()).is_error());
+    }
 }
 
 // A CRX3 file Chromium packed (--pack-extension) from a folder whose only file is this manifest.json:
@@ -475,6 +617,267 @@ TEST_CASE(manifest_keys_give_the_extension_id)
     EXPECT(WebView::load_unpacked_extension(directory.path().string()).is_error());
 }
 
+// An exclude_matches pattern that does not parse would exclude nothing, so the content script would run where the
+// extension meant it not to. The extension does not load instead, as in Chromium.
+TEST_CASE(invalid_exclude_matches_fail_the_load)
+{
+    Test::TemporaryDirectory directory { "TestExtensions"sv };
+    write_file(directory.path().append("cs.js"sv), "0"sv.bytes());
+
+    auto manifest_with_exclude_matches = [](StringView exclude_matches) {
+        return ByteString::formatted(R"({{ "manifest_version": 3, "name": "Excluding", "version": "1",
+            "content_scripts": [{{ "matches": ["<all_urls>"], "exclude_matches": [{}], "js": ["cs.js"] }}] }})",
+            exclude_matches);
+    };
+
+    auto manifest = manifest_with_exclude_matches(R"("*://bank.test/*")"sv);
+    write_file(directory.path().append("manifest.json"sv), manifest.bytes());
+    EXPECT(!WebView::load_unpacked_extension(directory.path().string()).is_error());
+
+    for (auto exclude_matches : { R"("http://a*b/*")"sv, R"("*://bank.test/*", "*://*../*")"sv, R"("https://user@bank.test/*")"sv, R"("bank.test")"sv }) {
+        manifest = manifest_with_exclude_matches(exclude_matches);
+        write_file(directory.path().append("manifest.json"sv), manifest.bytes());
+        auto result = WebView::load_unpacked_extension(directory.path().string());
+        EXPECT(result.is_error());
+    }
+}
+
+// Like Chromium, a version is one to four integers from 0 to 65535, separated by dots, none of them but 0 starting with
+// a 0, so that comparing two versions can never be fooled by what one says.
+// https://developer.chrome.com/docs/extensions/reference/manifest/version
+TEST_CASE(manifest_versions_must_be_chromium_versions)
+{
+    Test::TemporaryDirectory directory { "TestExtensions"sv };
+    auto loads_with_version = [&](Optional<StringView> version) {
+        auto manifest = ByteString::formatted(R"({{ "manifest_version": 3, "name": "Versioned"{} }})",
+            version.has_value() ? ByteString::formatted(R"(, "version": "{}")", *version) : ByteString {});
+        write_file(directory.path().append("manifest.json"sv), manifest.bytes());
+        return !WebView::load_unpacked_extension(directory.path().string()).is_error();
+    };
+
+    for (auto version : { "0"sv, "1"sv, "1.0"sv, "2.4.2"sv, "2026.11.0"sv, "1.2.3.4"sv, "65535.65535.65535.65535"sv, "10.0.0"sv })
+        EXPECT(loads_with_version(version));
+    for (auto version : { ""sv, "1."sv, ".1"sv, "1..2"sv, "1.2.3.4.5"sv, "2.0.evil"sv, "65536"sv, "99999999999999999999"sv,
+             "01"sv, "1.02"sv, "1.00"sv, "-1"sv, "+1"sv, "1.2a"sv, " 1"sv, "1 "sv, "1,2"sv, "0x10"sv }) {
+        if (loads_with_version(version))
+            FAIL(ByteString::formatted("version \"{}\" loaded", version));
+    }
+    EXPECT(!loads_with_version({}));
+
+    EXPECT(WebView::is_valid_extension_version("1.0.0.0"sv));
+    EXPECT(!WebView::is_valid_extension_version("1.0.0.0.0"sv));
+    EXPECT(!WebView::is_valid_extension_version("00"sv));
+    EXPECT(!WebView::is_valid_extension_version("1.65536"sv));
+}
+
+// Every way an extension's files can be installed is decided by one table: an ID stays with the source and folder it was
+// installed from, a signed package never goes back to an older version, and the user is asked about the permissions
+// that Chromium warns of whenever an extension would gain them.
+TEST_CASE(extension_installs_are_decided_by_one_table)
+{
+    using WebView::ExtensionLocation;
+    using WebView::InstallKind;
+    using WebView::InstallRequest;
+
+    auto extension = [](StringView version, StringView manifest = R"({ "manifest_version": 3, "permissions": ["storage"] })"sv) {
+        auto extension = extension_with_manifest(manifest);
+        extension.version = MUST(String::from_utf8(version));
+        return extension;
+    };
+    auto store_directory = "/profile/Extensions/Packed/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"sv;
+    auto installed_v2 = extension("2"sv);
+    WebView::InstalledExtension store_install { ExtensionLocation::WebStore, store_directory, installed_v2 };
+    WebView::InstalledExtension unpacked_install { ExtensionLocation::Unpacked, "/home/me/ext"sv, installed_v2 };
+
+    auto decide = [](Optional<WebView::InstalledExtension const&> installed, WebView::LoadedExtension const& staged, ExtensionLocation location, StringView directory, InstallRequest request, Optional<String> expected_version = {}) {
+        return WebView::decide_install(installed, { staged, location, directory, move(expected_version) }, request);
+    };
+    auto kind_of = [](ErrorOr<WebView::InstallDecision> const& decision) -> Optional<InstallKind> {
+        if (decision.is_error())
+            return {};
+        return decision.value().kind;
+    };
+
+    auto v1 = extension("1"sv);
+    auto v2 = extension("2"sv);
+    auto v3 = extension("3"sv);
+    auto v10 = extension("10"sv);
+
+    // A new extension.
+    EXPECT(kind_of(decide({}, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Fresh);
+    EXPECT(kind_of(decide({}, v1, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Install)) == InstallKind::Fresh);
+    EXPECT(decide({}, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Update).is_error());
+    EXPECT(decide({}, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+
+    // A package from the store, again: newer, the same, older, as the updater downloads it, and loaded again.
+    EXPECT(kind_of(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Update);
+    EXPECT(kind_of(decide(store_install, v10, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Update);
+    EXPECT(kind_of(decide(store_install, v2, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Reinstall);
+    EXPECT(decide(store_install, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Install).is_error());
+    EXPECT(kind_of(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Update)) == InstallKind::Update);
+    EXPECT(decide(store_install, v2, ExtensionLocation::WebStore, store_directory, InstallRequest::Update).is_error());
+    EXPECT(decide(store_install, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Update).is_error());
+    EXPECT(kind_of(decide(store_install, v2, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload)) == InstallKind::Reload);
+    EXPECT(decide(store_install, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+
+    // An update is the version its update manifest said it is.
+    EXPECT(kind_of(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Update, "3"_string)) == InstallKind::Update);
+    EXPECT(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Update, "4"_string).is_error());
+
+    // The ID stays with the source and the folder it was installed from, both ways.
+    EXPECT(decide(store_install, v3, ExtensionLocation::CrxFile, store_directory, InstallRequest::Install).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::ZipFile, "/profile/Extensions/Packed/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"sv, InstallRequest::Install).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::Unpacked, "/home/me/impostor"sv, InstallRequest::Install).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::CommandLine, "/home/me/impostor"sv, InstallRequest::Install).is_error());
+    EXPECT(decide(unpacked_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Install).is_error());
+    EXPECT(decide(unpacked_install, v3, ExtensionLocation::Unpacked, "/home/me/another"sv, InstallRequest::Install).is_error());
+
+    // Nor may files of another ID come in its place.
+    auto other = extension("3"sv);
+    other.id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_string;
+    EXPECT(decide(store_install, other, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+
+    // The user's own folder is loaded again whatever its version, and never updated.
+    EXPECT(kind_of(decide(unpacked_install, v1, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Install)) == InstallKind::DeveloperReload);
+    EXPECT(kind_of(decide(unpacked_install, v3, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Reload)) == InstallKind::DeveloperReload);
+    EXPECT(decide(unpacked_install, v3, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Update).is_error());
+
+    // A package from a .zip file is not updated, though installed again it may be.
+    WebView::InstalledExtension zip_install { ExtensionLocation::ZipFile, "/profile/Extensions/Packed/cccccccccccccccccccccccccccccccc"sv, installed_v2 };
+    EXPECT(kind_of(decide(zip_install, v3, ExtensionLocation::ZipFile, zip_install.directory, InstallRequest::Install)) == InstallKind::Update);
+    EXPECT(decide(zip_install, v3, ExtensionLocation::ZipFile, zip_install.directory, InstallRequest::Update).is_error());
+
+    // The user is asked about everything a new extension asks for that Chromium warns of, and about what a version
+    // gains over the one installed. A host pattern the installed one covers gains nothing.
+    auto asks_for_tabs = extension("3"sv, R"({ "manifest_version": 3, "permissions": ["storage", "tabs"], "host_permissions": ["https://example.com/*"] })"sv);
+    auto fresh = MUST(decide({}, asks_for_tabs, ExtensionLocation::WebStore, store_directory, InstallRequest::Install));
+    EXPECT_EQ(fresh.needs_approval.permissions, Vector<String> { "tabs"_string });
+    EXPECT_EQ(fresh.needs_approval.origins, Vector<String> { "https://example.com/*"_string });
+    auto update = MUST(decide(store_install, asks_for_tabs, ExtensionLocation::WebStore, store_directory, InstallRequest::Update));
+    EXPECT_EQ(update.needs_approval.permissions, Vector<String> { "tabs"_string });
+    EXPECT_EQ(update.needs_approval.origins, Vector<String> { "https://example.com/*"_string });
+
+    auto everywhere = extension("2"sv, R"({ "manifest_version": 3, "host_permissions": ["<all_urls>"] })"sv);
+    auto narrower = extension("3"sv, R"({ "manifest_version": 3, "host_permissions": ["*://*/*"] })"sv);
+    WebView::InstalledExtension everywhere_install { ExtensionLocation::WebStore, store_directory, everywhere };
+    auto narrowed = MUST(decide(everywhere_install, narrower, ExtensionLocation::WebStore, store_directory, InstallRequest::Update));
+    EXPECT(narrowed.needs_approval.permissions.is_empty());
+    EXPECT(narrowed.needs_approval.origins.is_empty());
+
+    // Nothing is asked of the user's own folders loaded again, nor of those --load-extension names.
+    EXPECT(MUST(decide(unpacked_install, asks_for_tabs, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Reload)).needs_approval.permissions.is_empty());
+    EXPECT(MUST(decide({}, asks_for_tabs, ExtensionLocation::CommandLine, "/home/me/ext"sv, InstallRequest::Install)).needs_approval.permissions.is_empty());
+    EXPECT(!MUST(decide({}, asks_for_tabs, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Install)).needs_approval.permissions.is_empty());
+}
+
+// The first format of extensions.json listed the folders to load, and kept what the user chose in lists by ID. Each
+// folder becomes the record of the extension it loads as, with where it came from, which only its files tell.
+TEST_CASE(extensions_json_of_the_first_format_is_migrated)
+{
+    Test::TemporaryDirectory directory { "TestExtensions"sv };
+    auto root = MUST(FileSystem::real_path(directory.path().string()));
+    auto packages = LexicalPath::join(root, "Packed"sv).string();
+    MUST(Core::System::mkdir(packages, 0700));
+
+    // NB: Nothing checks a key when loading, so any bytes make one, and the ID is that of their digest.
+    auto key_for = [](StringView bytes) { return MUST(encode_base64(bytes.bytes())); };
+    auto id_for = [](StringView bytes) { return WebView::extension_id_for_public_key(bytes.bytes()); };
+    auto store_id = id_for("store"sv);
+    auto crx_id = id_for("crx"sv);
+    auto impostor_id = id_for("someone else's"sv);
+    auto unpacked_id = id_for("unpacked"sv);
+    auto command_line_id = id_for("command line"sv);
+    auto zip_folder = id_for("the path of a .zip file"sv);
+
+    auto make_folder = [&](ByteString const& folder, Optional<StringView> key, Optional<StringView> update_url = {}) {
+        MUST(Core::System::mkdir(folder, 0700));
+        auto manifest = ByteString::formatted(R"({{ "manifest_version": 3, "name": "{}", "version": "1.2"{}{} }})",
+            LexicalPath::basename(folder),
+            key.has_value() ? ByteString::formatted(R"(, "key": "{}")", key_for(*key)) : ByteString {},
+            update_url.has_value() ? ByteString::formatted(R"(, "update_url": "{}")", *update_url) : ByteString {});
+        write_file(LexicalPath { folder }.append("manifest.json"sv), manifest.bytes());
+        return folder;
+    };
+    auto store = make_folder(LexicalPath::join(packages, store_id).string(), "store"sv, "https://clients2.google.com/service/update2/crx"sv);
+    auto crx = make_folder(LexicalPath::join(packages, crx_id).string(), "crx"sv, "https://example.com/updates.xml"sv);
+    // A .zip file's folder is named after the archive's path, so a key in it proves nothing.
+    auto zip = make_folder(LexicalPath::join(packages, zip_folder).string(), "someone else's"sv, "https://clients2.google.com/service/update2/crx"sv);
+    auto unpacked = make_folder(LexicalPath::join(root, "unpacked"sv).string(), "unpacked"sv);
+    auto duplicate = make_folder(LexicalPath::join(root, "duplicate"sv).string(), "unpacked"sv);
+    auto broken = LexicalPath::join(root, "broken"sv).string();
+
+    auto first_format = MUST(JsonParser::parse(ByteString::formatted(R"({{
+        "disabled": ["{}", "{}"],
+        "unpacked": ["{}", "{}", "{}", "{}", "{}", "{}"],
+        "pinned": ["{}", "{}", "{}"],
+        "granted": {{ "{}": {{ "permissions": ["history"], "origins": ["https://example.com/*"] }} }},
+        "shortcuts": {{ "{}": {{ "go": "Alt+Shift+G" }}, "{}": {{ "_execute_action": "" }} }}
+    }})",
+        crx_id, command_line_id,
+        store, crx, zip, unpacked, duplicate, broken,
+        unpacked_id, store_id, command_line_id,
+        store_id,
+        unpacked_id, command_line_id))).as_object();
+    EXPECT(WebView::is_first_extensions_state_format(first_format));
+
+    // As the browser loads a folder: one where it unpacks packages is named after the ID unless a key says otherwise.
+    auto load = [&](ByteString const& path) -> ErrorOr<WebView::LoadedExtension> {
+        auto real_path = TRY(FileSystem::real_path(path));
+        Optional<String> id_without_key;
+        if (LexicalPath { real_path }.parent().string() == packages)
+            id_without_key = MUST(String::from_byte_string(LexicalPath::basename(real_path)));
+        return WebView::load_unpacked_extension(real_path, id_without_key);
+    };
+    auto state = WebView::migrate_extensions_state(first_format, packages, move(load));
+
+    auto install_of = [&](StringView id) { return state.extensions.get(id).value().install; };
+    EXPECT_EQ(state.extensions.keys(), (Vector<String> { store_id, crx_id, impostor_id, unpacked_id, command_line_id }));
+    EXPECT(install_of(store_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::WebStore, store, "1.2"_string });
+    EXPECT(install_of(crx_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::CrxFile, crx, "1.2"_string });
+    EXPECT(install_of(impostor_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::ZipFile, zip, "1.2"_string });
+    EXPECT(install_of(unpacked_id) == WebView::ExtensionInstall { WebView::ExtensionLocation::Unpacked, unpacked, "1.2"_string });
+    EXPECT(!install_of(command_line_id).has_value());
+
+    // The second folder of one ID, and one that does not load, are tried again each time the browser starts.
+    EXPECT_EQ(state.unpacked_failures, (Vector<ByteString> { duplicate, broken }));
+
+    // What the user chose stays with the IDs, whether installed or not.
+    EXPECT(state.extensions.get(store_id)->settings.enabled);
+    EXPECT(!state.extensions.get(crx_id)->settings.enabled);
+    EXPECT(!state.extensions.get(command_line_id)->settings.enabled);
+    EXPECT(!state.extensions.get(store_id)->settings.file_access);
+    EXPECT(!state.extensions.get(store_id)->settings.allowed_in_private);
+    EXPECT_EQ(state.extensions.get(store_id)->granted.permissions, Vector<String> { "history"_string });
+    EXPECT_EQ(state.extensions.get(store_id)->granted.origins, Vector<String> { "https://example.com/*"_string });
+    EXPECT_EQ(state.extensions.get(unpacked_id)->shortcuts.get("go"sv), "Alt+Shift+G"_string);
+    EXPECT_EQ(state.extensions.get(command_line_id)->shortcuts.get("_execute_action"sv), String {});
+    EXPECT_EQ(state.pinned, (Vector<String> { unpacked_id, store_id, command_line_id }));
+
+    // The records are written with the schema, and read back the same.
+    auto json = state.to_json();
+    EXPECT(!WebView::is_first_extensions_state_format(json));
+    EXPECT_EQ(json.get_integer<i64>("schema"sv), 2);
+    auto read_back = WebView::ExtensionsState::from_json(MUST(JsonParser::parse(json.serialized())).as_object());
+    EXPECT_EQ(read_back.extensions.keys(), state.extensions.keys());
+    for (auto const& [id, record] : state.extensions) {
+        auto const& other = read_back.extensions.get(id).value();
+        EXPECT(other.install == record.install);
+        EXPECT(other.settings == record.settings);
+        EXPECT_EQ(other.granted.permissions, record.granted.permissions);
+        EXPECT_EQ(other.granted.origins, record.granted.origins);
+        EXPECT(other.shortcuts == record.shortcuts);
+    }
+    EXPECT_EQ(read_back.unpacked_failures, state.unpacked_failures);
+    EXPECT_EQ(read_back.pinned, state.pinned);
+    EXPECT_EQ(read_back.to_json().serialized(), json.serialized());
+
+    // A record never says that --load-extension named a folder, which it does only while it does.
+    auto with_command_line = MUST(JsonParser::parse(ByteString::formatted(R"({{ "schema": 2, "extensions": {{
+        "{}": {{ "location": "command-line", "directory": "{}", "version": "1" }} }} }})", unpacked_id, unpacked))).as_object();
+    EXPECT(!WebView::ExtensionsState::from_json(with_command_line).extensions.get(unpacked_id)->install.has_value());
+}
+
 TEST_CASE(manifests_name_required_and_optional_permissions)
 {
     auto extension = extension_with_manifest(R"~~~({"manifest_version": 3,
@@ -620,6 +1023,17 @@ TEST_CASE(match_patterns_cover_narrower_ones)
     EXPECT(!WebView::match_pattern_covers("https://example.com/docs/*"sv, "https://example.com/*"sv));
     EXPECT(!WebView::match_pattern_covers("https://www.example.org/*"sv, "https://*.example.org/*"sv));
     EXPECT(!WebView::match_pattern_covers("*://*/*"sv, "file:///*"sv));
+
+    // A subdomain wildcard covers a narrower one.
+    EXPECT(WebView::match_pattern_covers("https://*.example.com/*"sv, "https://*.www.example.com/*"sv));
+    EXPECT(!WebView::match_pattern_covers("https://*.www.example.com/*"sv, "https://*.example.com/*"sv));
+
+    // <all_urls> does not reach extension pages, so it covers no pattern of them.
+    EXPECT(!WebView::match_pattern_covers("<all_urls>"sv, "chrome-extension://*/*"sv));
+    EXPECT(!WebView::match_pattern_covers("<all_urls>"sv, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/*"sv));
+
+    // A pattern that does not parse covers nothing, even itself.
+    EXPECT(!WebView::match_pattern_covers("https://exa*mple.com/*"sv, "https://exa*mple.com/*"sv));
 }
 
 static ByteString describe(Vector<WebView::TabMove> const& moves)

@@ -109,6 +109,7 @@ private:
     virtual void view_did_show_permission_prompt(u64 view_id, WebView::PermissionPromptRequest request) override;
     virtual void view_load_navigation(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation) override;
     virtual void view_open_navigation_in_new_tab(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab) override;
+    static WebView::NavigationInitiator initiator_of_navigation_from_ui(Web::HTML::PreparedNavigationDescriptor const&);
     virtual void view_open_navigation_in_new_window(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private) override;
     virtual void view_traverse_the_history_to_step(u64 view_id, i32 step) override;
     virtual void view_set_reports_session_history(u64 view_id, bool reports_session_history) override;

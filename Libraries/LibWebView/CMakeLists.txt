@@ -36,7 +36,9 @@ set(SOURCES
     ExtensionContextMenus.cpp
     ExtensionHost.cpp
     ExtensionIdle.cpp
+    ExtensionInstaller.cpp
     ExtensionPackage.cpp
+    ExtensionRecords.cpp
     ExtensionUpdater.cpp
     Extensions.cpp
     ExternalURLHandler.cpp

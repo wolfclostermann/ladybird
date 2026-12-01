@@ -907,26 +907,31 @@ void ViewImplementation::set_has_system_focus(bool has_system_focus)
 
 void ViewImplementation::load_from_browser_ui(URL::URL const& url, Web::Bindings::NavigationHistoryBehavior history_handling)
 {
-    load(traversable().prepare_navigation(url, {}, history_handling), UserSelectedLocalFile {});
+    load_url(url, NavigationInitiator::BrowserUI {}, history_handling);
+}
+
+void ViewImplementation::load_url(URL::URL const& url, NavigationInitiator initiator, Web::Bindings::NavigationHistoryBehavior history_handling)
+{
+    load(traversable().prepare_navigation(url, {}, history_handling), move(initiator), UserSelectedLocalFile {});
 }
 
 // A navigation a page asked the browser's UI to start for it — a link opened with a middle-click, e.g. — whose
 // source is still that page.
-void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation, LocalFileAccess local_file_access)
+void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation, NavigationInitiator initiator, LocalFileAccess local_file_access)
 {
     if (on_before_browser_initiated_navigation)
         on_before_browser_initiated_navigation();
 
     if (auto const& fetch_client = navigation.source_snapshot_params.fetch_client; local_file_access.has<Empty>() && fetch_client.has_value())
         local_file_access = WebContentClient::local_file_access_of_process_hosting(fetch_client->id);
-    prepare_for_navigation_after_crash(NavigationToRetry { navigation.url, prepare_navigation_to_retry(navigation), local_file_access });
+    prepare_for_navigation_after_crash(NavigationToRetry { navigation.url, prepare_navigation_to_retry(navigation), local_file_access, initiator });
     m_last_stopped_navigation.clear();
     if (navigation.url.scheme() != "javascript"sv) {
         if (navigation.url.fragment().has_value() && navigation.url.fragment()->contains(":~:"sv))
             m_text_fragment_indication_is_visible = true;
         m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url, navigation.source_snapshot_params.fetch_client.has_value() };
     }
-    traversable().begin_navigation(move(navigation), {}, move(local_file_access));
+    traversable().begin_navigation(move(navigation), move(initiator), {}, move(local_file_access));
     if (traversable().has_uncommitted_navigation())
         set_loading_state(true);
     dump_session_history("load"sv);
@@ -942,7 +947,7 @@ void ViewImplementation::open_url_in_new_tab(URL::URL const& url, Web::HTML::Act
     Application::the().open_url_in_new_tab(url, activate_tab, this);
 }
 
-void ViewImplementation::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab)
+void ViewImplementation::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, NavigationInitiator initiator)
 {
     if (!is_url_handled_internally(navigation.url)) {
         handle_external_url_from_user_input(navigation.url);
@@ -950,14 +955,14 @@ void ViewImplementation::open_navigation_in_new_tab(Web::HTML::PreparedNavigatio
     }
 
     if (auto* view = create_view_for_new_tab_or_window(is_private())) {
-        view->load(move(navigation));
+        view->load(move(navigation), move(initiator));
         return;
     }
 
-    Application::the().open_navigation_in_new_tab(move(navigation), activate_tab, this);
+    Application::the().open_navigation_in_new_tab(move(navigation), activate_tab, move(initiator), this);
 }
 
-void ViewImplementation::open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, IsPrivate is_private)
+void ViewImplementation::open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, IsPrivate is_private, NavigationInitiator initiator)
 {
     if (!is_url_handled_internally(navigation.url)) {
         handle_external_url_from_user_input(navigation.url);
@@ -965,11 +970,11 @@ void ViewImplementation::open_navigation_in_new_window(Web::HTML::PreparedNaviga
     }
 
     if (auto* view = create_view_for_new_tab_or_window(is_private)) {
-        view->load(move(navigation));
+        view->load(move(navigation), move(initiator));
         return;
     }
 
-    Application::the().open_navigation_in_new_window(move(navigation), is_private);
+    Application::the().open_navigation_in_new_window(move(navigation), is_private, move(initiator));
 }
 
 void ViewImplementation::open_url_in_new_window(URL::URL const& url, IsPrivate is_private)
@@ -989,7 +994,7 @@ void ViewImplementation::load_html(StringView html)
 
     prepare_for_navigation_after_crash();
     m_last_stopped_navigation.clear();
-    traversable().navigate(URL::about_srcdoc(), Utf16String::from_utf8(html));
+    traversable().navigate(URL::about_srcdoc(), NavigationInitiator::BrowserUI {}, Utf16String::from_utf8(html));
     if (traversable().has_uncommitted_navigation())
         set_loading_state(true);
 }
@@ -1027,7 +1032,7 @@ void ViewImplementation::did_request_certificate_warning(Badge<WebContentPage>, 
     }
 
     m_certificate_warning = move(warning);
-    load(traversable().prepare_navigation(URL::URL::about("certificate"sv), {}, Web::Bindings::NavigationHistoryBehavior::Replace));
+    load(traversable().prepare_navigation(URL::URL::about("certificate"sv), {}, Web::Bindings::NavigationHistoryBehavior::Replace), NavigationInitiator::BrowserUI {});
 }
 
 void ViewImplementation::answer_certificate_warning(Badge<CertificateUI>, URL::URL const& url, StringView fingerprint, bool trust)
@@ -1040,21 +1045,21 @@ void ViewImplementation::answer_certificate_warning(Badge<CertificateUI>, URL::U
     if (!trust) {
         // NB: Never send the form to a server whose certificate the user declined.
         m_declined_certificate = warning->certificate;
-        load(traversable().prepare_navigation(warning->url, {}, Web::Bindings::NavigationHistoryBehavior::Replace));
+        load(traversable().prepare_navigation(warning->url, {}, Web::Bindings::NavigationHistoryBehavior::Replace), NavigationInitiator::BrowserUI {});
         return;
     }
 
     RequestServerManager::the().trust_certificate(session(), warning->certificate);
 
     if (!warning->form_submission.has_value()) {
-        load(traversable().prepare_navigation(warning->url, {}, Web::Bindings::NavigationHistoryBehavior::Replace));
+        load(traversable().prepare_navigation(warning->url, {}, Web::Bindings::NavigationHistoryBehavior::Replace), NavigationInitiator::BrowserUI {});
         return;
     }
 
     auto navigation = traversable().prepare_navigation(warning->url, warning->form_submission.release_value(), Web::Bindings::NavigationHistoryBehavior::Replace);
     navigation.csp_navigation_type = Web::ContentSecurityPolicy::Directives::NavigationType::FormSubmission;
     navigation.initiator_origin_snapshot = move(warning->form_initiator_origin);
-    load(move(navigation));
+    load(move(navigation), NavigationInitiator::BrowserUI {});
 }
 
 void ViewImplementation::reload(BypassCache bypass_cache)
@@ -4620,9 +4625,9 @@ Optional<ViewImplementation&> ViewImplementation::find_view_by_handle(StringView
 void ViewImplementation::load_for_webdriver_navigation(URL::URL const& url)
 {
     auto navigation = traversable().prepare_navigation(url);
-    prepare_for_navigation_after_crash(NavigationToRetry { url, prepare_navigation_to_retry(navigation), UserSelectedLocalFile {} });
+    prepare_for_navigation_after_crash(NavigationToRetry { url, prepare_navigation_to_retry(navigation), UserSelectedLocalFile {}, NavigationInitiator::WebDriver {} });
     m_webdriver_load = BrowserUILoad { navigation.navigation_id, navigation.url, false };
-    traversable().begin_navigation(move(navigation), {}, UserSelectedLocalFile {});
+    traversable().begin_navigation(move(navigation), NavigationInitiator::WebDriver {}, {}, UserSelectedLocalFile {});
 }
 
 void ViewImplementation::did_start_webdriver_navigation()
@@ -5130,18 +5135,18 @@ Optional<ViewImplementation::NavigationToRetry> ViewImplementation::navigation_t
         navigation = traversable().navigation_being_finalized();
     if (!navigation)
         return {};
-    return NavigationToRetry { navigation->url, navigation->retry, navigation->local_file_access };
+    return NavigationToRetry { navigation->url, navigation->retry, navigation->local_file_access, navigation->initiator };
 }
 
 void ViewImplementation::retry_navigation(NavigationToRetry retry, Web::Bindings::NavigationHistoryBehavior history_handling)
 {
     if (!retry.navigation.has_value()) {
-        load(traversable().prepare_navigation(retry.url, {}, history_handling), move(retry.local_file_access));
+        load(traversable().prepare_navigation(retry.url, {}, history_handling), move(retry.initiator), move(retry.local_file_access));
         return;
     }
     auto navigation = retry.navigation.release_value();
     navigation.history_handling = history_handling;
-    load(move(navigation), move(retry.local_file_access));
+    load(move(navigation), move(retry.initiator), move(retry.local_file_access));
 }
 
 void ViewImplementation::prepare_for_navigation_after_crash(Optional<NavigationToRetry> navigation_to_retry)

@@ -202,6 +202,14 @@ interface Internals {
     undefined simulateRequestServerConnectionLoss();
     undefined simulateWorkerRequestServerConnectionLoss();
     undefined sendBadIpcMessageForTesting(DOMString kind);
+    // Sends a message of the extension APIs to the UI process as a renderer that lies would, with the fields that the
+    // JSON object fields gives; PageClient fills the rest from this page. message is "did_call_extension_api" (fields:
+    // extension_id, api, arguments, context), whose promise settles with the call's result; "did_finish_extension_event"
+    // (dispatch_id, has_response, response); or "finalize_same_document" (url), which makes the next same-document
+    // navigation in this page report url as its own.
+    Promise<DOMString> sendExtensionIpcForTesting(DOMString message, DOMString fields);
+    // The JSON array of the extension events and injections that this process received.
+    DOMString extensionEventsReceivedForTesting();
     undefined setContentBlockers(DOMString patterns);
     undefined setSiteCompatibilityData(DOMString source);
     undefined setContentBlockingEnabled(boolean enabled);

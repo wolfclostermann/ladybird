@@ -64,7 +64,7 @@ ErrorOr<ByteString> getcwd()
 
 ErrorOr<void> chdir(StringView path)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(path_for_syscall(path, "chdir"sv));
     if (::_chdir(path_string.characters()) < 0)
         return Error::from_syscall("chdir"sv, errno);
     return {};

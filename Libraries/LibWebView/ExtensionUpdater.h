@@ -97,8 +97,9 @@ public:
 
     // The folder in the profile where downloaded updates wait to be installed.
     static ByteString updates_path();
-    // Installs the updates that waited until Ladybird started again, before any extension is loaded.
-    static void install_waiting_updates(StringView packages_directory);
+    // Installs the updates that waited until Ladybird started again, before any extension is loaded, of the extensions
+    // that is_installed_package says were installed from signed packages.
+    static void install_waiting_updates(StringView packages_directory, Function<bool(StringView id)> const& is_installed_package);
 
     explicit ExtensionUpdater(Optional<URL::URL> web_store_update_url);
     ~ExtensionUpdater();

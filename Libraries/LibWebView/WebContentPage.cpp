@@ -780,7 +780,8 @@ void WebContentPage::did_request_navigation_of_navigable(Web::HTML::CrossProcess
     //    3. Set initiatorOriginSnapshot to sourceDocument's origin.
     navigation.initiator_origin_snapshot = source_document.origin();
 
-    target->begin_navigation(move(navigation), move(source_page), client().local_file_access());
+    NavigationInitiator::Document initiator { source_document.origin(), source_document.id() };
+    target->begin_navigation(move(navigation), move(initiator), move(source_page), client().local_file_access());
 }
 
 static bool navigation_can_violate(Web::ContentSecurityPolicy::RemoteViolationDirective directive, CanonicalNavigable const& navigable, Web::HTML::NavigationPopulationRequest const& request)
@@ -1126,9 +1127,11 @@ void WebContentPage::did_click_link(Web::HTML::PreparedNavigationDescriptor navi
         //     click handler opened.
         if (!view().take_input_to_open_link_in_new_tab({}, *this))
             return;
-        view().open_navigation_in_new_tab(verified_navigation.release_value(), open_in_background ? Web::HTML::ActivateTab::No : Web::HTML::ActivateTab::Yes);
+        NavigationInitiator::Document initiator { verified_navigation->initiator_origin_snapshot, {} };
+        view().open_navigation_in_new_tab(verified_navigation.release_value(), open_in_background ? Web::HTML::ActivateTab::No : Web::HTML::ActivateTab::Yes, move(initiator));
     } else {
-        view().load(verified_navigation.release_value());
+        NavigationInitiator::Document initiator { verified_navigation->initiator_origin_snapshot, {} };
+        view().load(verified_navigation.release_value(), move(initiator));
     }
 }
 
@@ -1147,7 +1150,8 @@ void WebContentPage::did_middle_click_link(Web::HTML::PreparedNavigationDescript
     //     That click opens the link whatever activation the page used up for other things.
     if (!view().take_input_to_open_link_in_new_tab({}, *this))
         return;
-    view().open_navigation_in_new_tab(verified_navigation.release_value(), Web::HTML::ActivateTab::No);
+    NavigationInitiator::Document initiator { verified_navigation->initiator_origin_snapshot, {} };
+    view().open_navigation_in_new_tab(verified_navigation.release_value(), Web::HTML::ActivateTab::No, move(initiator));
 }
 
 void WebContentPage::did_request_external_url(URL::URL url, URL::Origin initiator_origin, bool has_transient_activation)
@@ -1541,6 +1545,39 @@ bool WebContentPage::consume_transient_user_activation()
     return true;
 }
 
+// NB: Like transient activation, a gesture lasts for the transient activation duration, and consuming it consumes it for
+//     every document of the tab.
+static CanonicalDocument* document_with_privileged_user_gesture(WebContentPage const& page, Web::HTML::CrossProcessId document_id)
+{
+    CanonicalDocument* found = nullptr;
+    page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        auto& document = navigable.active_document();
+        if (document.id() != document_id)
+            return IterationDecision::Continue;
+        if (auto const& time = document.last_privileged_user_activation(); time.has_value() && MonotonicTime::now() - *time < transient_activation_duration)
+            found = &document;
+        return IterationDecision::Break;
+    });
+    return found;
+}
+
+bool WebContentPage::has_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id) const
+{
+    return document_with_privileged_user_gesture(*this, document_id) != nullptr;
+}
+
+bool WebContentPage::consume_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id)
+{
+    if (!document_with_privileged_user_gesture(*this, document_id))
+        return false;
+    traversable().top_level_traversable().for_each_in_inclusive_subtree([](CanonicalNavigable& navigable) {
+        if (navigable.active_session_history_entry())
+            navigable.active_document().set_last_privileged_user_activation({});
+        return IterationDecision::Continue;
+    });
+    return true;
+}
+
 void WebContentPage::did_consume_user_activation(Web::HTML::UserActivationConsumption consumption)
 {
     auto& page_host = this->traversable();
@@ -1559,11 +1596,13 @@ void WebContentPage::did_notify_about_user_activation(Web::HTML::CrossProcessId 
     // NB: The renderer runs the steps for input the view is delivering to it, and it sends this before it reports that
     //     it finished handling that input. So any other claim is a renderer handing out activation for input it never
     //     got, unless automation lets it synthesize input.
-    if (!may_synthesize_input(*this)) {
-        auto view = traversable().view();
-        if (!view.has_value() || !view->is_delivering_user_activation_to(*this))
-            return;
-    }
+    // NB: Only the input that the UI process is delivering, or that a WebDriver input command produces, may authorise a
+    //     privileged browser action. Test mode and the internals object let a renderer claim activation for input it
+    //     made up, which counts for the web platform only.
+    auto view = traversable().view();
+    auto is_privileged_user_gesture = view.has_value() && (view->is_delivering_user_activation_to(*this) || view->is_running_webdriver_input_command_in(*this));
+    if (!is_privileged_user_gesture && !may_synthesize_input(*this))
+        return;
 
     HashTable<Web::HTML::CrossProcessId> notified_document_ids;
     CanonicalNavigable const* navigable = nullptr;
@@ -1575,7 +1614,7 @@ void WebContentPage::did_notify_about_user_activation(Web::HTML::CrossProcessId 
         return IterationDecision::Continue;
     });
     if (navigable)
-        navigable->run_activation_notification_steps_for_active_document(notified_document_ids);
+        navigable->run_activation_notification_steps_for_active_document(notified_document_ids, is_privileged_user_gesture ? CanonicalNavigable::IsPrivilegedUserGesture::Yes : CanonicalNavigable::IsPrivilegedUserGesture::No);
 }
 
 void WebContentPage::webdriver_user_prompt_handling_complete(u64 request_id, Web::WebDriver::Response response)
@@ -2774,14 +2813,19 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
             client().did_misbehave("did_request_navigation_start"sv, "navigation without a start request is not to a javascript: URL"sv);
             return;
         }
-        target_navigable->begin_evaluating_javascript_url(url, navigation_id, *this);
+        // NB: A javascript: URL runs in the navigable's active document, which only a document of the page can do.
+        // FIXME: Name the source document, which the renderer does not report here.
+        auto const& target_document = target_navigable->active_document();
+        target_navigable->begin_evaluating_javascript_url(url, navigation_id, *this, NavigationInitiator::Document { target_document.origin(), {} });
         return;
     }
 
     auto retry = prepare_navigation_to_retry(*start_request);
+    auto initiator = NavigationInitiator::Document { start_request->initiator_origin, {} };
     target_navigable->set_ongoing_navigation(CanonicalNavigation::Start {
         .url = move(url),
         .navigation_id = navigation_id,
+        .initiator = move(initiator),
         .retry = move(retry),
         .sequence_number = target_navigable->top_level_traversable().next_sequence_number(),
         .state = CanonicalNavigation::CheckingIfUnloadingIsCanceled { start_request.release_value() },

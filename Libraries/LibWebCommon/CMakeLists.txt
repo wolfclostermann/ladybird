@@ -5,7 +5,10 @@ set(SOURCES
     CSS/PreferredColorScheme.cpp
     CSS/StyleSheetIdentifier.cpp
     CSS/SystemColor.cpp
+    Extensions/DocumentTarget.cpp
+    Extensions/InjectionPolicy.cpp
     Extensions/MatchPattern.cpp
+    Extensions/ResourcePath.cpp
     Extensions/WebAccessibleResources.cpp
     Fetch/Infrastructure/DataURL.cpp
     Fetch/Infrastructure/HTTP/Statuses.cpp

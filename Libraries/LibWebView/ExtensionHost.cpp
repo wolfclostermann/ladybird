@@ -15,6 +15,7 @@
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibURL/Parser.h>
+#include <LibWebCommon/Extensions/DocumentTarget.h>
 #include <LibWebCommon/Extensions/FrameId.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/StorageAPI/StorageKey.h>
@@ -286,7 +287,7 @@ static JsonArray extension_contexts(LoadedExtension const& extension, JsonObject
             if (document.extension_id() != extension.id)
                 return IterationDecision::Continue;
 
-            auto document_id = MUST(String::formatted("{:016X}{:016X}", document.id().namespace_id, document.id().local_id));
+            auto document_id = Web::Extensions::serialize_document_id(document.id());
             JsonObject context;
             context.set("contextId"sv, document_id);
             if (is_background && navigable.is_top_level_traversable()) {
@@ -468,17 +469,16 @@ bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, 
             content_scripts.append(*script);
     }
 
+    // NB: As the WebContent process does, a script with an exclusion that does not parse is taken not to run.
+    Vector<Web::Extensions::ContentScriptMatcher> matchers;
+    for (auto const& content_script : content_scripts) {
+        auto matcher = Web::Extensions::ContentScriptMatcher::from_json(content_script);
+        if (!matcher.is_error() && !matcher.value().runs_in_main_world)
+            matchers.append(matcher.release_value());
+    }
+
     auto url_is_matched = [&](URL::URL const& url) {
-        for (auto const& content_script : content_scripts) {
-            if (content_script.get_string("world"sv).value_or({}) == "MAIN"sv)
-                continue;
-            auto matches = [&](JsonValue const& pattern) { return pattern.is_string() && Web::Extensions::match_pattern_matches(pattern.as_string(), url); };
-            auto patterns = content_script.get_array("matches"sv);
-            auto excluded_patterns = content_script.get_array("exclude_matches"sv);
-            if (patterns.has_value() && any_of(patterns->values(), matches) && !(excluded_patterns.has_value() && any_of(excluded_patterns->values(), matches)))
-                return true;
-        }
-        return false;
+        return any_of(matchers, [&](auto const& matcher) { return matcher.url_is_matched(url); });
     };
 
     bool matched = false;
@@ -529,6 +529,33 @@ bool ExtensionHost::content_script_may_call(LoadedExtension const& extension, St
         return true;
     }
     return false;
+}
+
+// FIXME: Resolve the caller by the document it names, and refuse a claim that the UI process knows to be false. Until
+//        then, this only logs where a renderer's claim disagrees with what the UI process knows, to learn which honest
+//        renderers do so (a frame that still shows its initial about:blank document, say) before any is refused.
+static void note_claimed_document(WebContentPage const& page, JsonObject const& context, StringView extension_id, StringView api)
+{
+    auto frame_id = context.get_integer<u64>("frameId"sv).value_or(0);
+    auto document_id = context.get_string("documentId"sv).map([](auto const& id) { return Web::Extensions::parse_document_id(id); }).value_or({});
+    if (!document_id.has_value()) {
+        dbgln("Extension API: {} for extension {} names no document in frame {}", api, extension_id, frame_id);
+        return;
+    }
+
+    Optional<CanonicalNavigable const&> frame;
+    page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        if (frame_id_of(navigable) != frame_id)
+            return IterationDecision::Continue;
+        frame = navigable;
+        return IterationDecision::Break;
+    });
+    if (!frame.has_value()) {
+        dbgln("Extension API: {} for extension {} names document {} in frame {}, which shows no document the page hosts", api, extension_id, *document_id, frame_id);
+        return;
+    }
+    if (auto active_document_id = frame->active_document().id(); active_document_id != *document_id)
+        dbgln("Extension API: {} for extension {} names document {} in frame {}, whose active document is {}", api, extension_id, *document_id, frame_id, active_document_id);
 }
 
 void ExtensionHost::handle_api_call(WebContentPage& page, String const& extension_id, String const& context_json, String const& api, String const& arguments_json, u64 call_id)
@@ -590,6 +617,7 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
         context.type = object.get_string("contextType"sv).value_or({});
         context.frame_id = object.get_integer<u64>("frameId"sv).value_or(0);
         context.url = object.get_string("url"sv).value_or({});
+        note_claimed_document(page, object, extension_id, api);
     }
 
     // The background page opens session storage to content scripts as it starts, which those in a tab that loaded first
@@ -784,7 +812,7 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
                 auto view_url = view.url();
                 if (!extension_may_see_tab_with_url(extension, view_url) && !has_active_tab_access(extension.id, view.view_id(), view_url))
                     continue;
-                if (!any_of(patterns, [&](auto const& pattern) { return Web::Extensions::match_pattern_matches(pattern, view_url); }))
+                if (!Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::Filter).matches(view_url))
                     continue;
             }
 
@@ -913,7 +941,7 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         return bookmarks_call(api.substring_view(10), arguments, move(complete));
 
     if (api == "search.query"sv)
-        return search_query(page, arguments, move(complete));
+        return search_query(page, extension, arguments, move(complete));
 
     if (api.starts_with("sessions."sv))
         return sessions_call(extension, api.substring_view(9), arguments, move(complete));
@@ -1882,7 +1910,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             return complete(error("Tabs cannot be created here"sv));
 
         if (url.has_value())
-            view->load_from_browser_ui(*url);
+            view->load_url(*url, NavigationInitiator::Extension { extension.id });
 
         auto tab = tab_object_with_id(static_cast<i64>(view->view_id())).value_or(tab_object_for(*view, 0));
         if (url.has_value())
@@ -1982,7 +2010,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             auto url = url_for_extension(extension, *url_string);
             if (!url.has_value())
                 return complete(error(MUST(String::formatted("Invalid url: \"{}\"", *url_string))));
-            view->load_from_browser_ui(*url);
+            view->load_url(*url, NavigationInitiator::Extension { extension.id });
         }
         if (properties.get_bool("active"sv).value_or(false) || properties.get_bool("highlighted"sv).value_or(false)) {
             if (view->on_activate_tab)
@@ -2017,7 +2045,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         auto new_view = Application::the().open_blank_new_tab(Web::HTML::ActivateTab::Yes, &*view);
         if (!new_view.has_value())
             return complete(error("Tabs cannot be created here"sv));
-        new_view->load_from_browser_ui(url);
+        new_view->load_url(url, NavigationInitiator::Extension { extension.id });
         return complete(tab_result(*new_view));
     }
 
@@ -2043,7 +2071,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/search#method-query
-void ExtensionHost::search_query(WebContentPage& page, JsonArray const& arguments, Completion complete)
+void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& extension, JsonArray const& arguments, Completion complete)
 {
     auto query_info = !arguments.is_empty() && arguments.at(0).is_object() ? arguments.at(0).as_object() : JsonObject {};
     auto text = query_info.get_string("text"sv);
@@ -2066,6 +2094,8 @@ void ExtensionHost::search_query(WebContentPage& page, JsonArray const& argument
         Optional<ViewImplementation&> source_view = tab_view_of_page(page);
         if (!source_view.has_value())
             source_view = active_tab_view();
+        // FIXME: The URL goes through the browser's UI, which loads it as the user's. It is the search engine's, which the
+        //        user chose, but the extension chose the terms.
         Application::the().open_url_in_new_tab(*url, Web::HTML::ActivateTab::Yes, source_view.has_value() ? &*source_view : nullptr);
         return complete(undefined_result());
     }
@@ -2078,7 +2108,7 @@ void ExtensionHost::search_query(WebContentPage& page, JsonArray const& argument
     auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : active_tab_view();
     if (!view.has_value())
         return complete(error(MUST(String::formatted("No tab with id: {}", tab_id.value_or(-1)))));
-    view->load_from_browser_ui(*url);
+    view->load_url(*url, NavigationInitiator::Extension { extension.id });
     complete(undefined_result());
 }
 
@@ -2206,7 +2236,7 @@ static ExtensionHost::CallResult registered_content_scripts_call(LoadedExtension
         if (declaration.js.is_empty() && declaration.css.is_empty())
             return error(MUST(String::formatted("Script with ID '{}' must specify at least one 'css' or 'js' file", *id)));
 
-        auto serialized = content_script_for_web_content(extension.directory, declaration);
+        auto serialized = content_script_for_web_content(extension, declaration);
         if (serialized.is_error())
             return error(MUST(String::formatted("Could not load a file of the script with ID '{}': {}", *id, serialized.error())));
 
@@ -2221,6 +2251,42 @@ static ExtensionHost::CallResult registered_content_scripts_call(LoadedExtension
 
     Application::the().set_extension_registered_content_scripts(extension.id, move(registered));
     return undefined_result();
+}
+
+// The document a navigable shows, as the shared checks of where extensions' scripts run take it, or nothing if it shows
+// none yet. The UI process sees every ancestor, whichever process hosts it.
+// NB: A navigable with no active session history entry yet is passed over for its nearest ancestor that has one.
+static Optional<Web::Extensions::InjectionTarget> injection_target_for(CanonicalNavigable const& navigable)
+{
+    auto frame_info_of = [](CanonicalNavigable const& frame) -> Optional<Web::Extensions::FrameInfo> {
+        auto const& entry = frame.active_session_history_entry();
+        if (!entry)
+            return {};
+        auto const& document = entry->document_state->document;
+        return Web::Extensions::FrameInfo { entry->url, document ? document->origin() : entry->url.origin() };
+    };
+
+    Vector<Web::Extensions::FrameInfo> frames;
+    for (auto const* frame = &navigable; frame; frame = frame->parent()) {
+        if (auto info = frame_info_of(*frame); info.has_value())
+            frames.append(info.release_value());
+    }
+    if (frames.is_empty())
+        return {};
+
+    auto top_level = frame_info_of(navigable.top_level_traversable()).value_or(frames.last());
+    return Web::Extensions::InjectionTarget {
+        .url = frames.first().url,
+        .origin = frames.first().origin,
+        .url_for_matching = Web::Extensions::url_for_matching(frames.first(), true, [&](size_t depth) -> Optional<Web::Extensions::FrameInfo> {
+            if (depth >= frames.size())
+                return {};
+            return frames[depth];
+        }),
+        .top_level_url = top_level.url,
+        .top_level_origin = top_level.origin,
+        .is_top_level = navigable.is_top_level_traversable(),
+    };
 }
 
 void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& extension, StringView function, JsonArray const& arguments, Completion complete)
@@ -2247,27 +2313,28 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
     // The extension needs host permissions for each frame it injects into, as in Chromium, or activeTab access to the
     // tab for the frames of the origin it was granted for. A frame showing about:blank or about:srcdoc is its parent's
     // to script.
-    auto may_access = [&](URL::URL const& url) {
-        return extension_has_host_access(extension, url, HostAccess::Explicit) || has_active_tab_access(extension.id, view->view_id(), url);
+    auto access = extension_access_of(extension);
+    auto may_access = [&](Web::Extensions::InjectionTarget const& target) {
+        auto has_active_tab_grant = target.url_for_matching.has_value() && has_active_tab_access(extension.id, view->view_id(), *target.url_for_matching);
+        return Web::Extensions::may_inject_programmatically(access, target, has_active_tab_grant);
     };
     HashMap<u64, bool> frame_access;
     if (view->has_traversable()) {
         view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
-            Optional<URL::URL> url;
-            for (auto const* frame = &navigable; frame; frame = frame->parent()) {
-                if (!frame->active_session_history_entry())
-                    continue;
-                auto const& frame_url = frame->active_document_url();
-                if (frame_url.scheme() == "about"sv && frame_url.serialize_path().is_one_of("blank"sv, "srcdoc"sv) && frame->parent())
-                    continue;
-                url = frame_url;
-                break;
-            }
-            frame_access.set(frame_id_of(navigable), url.has_value() && may_access(*url));
+            auto target = injection_target_for(navigable);
+            frame_access.set(frame_id_of(navigable), target.has_value() && may_access(*target));
             return IterationDecision::Continue;
         });
     } else {
-        frame_access.set(0, may_access(view->url()));
+        auto const& url = view->url();
+        frame_access.set(0, may_access(Web::Extensions::InjectionTarget {
+                                .url = url,
+                                .origin = url.origin(),
+                                .url_for_matching = Web::Extensions::url_for_matching({ url, url.origin() }, true, [](size_t) { return Optional<Web::Extensions::FrameInfo> {}; }),
+                                .top_level_url = url,
+                                .top_level_origin = url.origin(),
+                                .is_top_level = true,
+                            }));
     }
     auto no_access = [&](u64 frame_id) {
         complete(error(MUST(String::formatted("Cannot access the contents of frame {} of tab {}. The extension's manifest must ask for permission to access its host.", frame_id, *tab_id))));
@@ -2309,7 +2376,9 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
             for (auto const& file : files->values()) {
                 if (!file.is_string())
                     continue;
-                auto source = read_extension_text_file(extension, file.as_string());
+                ErrorOr<String> source = Error::from_errno(ENOENT);
+                if (auto path = Web::Extensions::ResourcePath::from_manifest_string(file.as_string()); path.has_value())
+                    source = read_extension_text_resource(extension, *path);
                 if (source.is_error()) {
                     complete(error(MUST(String::formatted("Could not load file: '{}'.", file.as_string()))));
                     return;
@@ -2341,7 +2410,9 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
             for (auto const& file : files->values()) {
                 if (!file.is_string())
                     continue;
-                auto source = read_extension_text_file(extension, file.as_string());
+                ErrorOr<String> source = Error::from_errno(ENOENT);
+                if (auto path = Web::Extensions::ResourcePath::from_manifest_string(file.as_string()); path.has_value())
+                    source = read_extension_text_resource(extension, *path);
                 if (source.is_error()) {
                     complete(error(MUST(String::formatted("Could not load file: '{}'.", file.as_string()))));
                     return;
@@ -2885,7 +2956,7 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         // FIXME: Open every URL given, each in a tab of the window.
         auto id = m_next_window_id++;
         m_created_windows.set(id, { view->view_id(), type });
-        view->load_from_browser_ui(urls.is_empty() ? URL::about_blank() : urls.first());
+        view->load_url(urls.is_empty() ? URL::about_blank() : urls.first(), NavigationInitiator::Extension { extension.id });
 
         auto window = window_object(id, true).release_value();
         if (dispatches_events()) {

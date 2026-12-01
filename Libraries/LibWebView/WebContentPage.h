@@ -153,6 +153,14 @@ public:
     // top-level traversable. Returns false, consuming nothing, when the page has no transient activation.
     bool consume_transient_user_activation();
 
+    // Whether input the user produced, which the UI process delivered (or a WebDriver input command that runs in this
+    // page produced), gave the document with the given ID, which this page hosts, activation that may authorise a
+    // privileged browser action, such as granting an extension permissions or a WebUI page changing settings. Unlike
+    // has_transient_user_activation(), test mode and the internals object don't count. Consuming the gesture consumes it
+    // for every document of the tab.
+    [[nodiscard]] bool has_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id) const;
+    [[nodiscard]] bool consume_user_gesture_for_privileged_action(Web::HTML::CrossProcessId document_id);
+
     bool needs_beforeunload_check() const { return m_needs_beforeunload_check; }
     bool had_user_edits() const { return m_had_user_edits; }
     bool detached_close_pending() const { return m_detached_close_pending; }

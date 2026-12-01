@@ -7,6 +7,7 @@
 #include <AK/Base64.h>
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
+#include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/ExtensionHost.h>
 #include <LibWebView/ExtensionUpdater.h>
@@ -99,18 +100,16 @@ static JsonArray strings_of(JsonObject const& object, StringView key)
     return strings;
 }
 
-static bool is_match_pattern(StringView string)
-{
-    return string == "<all_urls>"sv || string.contains("://"sv);
-}
-
 static Optional<String> icon_data_url(LoadedExtension const& extension)
 {
     auto path = icon_path(extension, icon_size);
     if (!path.has_value())
         return {};
 
-    auto contents = read_extension_file(extension, *path);
+    auto resource_path = Web::Extensions::ResourcePath::from_manifest_string(*path);
+    if (!resource_path.has_value())
+        return {};
+    auto contents = read_extension_resource(extension, *resource_path);
     if (contents.is_error())
         return {};
 
@@ -165,7 +164,7 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
     JsonArray permissions;
     JsonArray host_permissions = strings_of(manifest, "host_permissions"sv);
     strings_of(manifest, "permissions"sv).for_each([&](JsonValue const& permission) {
-        if (is_match_pattern(permission.as_string()))
+        if (Web::Extensions::looks_like_match_pattern(permission.as_string()))
             host_permissions.must_append(permission);
         else
             permissions.must_append(permission);

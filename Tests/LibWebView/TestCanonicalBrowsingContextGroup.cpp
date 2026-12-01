@@ -26,6 +26,7 @@ static WebView::CanonicalNavigation::Start navigation_for_testing(Utf16String na
     return {
         .url = URL::about_blank(),
         .navigation_id = navigation_id,
+        .initiator = WebView::NavigationInitiator::Document { URL::Origin::create_opaque(), {} },
         .sequence_number = sequence_number,
         .state = WebView::CanonicalNavigation::CheckingIfUnloadingIsCanceled { Web::HTML::NavigationStartRequest {
             .navigable_id = {},

@@ -101,8 +101,8 @@ private:
     virtual void extension_popup_did_request_size(u64 view_id, Gfx::IntSize) override;
     virtual void open_urls_in_new_tabs(ReadonlySpan<URL::URL>) const override;
     virtual void open_url_in_new_window(URL::URL const&, WebView::IsPrivate) override;
-    virtual void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab, WebView::ViewImplementation const* source_view = nullptr) const override;
-    virtual void open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor, WebView::IsPrivate) override;
+    virtual void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab, WebView::NavigationInitiator, WebView::ViewImplementation const* source_view = nullptr) const override;
+    virtual void open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor, WebView::IsPrivate, WebView::NavigationInitiator) override;
     virtual NonnullRefPtr<Core::Promise<ByteString>> ask_user_for_download_path(ByteString const& file) const override;
     virtual NonnullRefPtr<Core::Promise<ByteString>> ask_user_for_extension_path(bool package) const override;
     virtual NonnullRefPtr<Core::Promise<bool>> ask_user_to_grant_extension_permissions(String const& extension_name, Vector<String> const& descriptions) const override;

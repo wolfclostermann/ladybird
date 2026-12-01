@@ -170,6 +170,7 @@ TEST_CASE(renderer_cookie_access)
     navigation_view->traversable().set_ongoing_navigation({
         .url = victim_url,
         .navigation_id = "authorized-navigation"_utf16,
+        .initiator = WebView::NavigationInitiator::Document { URL::Origin::create_opaque(), {} },
         .state = WebView::CanonicalNavigation::CreatingNavigationParams { loader },
         .page = &navigation_view->page(),
     });

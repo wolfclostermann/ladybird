@@ -185,6 +185,8 @@ public:
     void simulate_request_server_connection_loss();
     void simulate_worker_request_server_connection_loss();
     WebIDL::ExceptionOr<void> send_bad_ipc_message_for_testing(Utf16String const& kind);
+    GC::Ref<WebIDL::Promise> send_extension_ipc_for_testing(Utf16String const& message, Utf16String const& fields);
+    Utf16String extension_events_received_for_testing();
     WebIDL::ExceptionOr<void> set_content_blockers(Utf16String const& patterns);
     WebIDL::ExceptionOr<void> set_site_compatibility_data(Utf16String const& source);
     void set_content_blocking_enabled(bool enabled);

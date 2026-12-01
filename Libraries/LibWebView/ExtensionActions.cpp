@@ -45,8 +45,10 @@ ExtensionActions::State& ExtensionActions::state_for(LoadedExtension const& exte
                 state.defaults.popup = *popup;
         }
         if (auto path = action_icon_path(extension, ExtensionActions::icon_size); path.has_value()) {
-            if (auto icon = read_extension_file(extension, *path); !icon.is_error())
-                state.defaults.icon_png = icon.release_value();
+            if (auto resource_path = Web::Extensions::ResourcePath::from_manifest_string(*path); resource_path.has_value()) {
+                if (auto icon = read_extension_resource(extension, *resource_path); !icon.is_error())
+                    state.defaults.icon_png = icon.release_value();
+            }
         }
         state.defaults.badge_text = String {};
         state.defaults.enabled = true;
@@ -130,8 +132,10 @@ static ErrorOr<ByteBuffer> icon_from_path(LoadedExtension const& extension, URL:
     auto url = URL::Parser::basic_parse(path, base_url);
     if (!url.has_value() || url->scheme() != "chrome-extension"sv || url->serialized_host() != extension.id)
         return Error::from_string_literal("The icon is not a file of the extension");
-    auto relative_path = URL::percent_decode(url->serialize_path());
-    return read_extension_file(extension, relative_path);
+    auto resource_path = Web::Extensions::ResourcePath::from_url_path(url->serialize_path());
+    if (!resource_path.has_value())
+        return Error::from_string_literal("The icon is not a file of the extension");
+    return read_extension_resource(extension, *resource_path);
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/action#method-setIcon

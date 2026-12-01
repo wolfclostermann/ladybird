@@ -326,7 +326,7 @@ void GamepadManager::Consumer::notify_about_user_activation_for_gamepad_user_ges
             // their ancestors and same-origin descendants whatever those may use.
             if (navigable.active_document_is_fully_active_descendant_of_a_top_level_traversable_with_user_attention()
                 && navigable.active_document().is_allowed_to_use(Web::PermissionsPolicy::PolicyControlledFeature::Gamepad))
-                navigable.run_activation_notification_steps_for_active_document(notified_document_ids);
+                navigable.run_activation_notification_steps_for_active_document(notified_document_ids, CanonicalNavigable::IsPrivilegedUserGesture::Yes);
             return IterationDecision::Continue;
         });
         return IterationDecision::Continue;

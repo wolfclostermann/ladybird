@@ -45,17 +45,17 @@ static bool entry_allows(JsonObject const& entry, Optional<URL::Origin> const& r
     auto url = URL::Parser::basic_parse(MUST(String::formatted("{}/", requesting_origin->serialize())));
     if (!url.has_value())
         return false;
-    return any_of(strings_of(entry, "matches"sv), [&](auto const& pattern) { return match_pattern_matches(pattern, *url); });
+    return MatchPatternSet::parse_valid(strings_of(entry, "matches"sv), MatchPatternKind::Filter).matches(*url);
 }
 
-bool is_web_accessible_resource(JsonObject const& manifest, StringView path, Optional<URL::Origin> const& requesting_origin)
+bool is_web_accessible_resource(JsonObject const& manifest, ResourcePath const& path, Optional<URL::Origin> const& requesting_origin)
 {
     auto resources = manifest.get_array("web_accessible_resources"sv);
     if (!resources.has_value())
         return false;
 
     auto matches = [&](StringView glob) {
-        return path.matches(glob.trim("/"sv, TrimMode::Left), CaseSensitivity::CaseSensitive);
+        return path.string().matches(glob.trim("/"sv, TrimMode::Left), CaseSensitivity::CaseSensitive);
     };
 
     for (auto const& entry : resources->values()) {

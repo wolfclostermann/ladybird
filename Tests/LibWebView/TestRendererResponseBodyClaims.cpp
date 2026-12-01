@@ -267,6 +267,7 @@ public:
         view.traversable().set_ongoing_navigation({
             .url = m_url,
             .navigation_id = m_navigation_id,
+            .initiator = WebView::NavigationInitiator::Document { URL::Origin::create_opaque(), {} },
             .state = WebView::CanonicalNavigation::CreatingNavigationParams { m_loader },
             .page = &view.page(),
         });

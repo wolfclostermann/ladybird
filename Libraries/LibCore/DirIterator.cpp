@@ -6,6 +6,7 @@
  */
 
 #include <LibCore/DirIterator.h>
+#include <LibCore/System.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -16,7 +17,12 @@ DirIterator::DirIterator(ByteString path, Flags flags)
     : m_path(move(path))
     , m_flags(flags)
 {
-    m_dir = opendir(m_path.characters());
+    auto path_string = System::path_for_syscall(m_path, "opendir"sv);
+    if (path_string.is_error()) {
+        m_error = path_string.release_error();
+        return;
+    }
+    m_dir = opendir(path_string.value().characters());
     if (!m_dir) {
         m_error = Error::from_errno(errno);
     }

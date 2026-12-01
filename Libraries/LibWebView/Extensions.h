@@ -18,11 +18,32 @@
 #include <AK/Vector.h>
 #include <LibIPC/File.h>
 #include <LibURL/Forward.h>
+#include <LibWebCommon/Extensions/InjectionPolicy.h>
+#include <LibWebCommon/Extensions/ResourcePath.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
 #include <LibWebView/Export.h>
 
 // WebExtensions, loaded from directories that hold them unpacked: https://developer.chrome.com/docs/extensions
 namespace WebView {
+
+// Where an extension came from, which decides who put its files where they are: the user, in a folder they load it
+// from, or the browser, which unpacked a package it installed into the profile.
+enum class ExtensionLocation : u8 {
+    // A package from the Chrome Web Store.
+    WebStore,
+    // A signed package the user installed from a .crx file.
+    CrxFile,
+    // An unsigned package the user installed from a .zip file.
+    ZipFile,
+    // A folder the user installed with Load Unpacked.
+    Unpacked,
+    // A folder that --load-extension names, which is loaded only while it does.
+    CommandLine,
+};
+WEBVIEW_API StringView extension_location_name(ExtensionLocation);
+WEBVIEW_API Optional<ExtensionLocation> extension_location_from_name(StringView);
+// Whether the browser unpacked the extension's files from a package.
+WEBVIEW_API bool is_package_location(ExtensionLocation);
 
 struct LoadedExtension {
     // Like Chromium, an unpacked extension's ID derives from the manifest's "key" if it has one, else from the path of
@@ -50,6 +71,8 @@ struct LoadedExtension {
     // https://developer.chrome.com/docs/extensions/reference/api/permissions
     Vector<String> granted_permissions;
     Vector<String> granted_origins;
+
+    ExtensionLocation location { ExtensionLocation::Unpacked };
 };
 
 // An extension that could not be loaded, and why.
@@ -70,11 +93,16 @@ struct ContentScriptDeclaration {
     // "ISOLATED", the extension's own world, or "MAIN", the page's.
     String world;
 };
-// The content script with the sources of its files, as the WebContent processes take it.
-WEBVIEW_API ErrorOr<JsonObject> content_script_for_web_content(StringView directory, ContentScriptDeclaration const&);
+// The content script with the sources of its files, as the WebContent processes take it. A file it names by a path that
+// is not one of the extension's files fails it.
+WEBVIEW_API ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension const&, ContentScriptDeclaration const&);
+
+// Whether a manifest's version is one Chromium takes: one to four integers from 0 to 65535, separated by dots, none of
+// them but 0 itself starting with a 0. https://developer.chrome.com/docs/extensions/reference/manifest/version
+WEBVIEW_API bool is_valid_extension_version(StringView);
 
 // Loads the extension in a directory. Its ID is id_without_key, if given, when the manifest has no "key".
-WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {});
+WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {}, ExtensionLocation = ExtensionLocation::Unpacked);
 
 // Picks the messages of an extension for the first of the user's languages, and puts them in place of the __MSG_name__
 // references of its manifest's name, description, toolbar button title and command descriptions.
@@ -84,11 +112,9 @@ WEBVIEW_API void localize_extension(LoadedExtension&, ReadonlySpan<String> langu
 // The text of a message of an extension's messages.json, with its placeholders and up to nine substitutions put in.
 WEBVIEW_API String format_extension_message(JsonObject const& message, ReadonlySpan<String> substitutions);
 
-// Reads a text file of an extension, at a path relative to its directory, which the path may not leave.
-WEBVIEW_API ErrorOr<String> read_extension_text_file(LoadedExtension const&, StringView relative_path);
-
-// Reads any file of an extension, at a path relative to its directory, which the path may not leave.
-WEBVIEW_API ErrorOr<ByteBuffer> read_extension_file(LoadedExtension const&, StringView relative_path);
+// Reads a file of an extension for the browser itself, as open_extension_resource() opens it for the extension's pages.
+WEBVIEW_API ErrorOr<ByteBuffer> read_extension_resource(LoadedExtension const&, Web::Extensions::ResourcePath const&);
+WEBVIEW_API ErrorOr<String> read_extension_text_resource(LoadedExtension const&, Web::Extensions::ResourcePath const&);
 
 // Of icons keyed by their sizes, as manifests list them, the path of the one that best shows at a size, in pixels.
 WEBVIEW_API Optional<String> best_icon_path(JsonObject const& icons, int size);
@@ -140,11 +166,8 @@ WEBVIEW_API ExtensionPermissions optional_permissions_of(LoadedExtension const&)
 WEBVIEW_API String describe_extension_permission(StringView permission);
 WEBVIEW_API String describe_extension_origin(StringView origin);
 
-// Whether a held match pattern covers one an extension asks about: the same pattern, one for every URL, or one that
-// matches every URL the other pattern names.
-// FIXME: Chromium compares the patterns' schemes, hosts and paths, so that https://*.example.com/* also covers
-//        https://*.www.example.com/*. Here a pattern with a wildcard in its host is covered only by itself or by a
-//        pattern for every URL.
+// Whether a held host permission covers one an extension asks about: whether it matches every URL the other does, by
+// their schemes, hosts, ports and paths. A pattern that does not parse covers nothing and is covered by nothing.
 WEBVIEW_API bool match_pattern_covers(StringView held, StringView wanted);
 
 enum class HostAccess : u8 {
@@ -156,17 +179,24 @@ enum class HostAccess : u8 {
 // Whether an extension may access a URL: its own, or one its host permissions match.
 // https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions#host-permissions
 WEBVIEW_API bool extension_has_host_access(LoadedExtension const&, URL::URL const&, HostAccess);
+
+// The hosts an extension may reach, as the WebContent process has them too.
+WEBVIEW_API Web::Extensions::ExtensionAccess extension_access_of(LoadedExtension const&);
 // Whether an extension may see the URL and title of a tab that shows a URL: with the "tabs" permission or host access.
 WEBVIEW_API bool extension_may_see_tab_with_url(LoadedExtension const&, URL::URL const&);
 // Whether a web page may load the file at the path, relative to the extension's root. Manifest V3 names the sites and
 // extensions that may load each file, so it takes the origin of what made the request, if it is known.
-WEBVIEW_API bool is_web_accessible(LoadedExtension const&, StringView path, Optional<URL::Origin> const& requesting_origin);
+WEBVIEW_API bool is_web_accessible(LoadedExtension const&, Web::Extensions::ResourcePath const&, Optional<URL::Origin> const& requesting_origin);
 
 // A file a renderer can read the bytes from.
 WEBVIEW_API ErrorOr<IPC::File> file_with_contents(ReadonlyBytes);
 
-// Opens the file that a chrome-extension: URL's path names, for a renderer.
-WEBVIEW_API ErrorOr<IPC::File> open_extension_file(LoadedExtension const&, StringView url_path, ExtensionFileRequester, Optional<URL::Origin> const& requesting_origin);
+// Opens a file of an extension, for a renderer. Every file of an extension is read through here, so that one place
+// decides which file a path names: one inside the extension's directory once its symbolic links are resolved, that the
+// path names as it is spelled on disk too, and in a package, that has no other names. A web page may open it only if
+// both names of it are web accessible, and is refused alike whatever the reason, so that it cannot tell a missing file
+// from a private one.
+WEBVIEW_API ErrorOr<IPC::File> open_extension_resource(LoadedExtension const&, Web::Extensions::ResourcePath const&, ExtensionFileRequester, Optional<URL::Origin> const& requesting_origin);
 
 // The extensions as JSON, for a WebContent process.
 WEBVIEW_API String serialize_extensions_for_web_content(Vector<LoadedExtension> const&);

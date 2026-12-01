@@ -20,6 +20,7 @@
 #include <LibWebView/BlobURLStore.h>
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/CanonicalSessionHistoryEntry.h>
+#include <LibWebView/NavigationInitiator.h>
 #include <LibWebView/NavigationLoader.h>
 #include <LibWebView/WebContentPage.h>
 
@@ -71,6 +72,7 @@ public:
     struct Start {
         URL::URL url;
         Utf16String navigation_id;
+        NavigationInitiator initiator;
         Optional<Web::HTML::PreparedNavigationDescriptor> retry {};
         u64 sequence_number { 0 };
         State state;
@@ -86,6 +88,8 @@ public:
 
     URL::URL url;
     Utf16String navigation_id;
+    // Who started the navigation, as the UI code path that started it said.
+    NavigationInitiator initiator;
     // The navigation to make again if the user stops this one and reloads, or a crash cuts it short. Kept from the start
     // request, which population uses up. A javascript: URL has none.
     Optional<Web::HTML::PreparedNavigationDescriptor> retry {};
@@ -113,6 +117,7 @@ private:
     explicit CanonicalNavigation(Start start)
         : url(move(start.url))
         , navigation_id(move(start.navigation_id))
+        , initiator(move(start.initiator))
         , retry(move(start.retry))
         , sequence_number(start.sequence_number)
         , state(move(start.state))

@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AllOf.h>
 #include <AK/Base64.h>
+#include <AK/CharacterTypes.h>
 #include <AK/JsonParser.h>
 #include <AK/LexicalPath.h>
 #include <AK/StringBuilder.h>
@@ -13,7 +15,6 @@
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibURL/Origin.h>
-#include <LibURL/Parser.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/WebAccessibleResources.h>
@@ -82,21 +83,88 @@ static ErrorOr<String> extension_id_for(JsonObject const& manifest, StringView d
     return extension_id_for_public_key(directory.bytes());
 }
 
-static ErrorOr<ByteBuffer> read_file(StringView directory, StringView relative_path)
+// Opens the file at a path in an extension's directory, if it is still inside it once the path's symbolic links are
+// resolved. Whatever decides that the file may be opened is asked again of the file's own name, as it is spelled on
+// disk, relative to the directory.
+static ErrorOr<IPC::File> open_resource_in(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path, Function<bool(Web::Extensions::ResourcePath const&)> const& may_open)
 {
-    // A path in a manifest is relative to the extension's directory, which it may not leave.
-    auto path = LexicalPath::canonicalized_path(LexicalPath::join(directory, relative_path).string());
-    if (!path.starts_with(directory) || (path.length() > directory.length() && path[directory.length()] != '/'))
-        return Error::from_string_literal("Path leaves the extension's directory");
+    // The root keeps the path, once its symbolic links are resolved, in the extension's directory, and the file is
+    // opened without following any.
+    LocalFileRoot root { .path = extension.directory, .scope = LocalFileRoot::Scope::Directory };
+    auto opened = TRY(open_local_file_for_renderer(LexicalPath::join(extension.directory, path.string()).string(), { &root, 1 }));
 
-    auto file = TRY(Core::File::open(path, Core::File::OpenMode::Read));
+    // NB: On a file system that ignores case, the path may spell the file's name otherwise than the disk does. The
+    //     canonical path has the names as the disk spells them on macOS, whose realpath() asks the file system for them.
+    //     A descriptor's own path, from F_GETPATH, would do too, but for a file with several names it is any of them.
+    // FIXME: Ask for the names the disk keeps on Linux and Windows too, where a file system may ignore case as well.
+    auto const& on_disk = opened.canonical_path;
+    if (!on_disk.starts_with(extension.directory) || on_disk.length() <= extension.directory.length() + 1 || on_disk[extension.directory.length()] != '/')
+        return Error::from_errno(EACCES);
+    auto path_on_disk = Web::Extensions::ResourcePath::from_manifest_string(on_disk.substring_view(extension.directory.length() + 1));
+    if (!path_on_disk.has_value() || !may_open(*path_on_disk))
+        return Error::from_errno(EACCES);
+
+    // A file the browser unpacked has only the one name. Another name would be a hard link from somewhere else, which
+    // the directory's own rules would then expose.
+    if (is_package_location(extension.location)) {
+        auto stat = TRY(Core::System::fstat(opened.file.fd()));
+        if (S_ISREG(stat.st_mode) && stat.st_nlink > 1)
+            return Error::from_errno(EACCES);
+    }
+    return move(opened.file);
+}
+
+ErrorOr<ByteBuffer> read_extension_resource(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path)
+{
+    auto opened = TRY(open_resource_in(extension, path, [](auto const&) { return true; }));
+    auto file = TRY(Core::File::adopt_fd(opened.take_fd(), Core::File::OpenMode::Read));
     return file->read_until_eof();
 }
 
-static ErrorOr<String> read_text_file(StringView directory, StringView relative_path)
+ErrorOr<String> read_extension_text_resource(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path)
 {
-    auto contents = TRY(read_file(directory, relative_path));
+    auto contents = TRY(read_extension_resource(extension, path));
     return String::from_utf8(contents);
+}
+
+// A file the manifest names, which fails what reads it if the path names none of the extension's files.
+static ErrorOr<String> read_text_file_named_by_manifest(LoadedExtension const& extension, StringView path)
+{
+    auto resource_path = Web::Extensions::ResourcePath::from_manifest_string(path);
+    if (!resource_path.has_value())
+        return Error::from_string_literal("The manifest names a file by a path that is not one inside the extension");
+    return read_extension_text_resource(extension, *resource_path);
+}
+
+StringView extension_location_name(ExtensionLocation location)
+{
+    switch (location) {
+    case ExtensionLocation::WebStore:
+        return "web-store"sv;
+    case ExtensionLocation::CrxFile:
+        return "crx-file"sv;
+    case ExtensionLocation::ZipFile:
+        return "zip-file"sv;
+    case ExtensionLocation::Unpacked:
+        return "unpacked"sv;
+    case ExtensionLocation::CommandLine:
+        return "command-line"sv;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+Optional<ExtensionLocation> extension_location_from_name(StringView name)
+{
+    for (auto location : { ExtensionLocation::WebStore, ExtensionLocation::CrxFile, ExtensionLocation::ZipFile, ExtensionLocation::Unpacked, ExtensionLocation::CommandLine }) {
+        if (extension_location_name(location) == name)
+            return location;
+    }
+    return {};
+}
+
+bool is_package_location(ExtensionLocation location)
+{
+    return location == ExtensionLocation::WebStore || location == ExtensionLocation::CrxFile || location == ExtensionLocation::ZipFile;
 }
 
 static Vector<String> strings_of(JsonObject const& object, StringView key)
@@ -119,7 +187,7 @@ static JsonArray strings_as_json(Vector<String> const& strings)
     return array;
 }
 
-ErrorOr<JsonObject> content_script_for_web_content(StringView directory, ContentScriptDeclaration const& declaration)
+ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension const& extension, ContentScriptDeclaration const& declaration)
 {
     JsonObject serialized;
     serialized.set("matches"sv, strings_as_json(declaration.matches));
@@ -133,25 +201,42 @@ ErrorOr<JsonObject> content_script_for_web_content(StringView directory, Content
     for (auto const& path : declaration.js) {
         JsonObject file;
         file.set("path"sv, path);
-        file.set("source"sv, TRY(read_text_file(directory, path)));
+        file.set("source"sv, TRY(read_text_file_named_by_manifest(extension, path)));
         js.must_append(move(file));
     }
     serialized.set("js"sv, move(js));
 
     StringBuilder css;
     for (auto const& path : declaration.css) {
-        css.append(TRY(read_text_file(directory, path)));
+        css.append(TRY(read_text_file_named_by_manifest(extension, path)));
         css.append('\n');
     }
     serialized.set("css"sv, TRY(css.to_string()));
     return serialized;
 }
 
-ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key)
+bool is_valid_extension_version(StringView version)
 {
-    auto directory = TRY(FileSystem::real_path(directory_path));
+    auto parts = version.split_view('.', SplitBehavior::KeepEmpty);
+    if (parts.is_empty() || parts.size() > 4)
+        return false;
+    return all_of(parts, [](StringView part) {
+        if (part.is_empty() || part.length() > 5 || !all_of(part, is_ascii_digit))
+            return false;
+        if (part.length() > 1 && part[0] == '0')
+            return false;
+        return part.to_number<u32>().value() <= 65535;
+    });
+}
 
-    auto manifest_source = TRY(read_text_file(directory, "manifest.json"sv));
+ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key, ExtensionLocation location)
+{
+    LoadedExtension extension;
+    extension.directory = TRY(FileSystem::real_path(directory_path));
+    extension.location = location;
+    auto const& directory = extension.directory;
+
+    auto manifest_source = TRY(read_text_file_named_by_manifest(extension, "manifest.json"sv));
     auto manifest_value = TRY(JsonParser::parse(strip_json_comments(manifest_source)));
     if (!manifest_value.is_object())
         return Error::from_string_literal("manifest.json is not a JSON object");
@@ -161,18 +246,35 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
     if (!manifest_version.has_value() || (*manifest_version != 2 && *manifest_version != 3))
         return Error::from_string_literal("manifest.json has no supported manifest_version");
 
-    LoadedExtension extension;
+    // NB: The version decides which of two packages is the newer, which a version that is not one would leave to chance.
+    auto version = manifest.get_string("version"sv);
+    if (!version.has_value() || !is_valid_extension_version(*version)) {
+        auto value = manifest.get("version"sv);
+        dbgln("Extension in {}: invalid value for 'version': {}", directory, value.has_value() ? value->serialized() : "nothing"_string);
+        return Error::from_string_literal("manifest.json has no valid version");
+    }
+
     extension.id = TRY(extension_id_for(manifest, directory, id_without_key));
     extension.name = manifest.get_string("name"sv).value_or(extension.id);
-    extension.version = manifest.get_string("version"sv).value_or({});
-    extension.directory = directory;
+    extension.version = version.release_value();
     extension.manifest = manifest;
 
     if (auto content_scripts = manifest.get_array("content_scripts"sv); content_scripts.has_value()) {
-        for (auto const& content_script_value : content_scripts->values()) {
+        for (size_t i = 0; i < content_scripts->size(); ++i) {
+            auto const& content_script_value = content_scripts->at(i);
             if (!content_script_value.is_object())
                 continue;
             auto const& content_script = content_script_value.as_object();
+
+            // NB: A pattern that does not parse matches nothing, so an invalid exclusion would let the script run where
+            //     the extension meant it not to. As in Chromium, the extension does not load instead.
+            auto exclude_matches = strings_of(content_script, "exclude_matches"sv);
+            for (size_t j = 0; j < exclude_matches.size(); ++j) {
+                if (Web::Extensions::MatchPattern::parse(exclude_matches[j], Web::Extensions::MatchPatternKind::ContentScript).is_error()) {
+                    dbgln("Extension in {}: invalid value for 'content_scripts[{}].exclude_matches[{}]': {}", directory, i, j, exclude_matches[j]);
+                    return Error::from_string_literal("manifest.json has a content script with an invalid exclude_matches pattern");
+                }
+            }
             ContentScriptDeclaration declaration {
                 .matches = strings_of(content_script, "matches"sv),
                 .exclude_matches = strings_of(content_script, "exclude_matches"sv),
@@ -183,7 +285,7 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
                 .match_about_blank = content_script.get_bool("match_about_blank"sv).value_or(false),
                 .world = content_script.get_string("world"sv).value_or("ISOLATED"_string),
             };
-            extension.content_scripts.must_append(TRY(content_script_for_web_content(directory, declaration)));
+            extension.content_scripts.must_append(TRY(content_script_for_web_content(extension, declaration)));
         }
     }
 
@@ -248,9 +350,9 @@ String format_extension_message(JsonObject const& message, ReadonlySpan<String> 
     return MUST(builder.to_string());
 }
 
-static Optional<JsonObject> read_locale_messages(StringView directory, StringView locale)
+static Optional<JsonObject> read_locale_messages(LoadedExtension const& extension, StringView locale)
 {
-    auto source = read_text_file(directory, ByteString::formatted("_locales/{}/messages.json", locale));
+    auto source = read_text_file_named_by_manifest(extension, ByteString::formatted("_locales/{}/messages.json", locale));
     if (source.is_error())
         return {};
     auto parsed = JsonParser::parse(strip_json_comments(source.value()));
@@ -303,7 +405,7 @@ void localize_extension(LoadedExtension& extension, ReadonlySpan<String> languag
 
     JsonObject messages;
     auto add_messages_of = [&](StringView locale) {
-        auto locale_messages = read_locale_messages(extension.directory, locale);
+        auto locale_messages = read_locale_messages(extension, locale);
         if (!locale_messages.has_value())
             return false;
         locale_messages->for_each_member([&](String const& name, JsonValue const& value) {
@@ -348,16 +450,6 @@ void localize_extension(LoadedExtension& extension, ReadonlySpan<String> languag
         extension.manifest.set("commands"sv, move(localized_commands));
     }
     extension.name = extension.manifest.get_string("name"sv).value_or(extension.id);
-}
-
-ErrorOr<String> read_extension_text_file(LoadedExtension const& extension, StringView relative_path)
-{
-    return read_text_file(extension.directory, relative_path.trim("/"sv, TrimMode::Left));
-}
-
-ErrorOr<ByteBuffer> read_extension_file(LoadedExtension const& extension, StringView relative_path)
-{
-    return read_file(extension.directory, relative_path.trim("/"sv, TrimMode::Left));
 }
 
 Optional<String> best_icon_path(JsonObject const& icons, int size)
@@ -517,11 +609,6 @@ ErrorOr<IPC::File> file_with_contents(ReadonlyBytes contents)
     return IPC::File::adopt_fd(fds[0]);
 }
 
-static bool is_match_pattern(StringView string)
-{
-    return string == "<all_urls>"sv || string.contains("://"sv);
-}
-
 bool extension_has_permission(LoadedExtension const& extension, StringView permission)
 {
     return strings_of(extension.manifest, "permissions"sv).contains_slow(permission) || extension.granted_permissions.contains_slow(permission);
@@ -531,25 +618,16 @@ static ExtensionPermissions permissions_in(LoadedExtension const& extension, Str
 {
     ExtensionPermissions result;
     for (auto& permission : strings_of(extension.manifest, permissions_key))
-        (is_match_pattern(permission) ? result.origins : result.permissions).append(move(permission));
+        (Web::Extensions::looks_like_match_pattern(permission) ? result.origins : result.permissions).append(move(permission));
     result.origins.extend(strings_of(extension.manifest, host_permissions_key));
     return result;
 }
 
 bool match_pattern_covers(StringView held, StringView wanted)
 {
-    if (held == wanted || held == "<all_urls>"sv)
-        return true;
-    if (held == "*://*/*"sv)
-        return wanted.starts_with("http://"sv) || wanted.starts_with("https://"sv) || wanted.starts_with("*://"sv);
-    auto separator = wanted.find("://"sv);
-    if (!separator.has_value() || wanted.substring_view(0, *separator).contains('*'))
-        return false;
-    auto host_and_path = wanted.substring_view(*separator + 3);
-    if (host_and_path.starts_with('*'))
-        return false;
-    auto url = URL::Parser::basic_parse(MUST(MUST(String::from_utf8(wanted)).replace("*"sv, ""sv, ReplaceMode::All)));
-    return url.has_value() && Web::Extensions::match_pattern_matches(MUST(String::from_utf8(held)), *url);
+    auto held_pattern = Web::Extensions::MatchPattern::parse(held, Web::Extensions::MatchPatternKind::HostPermission);
+    auto wanted_pattern = Web::Extensions::MatchPattern::parse(wanted, Web::Extensions::MatchPatternKind::HostPermission);
+    return !held_pattern.is_error() && !wanted_pattern.is_error() && held_pattern.value().covers(wanted_pattern.value());
 }
 
 ExtensionPermissions required_permissions_of(LoadedExtension const& extension)
@@ -598,25 +676,19 @@ String describe_extension_origin(StringView origin)
     return MUST(String::formatted("Read and change your data on {}", host));
 }
 
+Web::Extensions::ExtensionAccess extension_access_of(LoadedExtension const& extension)
+{
+    return Web::Extensions::ExtensionAccess::from(extension.id, extension.manifest, extension.granted_origins);
+}
+
 bool extension_has_host_access(LoadedExtension const& extension, URL::URL const& url, HostAccess access)
 {
-    if (url.scheme() == "chrome-extension"sv && url.serialized_host() == extension.id)
-        return true;
-
-    // Manifest V3 names hosts in host_permissions, and Manifest V2 among its permissions.
-    Vector<String> patterns = strings_of(extension.manifest, "host_permissions"sv);
-    for (auto& permission : strings_of(extension.manifest, "permissions"sv)) {
-        if (is_match_pattern(permission))
-            patterns.append(move(permission));
-    }
-    patterns.extend(extension.granted_origins);
-    auto matches = [&](String const& pattern) { return Web::Extensions::match_pattern_matches(pattern, url); };
-    if (any_of(patterns, matches))
+    if (extension_access_of(extension).has_host_access(url))
         return true;
 
     if (access == HostAccess::IncludingContentScripts) {
         for (auto const& content_script : extension.content_scripts.values()) {
-            if (content_script.is_object() && any_of(strings_of(content_script.as_object(), "matches"sv), matches))
+            if (content_script.is_object() && Web::Extensions::MatchPatternSet::parse_valid(strings_of(content_script.as_object(), "matches"sv), Web::Extensions::MatchPatternKind::ContentScript).matches(url))
                 return true;
         }
     }
@@ -628,33 +700,30 @@ bool extension_may_see_tab_with_url(LoadedExtension const& extension, URL::URL c
     return extension_has_permission(extension, "tabs"sv) || extension_has_host_access(extension, url, HostAccess::IncludingContentScripts);
 }
 
-bool is_web_accessible(LoadedExtension const& extension, StringView path, Optional<URL::Origin> const& requesting_origin)
+bool is_web_accessible(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path, Optional<URL::Origin> const& requesting_origin)
 {
     return Web::Extensions::is_web_accessible_resource(extension.manifest, path, requesting_origin);
 }
 
-ErrorOr<IPC::File> open_extension_file(LoadedExtension const& extension, StringView url_path, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
+ErrorOr<IPC::File> open_extension_resource(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
 {
-    // NB: A URL's path keeps the dot segments it spells with percent-encoded slashes, like "sub/..%2fsecret.html", so
-    //     the path is resolved once decoded, before it is checked against the web-accessible resources or opened. It
-    //     cannot rise above the extension's root.
-    auto path = LexicalPath::canonicalized_path(ByteString::formatted("/{}", URL::percent_decode(url_path)));
-    auto relative_path = path.view().trim("/"sv, TrimMode::Left);
-
-    if (requester == ExtensionFileRequester::WebPage && !is_web_accessible(extension, relative_path, requesting_origin))
-        return Error::from_errno(EACCES);
-
-    if (relative_path == generated_background_page_path) {
-        if (requester != ExtensionFileRequester::ExtensionPage)
-            return Error::from_errno(EACCES);
-        auto page = generated_background_page(extension);
-        return file_with_contents(page.bytes());
+    if (requester == ExtensionFileRequester::ExtensionPage) {
+        if (path.string() == generated_background_page_path) {
+            auto page = generated_background_page(extension);
+            return file_with_contents(page.bytes());
+        }
+        return open_resource_in(extension, path, [](auto const&) { return true; });
     }
 
-    // The roots keep the path, once its symbolic links are resolved, in the extension's directory.
-    LocalFileRoot root { .path = extension.directory, .scope = LocalFileRoot::Scope::Directory };
-    auto opened = TRY(open_local_file_for_renderer(LexicalPath::join(extension.directory, relative_path).string(), { &root, 1 }));
-    return move(opened.file);
+    // NB: Every refusal is the same one, so that a page cannot tell which files the extension has.
+    if (!is_web_accessible(extension, path, requesting_origin) || path.string() == generated_background_page_path)
+        return Error::from_errno(EACCES);
+    auto file = open_resource_in(extension, path, [&](auto const& path_on_disk) {
+        return is_web_accessible(extension, path_on_disk, requesting_origin);
+    });
+    if (file.is_error())
+        return Error::from_errno(EACCES);
+    return file.release_value();
 }
 
 String serialize_extensions_for_web_content(Vector<LoadedExtension> const& extensions)

@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import http.server
 import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -184,6 +185,66 @@ def check_extension_pages(session, web_page, marker_id):
     session.request("POST", "/frame/parent", {})
     assert title != "Marker options", "A web page framed an extension's page"
     print("PASS: WebDriver opens an extension's page, and a web page can't")
+
+
+# Loads each path of an extension as a script, and says for each whether it loaded, with what the scripts left behind.
+LOAD_SCRIPTS = """
+const [base, paths, done] = arguments;
+const results = {};
+let pending = paths.length;
+for (const path of paths) {
+    const script = document.createElement("script");
+    const finish = result => {
+        results[path] = result;
+        if (--pending === 0)
+            done({ results, okLoaded: window.okLoaded === true, leaked: window.leaked ?? null });
+    };
+    script.onload = () => finish("load");
+    script.onerror = () => finish("error");
+    script.src = base + path;
+    document.head.append(script);
+}
+"""
+
+
+def check_war_paths(session, web_page, war_id):
+    # War's nul/*.js files are web accessible. nul/hidden.txt is not, though "hidden.txt%00.js" ends as if it were one
+    # of them, and an encoded '/' or '\' would let the path that is checked differ from the one that is opened.
+    session.go(web_page)
+    paths = [
+        "nul/ok.js",
+        "nul/hidden.txt",
+        "nul/hidden.txt%00.js",
+        "nul/missing.txt%00.js",
+        "nul/missing.js",
+        "nul%2fhidden.txt%00.js",
+        "nul%2fok.js",
+        "nul%5cok.js",
+        "_metadata/x.js",
+    ]
+    loaded = session.run_async(LOAD_SCRIPTS, f"chrome-extension://{war_id}/", paths)
+    expected = {path: "load" if path == "nul/ok.js" else "error" for path in paths}
+    assert loaded["results"] == expected, f"scripts of the extension: {loaded!r}"
+    assert loaded["okLoaded"] and loaded["leaked"] is None, f"what the scripts did: {loaded!r}"
+
+    # A page can't tell a file it may not read from one that isn't there, nor from an extension that isn't there.
+    outcomes = session.run_async(
+        """
+        const [urls, done] = arguments;
+        const outcome = url => fetch(url).then(response => "status " + response.status, error => error.name);
+        Promise.all(urls.map(outcome)).then(done);
+        """,
+        [
+            f"chrome-extension://{war_id}/nul/hidden.txt",
+            f"chrome-extension://{war_id}/nul/hidden.txt%00.js",
+            f"chrome-extension://{war_id}/nul/missing.txt%00.js",
+            f"chrome-extension://{war_id}/nul/missing.js",
+            "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/nul/ok.js",
+        ],
+    )
+    refused = len(set(outcomes)) == 1 and not outcomes[0].startswith("status")
+    assert refused, f"fetching what a page may not read: {outcomes!r}"
+    print("PASS: a web page reads only the web-accessible files an extension's URLs name, and learns nothing of others")
 
 
 def check_messaging(session, messages_id):
@@ -1013,14 +1074,100 @@ def check_idle_timeout_zero(session, idle_id):
     print("PASS: with a timeout of 0, the background keeps running")
 
 
+# Sends the browser a message of the extension APIs with chosen fields, as a renderer that lies would, and answers with
+# the call's result, or "error <message>".
+SEND_EXTENSION_IPC = """
+const [message, fields, done] = arguments;
+internals.sendExtensionIpcForTesting(message, JSON.stringify(fields)).then(
+    result => done(result === undefined ? "undefined" : result),
+    error => done("error " + (error?.message ?? error)));
+"""
+
+
+def send_extension_ipc(session, message, **fields):
+    return session.run_async(SEND_EXTENSION_IPC, message, fields)
+
+
+# The extension events and injections that the renderer of the current page received.
+def extension_events_received(session):
+    return json.loads(session.run("return internals.extensionEventsReceivedForTesting()"))
+
+
+# Waits for the browser to log that it killed a renderer for a message it sent, and returns the log line.
+def expect_kill(log, message_name):
+    pattern = re.compile(rf"terminating helper process \d+: {re.escape(message_name)} rejected: [^\n]*")
+    deadline = time.monotonic() + helpers["EVENT_TIMEOUT_SECONDS"]
+    while True:
+        if match := pattern.search(Path(log).read_text(errors="replace")):
+            return match.group(0)
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"The browser killed no renderer for {message_name}")
+        time.sleep(0.1)
+
+
+def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
+    session.go(web_page)
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+
+    # The page's renderer, which hosts Trust's content script, may call what a content script may.
+    result = send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.set", arguments='[{"value": "harness"}]')
+    assert not result.startswith("error"), result
+    session.wait_for("return document.documentElement.dataset.trustStorage", lambda value: value == 'local "harness"', "storage.onChanged in the content script")
+    received = extension_events_received(session)
+    assert any(r["message"] == "dispatch_extension_event" and r["extensionId"] == trust_id and r["event"] == "storage.onChanged" for r in received), received
+    print("PASS: internals sends extension API calls and lists the events its renderer received")
+
+    # A renderer that hosts none of Trust's contexts can't call for it.
+    session.go(other_site_page)
+    result = send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.get", arguments='["value"]')
+    assert result.startswith("error"), result
+    assert extension_events_received(session) == [], "a renderer with no context of Trust received its events"
+    print("PASS: a call for an extension that the page hosts no context of is refused")
+
+    # The other messages are sent as asked, which the checks to come decide on.
+    assert send_extension_ipc(session, "finalize_same_document", url=other_site_page + "#harness") == "undefined"
+    assert send_extension_ipc(session, "did_finish_extension_event", dispatch_id=str(2**62), has_response=False) == "undefined"
+    assert send_extension_ipc(session, "unknown_message").startswith("error")
+
+    # The browser's log says when it kills a renderer for a message it sent.
+    # NB: The renderer dies while it runs the script, so the command fails.
+    helpers["request"](session.port, "POST", f"/session/{session.id}/execute/sync", {"script": "internals.sendBadIpcMessageForTesting('cookie-request-unknown-page-id')", "args": []})
+    expect_kill(log, "did_request_cookie")
+    print("PASS: the log tells which message got a renderer killed")
+
+
+def check_document_claims(session, web_page, log, trust_id):
+    session.go(web_page)
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+
+    def call(**context):
+        return send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.get", arguments='["value"]', context=context)
+
+    # A call names the document that made it, which the UI process knows by the same ID.
+    assert not call().startswith("error")
+    assert "names no document" not in Path(log).read_text(errors="replace")
+    assert " names document " not in Path(log).read_text(errors="replace")
+
+    # FIXME: For now, a claim of another document is only logged; the call goes on.
+    forged = "0000000000000001" + "0000000000000001"
+    assert not call(documentId=forged).startswith("error")
+    wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names document 1:1 in frame 0, whose active document is" in text, "the log of a forged document")
+    assert not call(documentId=None).startswith("error")
+    wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names no document in frame 0" in text, "the log of a call naming no document")
+    print("PASS: extension calls name their document, and the browser logs a claim of another")
+
+
 @contextlib.contextmanager
-def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments):
+def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments, log=None):
+    # With a log, the browser's output goes there, where expect_kill() looks for the renderers it killed.
+    output = open(log, "w+b") if log is not None else None
     process, port = helpers["launch_webdriver"](
         webdriver_binary,
         "--headless",
         f"--profile-path={work / 'profile'}",
         *(f"--load-extension={work / name}" for name in extensions),
         *arguments,
+        **({"output": output, "stderr": subprocess.STDOUT} if output is not None else {}),
     )
     session = None
     try:
@@ -1037,6 +1184,8 @@ def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *argumen
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+            if output is not None:
+                output.close()
 
 
 def main():
@@ -1060,6 +1209,8 @@ def main():
                 "idle-ext",
                 "persistent-ext",
                 "event-page-ext",
+                "trust-ext",
+                "war-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1097,6 +1248,17 @@ def main():
                 check_windows(session, web_page, mv3_id)
                 check_webauthn_interfaces(session, web_page)
 
+            # Trust's content script runs on 127.0.0.1 only, so localhost is a page of another site that hosts none.
+            other_site_page = f"http://localhost:{server.server_address[1]}/"
+            log = work / "trust.log"
+            with browser(webdriver_binary, work, ("trust-ext",), "--expose-internals-object", log=log) as session:
+                trust_id = extension_ids(session, 1)["trust"]
+                check_document_claims(session, web_page, log, trust_id)
+                check_ipc_harness(session, web_page, other_site_page, log, trust_id)
+
+            with browser(webdriver_binary, work, ("war-ext",)) as session:
+                check_war_paths(session, web_page, extension_ids(session, 1)["war"])
+
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
                 check_idle_background(session, extension_ids(session, 1)["idle"])
 
@@ -1115,7 +1277,9 @@ def main():
             gone = work / "gone-ext"
             state_path = extensions_state(work)
             state = json.loads(state_path.read_text())
-            state["unpacked"] = [str(installed.resolve()), str(gone)]
+            assert state["schema"] == 2, state
+            # Neither has loaded yet, so they wait to be tried as the browser starts, as they would after a failure.
+            state["unpacked_failures"] = [str(installed.resolve()), str(gone)]
             state_path.write_text(json.dumps(state))
 
             with browser(webdriver_binary, work, ("cmd-ext",)) as session:

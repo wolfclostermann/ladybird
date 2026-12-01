@@ -58,7 +58,7 @@ static ErrorOr<struct stat> stat_fd(int fd)
 #ifdef AK_OS_WINDOWS
 static ErrorOr<void> remove_file(StringView path)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(Core::System::path_for_syscall(path, "unlink"sv));
     if (::_unlink(path_string.characters()) < 0)
         return Error::from_syscall("unlink"sv, errno);
     return {};
@@ -66,7 +66,7 @@ static ErrorOr<void> remove_file(StringView path)
 
 static ErrorOr<void> remove_directory(StringView path)
 {
-    ByteString path_string = path;
+    auto path_string = TRY(Core::System::path_for_syscall(path, "rmdir"sv));
     if (::_rmdir(path_string.characters()) < 0)
         return Error::from_syscall("rmdir"sv, errno);
     return {};
@@ -105,7 +105,7 @@ ErrorOr<ByteString> absolute_path(StringView path)
 #ifndef AK_OS_WINDOWS
 ErrorOr<ByteString> real_path(StringView path)
 {
-    ByteString dep_path = path;
+    auto dep_path = TRY(Core::System::path_for_syscall(path, "realpath"sv));
     char* real_path = realpath(dep_path.characters(), nullptr);
     ScopeGuard free_path = [real_path]() { free(real_path); };
 
@@ -118,6 +118,7 @@ ErrorOr<ByteString> real_path(StringView path)
 // NOTE: real_path on Windows does not resolve symlinks
 ErrorOr<ByteString> real_path(StringView path)
 {
+    TRY(Core::System::path_for_syscall(path, "realpath"sv));
     return absolute_path(path);
 }
 #endif
@@ -171,8 +172,10 @@ bool is_directory(int fd)
 #ifdef AK_OS_WINDOWS
 bool is_link(StringView path)
 {
-    ByteString string_path = path;
-    auto attr = GetFileAttributes(string_path.characters());
+    auto string_path = Core::System::path_for_syscall(path, "GetFileAttributes"sv);
+    if (string_path.is_error())
+        return false;
+    auto attr = GetFileAttributes(string_path.value().characters());
     if (attr == INVALID_FILE_ATTRIBUTES)
         return false;
     return attr & FILE_ATTRIBUTE_REPARSE_POINT;
@@ -304,8 +307,8 @@ static ErrorOr<void> copy_to_new_file(StringView destination_path, StringView so
 
 ErrorOr<void> rename_without_replacing(StringView destination_path, StringView source_path)
 {
-    ByteString source { source_path };
-    ByteString destination { destination_path };
+    auto source = TRY(Core::System::path_for_syscall(source_path, "rename"sv));
+    auto destination = TRY(Core::System::path_for_syscall(destination_path, "rename"sv));
 #    if defined(AK_OS_MACOS)
     if (::renamex_np(source.characters(), destination.characters(), RENAME_EXCL) == 0)
         return {};
@@ -389,7 +392,8 @@ ErrorOr<DiskSpace> compute_disk_space(LexicalPath const& path)
     ULARGE_INTEGER free_bytes;
     ULARGE_INTEGER total_bytes;
 
-    if (!GetDiskFreeSpaceExA(path.string().characters(), &free_bytes, &total_bytes, nullptr))
+    auto path_string = TRY(Core::System::path_for_syscall(path.string(), "GetDiskFreeSpaceExA"sv));
+    if (!GetDiskFreeSpaceExA(path_string.characters(), &free_bytes, &total_bytes, nullptr))
         return Error::from_windows_error();
 
     return DiskSpace {
@@ -399,7 +403,8 @@ ErrorOr<DiskSpace> compute_disk_space(LexicalPath const& path)
 #else
     struct statvfs stats {};
 
-    if (::statvfs(path.string().characters(), &stats) != 0)
+    auto path_string = TRY(Core::System::path_for_syscall(path.string(), "statvfs"sv));
+    if (::statvfs(path_string.characters(), &stats) != 0)
         return Error::from_syscall("statvfs"sv, errno);
 
     return DiskSpace {

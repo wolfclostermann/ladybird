@@ -37,6 +37,7 @@
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWeb/WebIDL/Promise.h>
+#include <LibWebCommon/Extensions/DocumentTarget.h>
 #include <LibWebCommon/Extensions/FrameId.h>
 
 namespace Web::Extensions {
@@ -612,10 +613,21 @@ static String context_json_for(DOM::Document const& document, ExtensionContext::
     JsonObject context;
     context.set("contextType"sv, type == ExtensionContext::Type::ContentScript ? "content_script"sv : "extension_page"sv);
     context.set("frameId"sv, frame_id_of(document));
+    // NB: The UI process knows the document by the same ID, which tells it from the others its frame shows.
+    context.set("documentId"sv, serialize_document_id(document.id()));
     context.set("url"sv, document.url().serialize());
     if (auto navigable = document.navigable(); navigable && navigable->parent())
         context.set("parentFrameId"sv, frame_id_for_navigable(navigable->parent()->id(), navigable->parent()->is_top_level_traversable()));
     return context.serialized();
+}
+
+static u64 send_api_call(DOM::Document& document, JS::Realm& realm, WebIDL::Promise& promise, String const& extension_id, String const& context_json, String const& api, String const& arguments_json)
+{
+    static u64 s_next_call_id = 0;
+    auto call_id = ++s_next_call_id;
+    pending_calls().set(call_id, { GC::make_root(promise), GC::make_root(realm) });
+    document.page().client().page_did_call_extension_api(extension_id, context_json, api, arguments_json, call_id);
+    return call_id;
 }
 
 // Whether document is the page that runs an extension's Manifest V3 service worker, as a classic script.
@@ -688,6 +700,9 @@ static void install_import_scripts(JS::Realm& realm, String const& extension_id)
 
 GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::Realm& realm, Extension const& extension, Type type)
 {
+    // NB: realm_for_extension_code() refuses documents restricted for injection before a content script's world is made.
+    VERIFY(type != Type::ContentScript || !is_restricted_for_injection(injection_target_for(document), extension.id));
+
     auto& vm = realm.vm();
     auto context = vm.heap().allocate<ExtensionContext>(extension.id, type, realm);
 
@@ -714,10 +729,7 @@ GC::Ref<ExtensionContext> ExtensionContext::create(DOM::Document& document, JS::
                 return promise->promise();
             }
 
-            static u64 s_next_call_id = 0;
-            auto call_id = ++s_next_call_id;
-            pending_calls().set(call_id, { GC::make_root(promise), GC::make_root(realm) });
-            document->page().client().page_did_call_extension_api(extension_id, context_json_for(*document, type), api, arguments_json, call_id);
+            send_api_call(*document, realm, promise, extension_id, context_json_for(*document, type), api, arguments_json);
             return promise->promise();
         }),
         2, "call"_utf16_fly_string, &realm);
@@ -797,6 +809,48 @@ void ExtensionContext::dispatch_event(String const& event, String const& argumen
             function({});
         }
     }
+}
+
+GC::Ref<WebIDL::Promise> call_api_for_testing(DOM::Document& document, JS::Realm& realm, JsonObject const& fields)
+{
+    auto promise = WebIDL::create_promise(realm);
+    if (!document.navigable()) {
+        WebIDL::reject_promise(realm, promise, JS::Error::create(realm, "The document has no navigable"_utf16));
+        return promise;
+    }
+
+    auto context = MUST(JsonParser::parse(context_json_for(document, ExtensionContext::Type::ContentScript))).as_object();
+    if (auto overrides = fields.get_object("context"sv); overrides.has_value()) {
+        overrides->for_each_member([&](auto const& name, auto const& value) {
+            if (value.is_null())
+                context.remove(name);
+            else
+                context.set(name, value);
+        });
+    }
+
+    send_api_call(document, realm, promise,
+        fields.get_string("extension_id"sv).value_or({}),
+        context.serialized(),
+        fields.get_string("api"sv).value_or({}),
+        fields.get_string("arguments"sv).value_or("[]"_string));
+    return promise;
+}
+
+static JsonArray& received_extension_ipc()
+{
+    static auto& received = *new JsonArray;
+    return received;
+}
+
+void record_received_extension_ipc_for_testing(JsonObject message)
+{
+    received_extension_ipc().must_append(move(message));
+}
+
+String received_extension_ipc_for_testing()
+{
+    return received_extension_ipc().serialized();
 }
 
 void complete_api_call(u64 call_id, bool is_error, String const& payload)
