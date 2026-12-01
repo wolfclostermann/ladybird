@@ -96,7 +96,7 @@ public:
     Utf16String const& target_name() const;
 
     RefPtr<CanonicalDocument> document_with_id(Web::HTML::CrossProcessId) const;
-    void populate_document(NonnullRefPtr<CanonicalDocumentState>, NonnullRefPtr<CanonicalDocument>, Optional<URL::Origin> inline_content_origin = {}, Optional<LocalFileRoot> root_of_read_file = {});
+    void populate_document(NonnullRefPtr<CanonicalDocumentState>, NonnullRefPtr<CanonicalDocument>, Optional<URL::Origin> inline_content_origin = {}, Optional<LocalFileRoot> root_of_read_file = {}, Optional<String> extension_of_read_sandboxed_page = {});
     // Populates nothing for a document that would hold access the active document lacks.
     void populate_document_for_javascript_url(CanonicalNavigation&, NonnullRefPtr<CanonicalSessionHistoryEntry>, NonnullRefPtr<CanonicalDocument>);
     void did_create_populated_document_with_an_origin_of_its_own(WebContentPage const& host, Web::HTML::CrossProcessId document_id, Web::HTML::PopulatedDocumentOrigin, Web::HTML::EnvironmentId const& environment_id);

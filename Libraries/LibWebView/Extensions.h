@@ -203,6 +203,11 @@ WEBVIEW_API bool extension_may_see_tab_with_url(LoadedExtension const&, URL::URL
 // extensions that may load each file, so it takes the origin of what made the request, if it is known.
 WEBVIEW_API bool is_web_accessible(LoadedExtension const&, Web::Extensions::ResourcePath const&, Optional<URL::Origin> const& requesting_origin);
 
+// Whether the file at the path, relative to the extension's root, is one of the pages that its manifest's "sandbox" lists,
+// which run with an opaque origin and without the extension APIs, but may still load the extension's own files.
+// https://developer.chrome.com/docs/extensions/reference/manifest/sandbox
+WEBVIEW_API bool is_sandboxed_page(LoadedExtension const&, Web::Extensions::ResourcePath const&);
+
 // A file a renderer can read the bytes from.
 WEBVIEW_API ErrorOr<IPC::File> file_with_contents(ReadonlyBytes);
 

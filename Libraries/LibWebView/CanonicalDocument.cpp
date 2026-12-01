@@ -124,6 +124,19 @@ void CanonicalDocument::determine_whether_it_is_local_file_content(BlobURLStore 
         m_local_file_root.clear();
 }
 
+// NB: Only a navigation whose page the UI process read from the extension's files, and found to be one that the manifest
+//     lists as sandboxed, creates such a document. Whatever origin the renderer gives a document, that is the document
+//     it creates, so the extension's files are not read for one that the renderer says came from them.
+void CanonicalDocument::determine_whether_it_is_a_sandboxed_page_of_extension(Optional<String> extension_of_read_sandboxed_page)
+{
+    m_sandboxed_page_of_extension.clear();
+    if (!extension_of_read_sandboxed_page.has_value() || !m_origin.is_opaque())
+        return;
+    if (m_creation_url.scheme() != "chrome-extension"sv || m_creation_url.serialized_host() != *extension_of_read_sandboxed_page)
+        return;
+    m_sandboxed_page_of_extension = move(extension_of_read_sandboxed_page);
+}
+
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#make-active
 void CanonicalDocument::make_active()
 {

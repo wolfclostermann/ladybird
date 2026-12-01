@@ -114,6 +114,12 @@ public:
     // The ID of the extension whose document this is, if its origin is the extension's.
     Optional<String> extension_id() const;
 
+    // The ID of the extension whose sandboxed page this is, if it has an opaque origin and was created from a page that
+    // the extension's manifest lists in "sandbox", which the UI process read for it. Its process may read the
+    // extension's files, but not call the extension's APIs.
+    Optional<String> const& sandboxed_page_of_extension() const { return m_sandboxed_page_of_extension; }
+    void determine_whether_it_is_a_sandboxed_page_of_extension(Optional<String> extension_of_read_sandboxed_page);
+
     void make_active();
 
     // When input that the user produced, and that the UI process saw, last gave this document activation. Unlike the
@@ -139,6 +145,7 @@ private:
     u32 m_unload_counter { 0 };
     Optional<LocalFileRoot> m_local_file_root;
     Optional<String> m_web_ui_host;
+    Optional<String> m_sandboxed_page_of_extension;
     Optional<MonotonicTime> m_last_privileged_user_activation;
     RefPtr<WebContentPage> m_host;
 };

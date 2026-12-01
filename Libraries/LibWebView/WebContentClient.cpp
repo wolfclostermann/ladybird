@@ -160,9 +160,28 @@ void WebContentClient::note_hosted_extension(String const& extension_id)
 
 // NB: Even without site isolation, an extension's documents get a process of their own, so a process that hosted those
 //     of several extensions, or anything else, speaks for none.
+void WebContentClient::note_hosted_sandboxed_page_of_extension(String const& extension_id)
+{
+    if (!m_hosted_sandboxed_pages_of_extensions.contains_slow(extension_id))
+        m_hosted_sandboxed_pages_of_extensions.append(extension_id);
+}
+
 bool WebContentClient::may_speak_for_extension(StringView extension_id) const
 {
-    return m_hosted_extensions.size() == 1 && m_hosted_extensions.first() == extension_id;
+    return m_hosted_extensions.size() == 1 && m_hosted_extensions.first() == extension_id && m_hosted_sandboxed_pages_of_extensions.is_empty();
+}
+
+// NB: A sandboxed page runs what the extension wrote, with an opaque origin that its embedder can't script, so the
+//     process that hosts only such pages of one extension may load that extension's files, as Chromium lets the
+//     extension's sandboxed pages do. It still does not speak for the extension.
+bool WebContentClient::hosts_only_sandboxed_pages_of_extension(StringView extension_id) const
+{
+    return m_hosted_extensions.is_empty() && m_hosted_sandboxed_pages_of_extensions.size() == 1 && m_hosted_sandboxed_pages_of_extensions.first() == extension_id;
+}
+
+bool WebContentClient::may_read_files_of_extension(StringView extension_id) const
+{
+    return may_speak_for_extension(extension_id) || hosts_only_sandboxed_pages_of_extension(extension_id);
 }
 
 bool WebContentClient::may_make_requests_for_origin(URL::Origin const& origin) const

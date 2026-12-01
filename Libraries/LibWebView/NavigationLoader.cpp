@@ -554,7 +554,12 @@ void NavigationLoader::read_privileged_document_for_response()
             auto requester = extension_file_requester_for(m_initiator, m_requested_url.serialized_host(), requesting_origin);
             auto file = TRY(Application::the().open_extension_file(m_requested_url, requester, requesting_origin));
             auto stream = TRY(Core::File::adopt_fd(file.take_fd(), Core::File::OpenMode::Read));
-            return stream->read_until_eof();
+            auto contents = TRY(stream->read_until_eof());
+            auto const* extension = Application::the().extension_with_id(m_requested_url.serialized_host());
+            auto path = Web::Extensions::ResourcePath::from_url_path(m_requested_url.serialize_path());
+            if (extension && path.has_value() && is_sandboxed_page(*extension, *path))
+                m_sandboxed_page_of_extension = extension->id;
+            return contents;
         }
         if (is_page_of_the_browser(m_requested_url)) {
             auto file_name = ByteString::formatted("{}.html", URL::percent_decode(m_requested_url.serialize_path()));

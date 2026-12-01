@@ -91,6 +91,8 @@ public:
     Optional<int> response_body_adopter_client_id() const { return m_response_body_adopter_client_id; }
     Web::HTML::NavigationPopulationRequest const& request() const { return m_request; }
     Optional<LocalFileRoot> const& local_file_root() const { return m_local_file_root; }
+    // The extension whose manifest lists the page the UI process read for the navigation as one of its sandboxed pages.
+    Optional<String> const& sandboxed_page_of_extension() const { return m_sandboxed_page_of_extension; }
     Web::HTML::NavigationPopulationResult const& result() const;
     Web::HTML::NavigationPopulationResult take_result();
     void reclaim_response_body_after_failed_handoff();
@@ -152,6 +154,7 @@ private:
     LocalFileAccess m_local_file_access;
     NavigationInitiator m_initiator;
     Optional<LocalFileRoot> m_local_file_root;
+    Optional<String> m_sandboxed_page_of_extension;
     Optional<Web::HTML::NavigationPopulationResult> m_result;
     RefPtr<Requests::Request> m_response_body_request;
     RefPtr<HTTP::HeaderList> m_response_header_list;

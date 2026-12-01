@@ -157,10 +157,18 @@ public:
     // APIs. Site isolation gives such documents processes of their own, one per extension, which host nothing else.
     // Without site isolation, an extension's frame stays in the process of the page around it.
     void note_hosted_extension(String const& extension_id);
-    bool has_hosted_an_extension() const { return !m_hosted_extensions.is_empty(); }
+    // The extensions whose sandboxed pages the process has hosted, which may then read the extension's files, but not
+    // call its APIs. Such pages get processes of their own, one per extension, which host nothing else.
+    void note_hosted_sandboxed_page_of_extension(String const& extension_id);
+    bool has_hosted_an_extension() const { return !m_hosted_extensions.is_empty() || !m_hosted_sandboxed_pages_of_extensions.is_empty(); }
     // Whether the process may speak for the extension: it has hosted the extension's documents and, with site
     // isolation, nothing but them.
     bool may_speak_for_extension(StringView extension_id) const;
+    // Whether the process has hosted the extension's sandboxed pages, and no other extension's documents.
+    bool hosts_only_sandboxed_pages_of_extension(StringView extension_id) const;
+    // Whether the process may read any of the extension's files: it speaks for the extension, or hosts only its
+    // sandboxed pages.
+    bool may_read_files_of_extension(StringView extension_id) const;
     // Whether the process may make requests for documents of the origin: it has hosted documents of the origin's site,
     // or, with no site isolation, of several sites, any of which may make requests.
     bool may_make_requests_for_origin(URL::Origin const&) const;
@@ -299,6 +307,7 @@ private:
     Vector<LocalFileRoot> m_local_file_roots;
     Optional<String> m_hosted_web_ui;
     Vector<String> m_hosted_extensions;
+    Vector<String> m_hosted_sandboxed_pages_of_extensions;
     Optional<URL::Origin> m_origin_of_hosted_tabs;
     bool m_hosted_tabs_are_origin_keyed { false };
     bool m_has_hosted_more_than_tabs_of_one_origin { false };

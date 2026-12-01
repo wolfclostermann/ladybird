@@ -142,3 +142,63 @@ TEST_CASE(extension_pages_are_read_for_the_navigations_that_load_them)
     wait_for_load_of(shared_url);
     Core::EventLoop::current().spin_until([&] { return title == "shared page"sv; });
 }
+
+// The pages an extension's manifest lists as sandboxed have an opaque origin, but run what the extension wrote, and like
+// Chromium they may load the extension's own files, such as their scripts. The UI process decides so for the documents
+// it read from those pages, and gives them a process of their own, which may not call the extension's APIs. Another
+// sandboxed frame of the extension, and the web page around a sandboxed frame, may still read only the files the
+// extension makes accessible.
+TEST_CASE(sandboxed_pages_of_an_extension_load_its_files)
+{
+    Test::HeadlessTestEnvironment environment { "TestExtensionNavigations"sv };
+
+    auto extension_directory = LexicalPath::join(environment.directory(), "sandboxed-ext"sv).string();
+    TRY_OR_FAIL(Core::Directory::create(extension_directory, Core::Directory::CreateDirectories::Yes));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "manifest.json"sv).string(), R"({
+        "manifest_version": 3, "name": "Sandboxed", "version": "1",
+        "sandbox": {"pages": ["sandboxed.html"]}
+    })"sv));
+    // NB: The frames report whether their script ran. One that never runs leaves the page to say so once it gives up.
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "page.html"sv).string(), R"(<!DOCTYPE html><title>waiting</title>
+        <script>
+            const results = {};
+            const report = () => { if (Object.keys(results).length === 2) document.title = `${results.listed} ${results.unlisted}`; };
+            onmessage = event => { results[event.data] = "ran"; report(); };
+            setTimeout(() => { results.listed ??= "refused"; results.unlisted ??= "refused"; report(); }, 3000);
+        </script>
+        <iframe sandbox="allow-scripts" src="sandboxed.html"></iframe>
+        <iframe sandbox="allow-scripts" src="unlisted.html"></iframe>)"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "sandboxed.html"sv).string(), R"(<!DOCTYPE html><script src="listed.js"></script>)"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "unlisted.html"sv).string(), R"(<!DOCTYPE html><script src="unlisted.js"></script>)"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "listed.js"sv).string(), R"(parent.postMessage("listed", "*");)"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "unlisted.js"sv).string(), R"(parent.postMessage("unlisted", "*");)"sv));
+
+    auto profile_path = ByteString::formatted("--profile-path={}", LexicalPath::join(environment.directory(), "profile"sv).string());
+    auto load_extension = ByteString::formatted("--load-extension={}", extension_directory);
+    StringView arguments[] = { profile_path.view(), load_extension.view() };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>(arguments));
+    VERIFY(app->extensions().size() == 1);
+    auto extension_id = app->extensions().first().id;
+    auto page_url = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/page.html", extension_id))).release_value();
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto view = WebView::HeadlessWebView::create(TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string())), { 800, 600 });
+
+    Utf16String title;
+    view->on_title_change = [&](auto const& new_title) { title = new_title; };
+    view->load_from_browser_ui(page_url);
+    Core::EventLoop::current().spin_until([&] { return title.contains("ran"sv) || title.contains("refused"sv); });
+    EXPECT_EQ(title, "ran refused"sv);
+
+    // The process of the sandboxed page reads the extension's files, but does not speak for it.
+    size_t processes_of_sandboxed_pages = 0;
+    WebView::WebContentClient::for_each_client([&](WebView::WebContentClient& client) {
+        if (client.hosts_only_sandboxed_pages_of_extension(extension_id)) {
+            ++processes_of_sandboxed_pages;
+            EXPECT(client.may_read_files_of_extension(extension_id));
+            EXPECT(!client.may_speak_for_extension(extension_id));
+        }
+        return IterationDecision::Continue;
+    });
+    EXPECT_EQ(processes_of_sandboxed_pages, 1u);
+}

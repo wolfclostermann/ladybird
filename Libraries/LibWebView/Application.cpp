@@ -1629,12 +1629,12 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
         return Error::from_errno(EINVAL);
 
     // A process that hosted the extension's own documents, such as its background page or a frame of it in a tab, may
-    // read any of its files. Site isolation gives those documents processes of their own. Others may read only the
-    // files the extension makes accessible to the web.
+    // read any of its files, as may one that hosted only its sandboxed pages. Site isolation gives those documents
+    // processes of their own. Others may read only the files the extension makes accessible to the web.
     // NB: A page of the extension that the browser is loading into a view is read by the UI process, for the process
     //     that creates its document, so no other process need read it. See NavigationLoader.
     auto requester = ExtensionFileRequester::WebPage;
-    if (page.client().may_speak_for_extension(url.serialized_host()))
+    if (page.client().may_read_files_of_extension(url.serialized_host()))
         requester = ExtensionFileRequester::ExtensionPage;
 
     // The extension names the sites that may load its files. The renderer says which origin asks, and is believed only
