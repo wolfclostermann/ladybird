@@ -175,9 +175,30 @@ TEST_CASE(covers)
     EXPECT(!covers("http://localhost:8000/*"sv, "http://localhost/*"sv));
     EXPECT(!covers("http://localhost:8000/*"sv, "http://localhost:9000/*"sv));
 
-    // <all_urls> does not match extension pages, so it covers no pattern of them.
-    EXPECT(!covers("<all_urls>"sv, "chrome-extension://*/*"sv));
-    EXPECT(!covers("<all_urls>"sv, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/*"sv));
+    // <all_urls> does not match extension pages, so it covers no filter of them.
+    auto filter_covers = [](StringView held, StringView wanted) {
+        return pattern(held, MatchPatternKind::Filter).covers(pattern(wanted, MatchPatternKind::Filter));
+    };
+    EXPECT(!filter_covers("<all_urls>"sv, "chrome-extension://*/*"sv));
+    EXPECT(!filter_covers("<all_urls>"sv, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/*"sv));
+}
+
+// As in Chromium, content scripts may name only the schemes of web pages and local files, and host permissions those of
+// web sockets too. Neither may name an extension's pages, so no extension's scripts or access reach them; only the URL
+// filters of APIs may.
+TEST_CASE(kinds_of_patterns_name_only_their_schemes)
+{
+    for (auto text : { "chrome-extension://*/*"sv, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/*"sv, "resource://*/*"sv, "about://*/*"sv, "view-source://*/*"sv, "custom://host/*"sv }) {
+        EXPECT(!parses(text, MatchPatternKind::ContentScript));
+        EXPECT(!parses(text, MatchPatternKind::HostPermission));
+        EXPECT(parses(text, MatchPatternKind::Filter));
+    }
+    for (auto text : { "http://a.test/*"sv, "https://a.test/*"sv, "file:///*"sv, "ftp://a.test/*"sv, "*://*/*"sv, "<all_urls>"sv }) {
+        EXPECT(parses(text, MatchPatternKind::ContentScript));
+        EXPECT(parses(text, MatchPatternKind::HostPermission));
+    }
+    EXPECT(!parses("wss://a.test/*"sv, MatchPatternKind::ContentScript));
+    EXPECT(parses("wss://a.test/*"sv, MatchPatternKind::HostPermission));
 }
 
 TEST_CASE(pattern_sets)

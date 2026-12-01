@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Cross",
+  "version": "1.0",
+  "description": "Asks for every site and every frame, to show that its scripts still reach no extension's pages.",
+  "permissions": ["scripting", "storage", "tabs", "webNavigation"],
+  "host_permissions": ["<all_urls>"],
+  "optional_host_permissions": ["<all_urls>"],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["iso.js"],
+      "run_at": "document_end",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["main.js"],
+      "run_at": "document_end",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    }
+  ]
+}

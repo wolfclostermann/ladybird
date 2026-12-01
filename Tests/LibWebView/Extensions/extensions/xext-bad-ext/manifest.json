@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Crossbad",
+  "version": "1.0",
+  "description": "Names other extensions' pages in its content script's matches, which no extension may.",
+  "content_scripts": [{ "matches": ["chrome-extension://*/*"], "js": ["cs.js"] }]
+}

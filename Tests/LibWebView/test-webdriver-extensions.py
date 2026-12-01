@@ -1451,6 +1451,195 @@ def check_extension_navigations(session, web_page, work, nav_id, war_id):
     session.switch_to(victim)
 
 
+# What Cross's content scripts left on the document of the current frame.
+CROSS_MARKERS = "return [document.documentElement.dataset.crossIsolated ?? null, document.documentElement.dataset.crossMain ?? null]"
+
+# Adds frames to the page as arguments name them, by URL or, with null, a frame left on its first about:blank.
+ADD_FRAMES = """
+for (const url of arguments[0]) {
+    const frame = document.createElement("iframe");
+    if (url !== null)
+        frame.src = url;
+    document.body.append(frame);
+}
+"""
+
+
+def cross_markers_in_frame(session, index):
+    session.request("POST", "/frame", {"id": index})
+    try:
+        return session.run(CROSS_MARKERS)
+    finally:
+        session.request("POST", "/frame/parent", {})
+
+
+# Scripts each tab with chrome.scripting, in its top-level document and then in all its frames, and says what happened.
+SCRIPT_EVERY_TAB = """
+const done = arguments[0];
+(async () => {
+    const own = await chrome.tabs.getCurrent();
+    const outcomes = {};
+    for (const tab of await chrome.tabs.query({})) {
+        const key = tab.id === own.id ? "own page" : tab.url;
+        const attempt = async call => {
+            try {
+                const results = await call();
+                return results === undefined ? "ok" : results.map(result => result.result);
+            } catch (error) {
+                return "error " + error.message;
+            }
+        };
+        outcomes[key] = {
+            executeScript: await attempt(() => chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => location.href })),
+            insertCSS: await attempt(() => chrome.scripting.insertCSS({ target: { tabId: tab.id }, css: "html { color: red }" })),
+            allFrames: await attempt(() => chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => location.href })),
+        };
+    }
+    done(outcomes);
+})();
+"""
+
+FRAMES_OF_EVERY_TAB = """
+const done = arguments[0];
+(async () => {
+    const frames = {};
+    for (const tab of await chrome.tabs.query({}))
+        frames[tab.url] = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })).map(frame => frame.url);
+    done(frames);
+})();
+"""
+
+
+# An extension may ask for every site and every frame, and still no script of its reaches an extension's pages: not
+# another's, which would have it act with that extension's origin and read what it shows, and not its own, which have
+# its APIs already. Nor do they reach web pages framed by another extension's pages, nor data: documents, which have
+# no origin of a site that host permissions could name. A web page is no different from before.
+def check_extension_pages_are_kept_from_extensions(session, web_page, cross_id, war_id):
+    war_page = f"chrome-extension://{war_id}/secret.html"
+    war_frame = f"chrome-extension://{war_id}/allowed.html"
+    data_page = "data:text/html,<title>data page</title><p>data"
+
+    session.go(web_page)
+    session.wait_for(CROSS_MARKERS, lambda markers: markers == [cross_id, "ran"], "Cross's content scripts in a web page")
+    session.run(ADD_FRAMES, [war_frame, data_page])
+    time.sleep(1.5)
+    assert cross_markers_in_frame(session, 0) == [None, None], "Cross's content scripts ran in War's page in a frame"
+    assert cross_markers_in_frame(session, 1) == [None, None], "Cross's content scripts ran in a data: frame"
+
+    for page in (war_page, f"chrome-extension://{cross_id}/page.html", data_page):
+        session.go(page)
+        time.sleep(1)
+        assert session.run(CROSS_MARKERS) == [None, None], f"Cross's content scripts ran in {page}"
+    # War's own content script, for <all_urls>, does not run in War's pages either.
+    session.go(war_page)
+    time.sleep(1)
+    assert session.run("return document.documentElement.dataset.warId ?? null") is None, "War's content script ran in its own page"
+
+    # A web page framed by War's page.
+    session.run(ADD_FRAMES, [web_page])
+    time.sleep(1.5)
+    assert cross_markers_in_frame(session, 0) == [None, None], "Cross's content scripts ran in a web page framed by War's page"
+    print("PASS: content scripts run in no extension's pages, in no web page they frame, and in no data: document")
+
+    # chrome.scripting reaches none of them either, nor the extension's own page, but still reaches the web page.
+    tabs = {}
+    session.go(web_page)
+    session.run(ADD_FRAMES, [war_frame])
+    for url in (war_page, data_page):
+        tabs[url] = session.new_tab()
+        session.go(url)
+    session.new_tab()
+    session.go(f"chrome-extension://{cross_id}/page.html")
+    outcomes = session.run_async(SCRIPT_EVERY_TAB)
+    other_extension = "error Cannot access a chrome-extension:// URL of different extension"
+    assert outcomes[war_page] == {"executeScript": other_extension, "insertCSS": other_extension, "allFrames": other_extension}, outcomes
+    for url in ("own page", data_page):
+        for call, outcome in outcomes[url].items():
+            assert isinstance(outcome, str) and outcome.startswith("error Cannot access the contents of frame 0"), (url, call, outcomes)
+    assert outcomes[web_page] == {"executeScript": [web_page], "insertCSS": "ok", "allFrames": [web_page]}, outcomes
+    print("PASS: chrome.scripting reaches no extension's pages, the extension's own included, and no data: document")
+
+    # webNavigation leaves War's frame out of the web page's frames, as Chromium does.
+    frames = session.run_async(FRAMES_OF_EVERY_TAB)
+    assert frames[web_page] == [web_page], frames
+    assert frames[data_page] == [data_page], frames
+
+    # Nor may an extension ask for extension pages as a host.
+    session.run(REQUEST_BUTTON)
+    requested = click_request(session, {"origins": ["chrome-extension://*/*"]}, 1)
+    assert requested == {"error": "Invalid value for origin pattern chrome-extension://*/*"}, requested
+    origins = session.run_async("chrome.permissions.getAll().then(all => arguments[0](all.origins))")
+    assert origins == ["<all_urls>"], origins
+    print("PASS: webNavigation leaves out other extensions' frames, and no extension may ask for extension pages")
+
+    for handle in session.handles()[1:]:
+        session.switch_to(handle)
+        session.request("DELETE", "/window")
+    session.switch_to(session.handles()[0])
+
+
+def check_content_scripts_may_not_name_extension_pages(session):
+    session.go("about:extensions")
+    errors = session.wait_for(
+        "return [...document.querySelectorAll('.load-error')].map(row => row.textContent)",
+        lambda errors: len(errors) == 1,
+        "Crossbad's load error",
+    )
+    assert "xext-bad-ext" in errors[0] and "invalid matches pattern" in errors[0], errors
+    print("PASS: an extension whose content scripts name extension pages does not load")
+
+
+REGISTRAR_MARKERS = "return [document.documentElement.dataset.registrarIsolated ?? null, document.documentElement.dataset.registrarMain ?? null]"
+
+# Calls a chrome.scripting function with the arguments given, and says what it gave.
+SCRIPTING_CALL = """
+const [name, argument, done] = arguments;
+chrome.scripting[name](argument).then(value => done(value === undefined ? "ok" : value), error => done("error " + error.message));
+"""
+
+
+# An extension with only the scripting permission may register content scripts for any pattern, as it may be granted
+# the hosts later, but they run only where it has host access: otherwise it would need no host permission to read and
+# change every page. Patterns of schemes content scripts may not run in are refused, and the call changes nothing.
+def check_registered_content_scripts_need_host_access(session, web_page, registrar_id):
+    page = f"chrome-extension://{registrar_id}/page.html"
+    session.go(page)
+    register = lambda scripts: session.run_async(SCRIPTING_CALL, "registerContentScripts", scripts)
+    registered_ids = lambda: [script["id"] for script in session.run_async(SCRIPTING_CALL, "getRegisteredContentScripts", None)]
+
+    assert register([{"id": "isolated", "matches": ["<all_urls>"], "js": ["spy.js"]}]) == "ok"
+    assert register([{"id": "main", "matches": ["<all_urls>"], "js": ["main-spy.js"], "world": "MAIN"}]) == "ok"
+    for pattern in ("chrome-extension://*/*", f"chrome-extension://{registrar_id}/*", "data:*", "about:blank"):
+        outcome = register([{"id": "valid", "matches": ["http://127.0.0.1/*"], "js": ["spy.js"]}, {"id": "bad", "matches": [pattern], "js": ["spy.js"]}])
+        assert outcome == f"error Invalid url pattern '{pattern}'", (pattern, outcome)
+    outcome = register([{"id": "bad", "matches": ["http://127.0.0.1/*"], "excludeMatches": ["chrome-extension://*/*"], "js": ["spy.js"]}])
+    assert outcome == "error Invalid url pattern 'chrome-extension://*/*'", outcome
+    outcome = session.run_async(SCRIPTING_CALL, "updateContentScripts", [{"id": "isolated", "matches": ["chrome-extension://*/*"]}])
+    assert outcome == "error Invalid url pattern 'chrome-extension://*/*'", outcome
+    assert registered_ids() == ["isolated", "main"], registered_ids()
+
+    session.go(web_page)
+    time.sleep(1)
+    assert session.run(REGISTRAR_MARKERS) == [None, None], "Registrar's content scripts ran without host access"
+
+    # Narrowing the patterns to the very host it may ask for gives it no access either.
+    session.go(page)
+    outcome = session.run_async(SCRIPTING_CALL, "updateContentScripts", [{"id": "isolated", "matches": ["http://127.0.0.1/*"]}])
+    assert outcome == "ok", outcome
+    session.go(web_page)
+    time.sleep(1)
+    assert session.run(REGISTRAR_MARKERS) == [None, None], "Registrar's content scripts ran without host access"
+    print("PASS: registered content scripts run only with host access, and may not name extension pages or data:")
+
+    # Once the user grants the host, both run there.
+    session.go(page)
+    session.run(REQUEST_BUTTON)
+    assert click_request(session, {"origins": ["http://127.0.0.1/*"]}, 1) == {"granted": True}
+    session.go(web_page)
+    session.wait_for(REGISTRAR_MARKERS, lambda markers: markers == ["ran", "ran"], "Registrar's content scripts once granted the host")
+    print("PASS: registered content scripts run once the user grants the host")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments, log=None):
     # With a log, the browser's output goes there, where expect_kill() looks for the renderers it killed.
@@ -1508,6 +1697,9 @@ def main():
                 "war-ext",
                 "optional-ext",
                 "nav-ext",
+                "xext-ext",
+                "xext-bad-ext",
+                "reg-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1566,6 +1758,14 @@ def main():
             with browser(webdriver_binary, work, ("nav-ext", "war-ext")) as session:
                 ids = extension_ids(session, 2)
                 check_extension_navigations(session, web_page, work, ids["navigator"], ids["war"])
+
+            with browser(webdriver_binary, work, ("xext-ext", "war-ext", "xext-bad-ext")) as session:
+                ids = extension_ids(session, 2)
+                check_content_scripts_may_not_name_extension_pages(session)
+                check_extension_pages_are_kept_from_extensions(session, web_page, ids["cross"], ids["war"])
+
+            with browser(webdriver_binary, work, ("reg-ext",), "--extension-prompt-answer-for-tests=accept") as session:
+                check_registered_content_scripts_need_host_access(session, web_page, extension_ids(session, 1)["registrar"])
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
                 check_idle_background(session, extension_ids(session, 1)["idle"])

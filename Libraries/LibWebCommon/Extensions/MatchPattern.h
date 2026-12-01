@@ -17,9 +17,9 @@
 
 namespace Web::Extensions {
 
-// What a pattern is for, which decides the schemes it may name.
-// FIXME: Every kind still allows the schemes that patterns could always name. Content scripts are to be held to http,
-//        https, file and ftp, host permissions to those and ws and wss, and only filters may name extension pages.
+// What a pattern is for, which decides the schemes it may name, as in Chromium: content scripts http, https, file and
+// ftp, host permissions those and ws and wss, and filters any. Only a filter may name extension pages, so that no
+// extension's scripts or access reach another's pages.
 enum class MatchPatternKind : u8 {
     // The matches and exclude_matches of content scripts, and those registered with chrome.scripting.
     ContentScript,

@@ -51,6 +51,21 @@ static ErrorOr<u16> parse_port(StringView port)
     return static_cast<u16>(*value);
 }
 
+// https://source.chromium.org/chromium/chromium/src/+/main:extensions/common/user_script.cc (kValidUserScriptSchemes)
+// https://source.chromium.org/chromium/chromium/src/+/main:extensions/common/permissions/api_permission_set.cc (kValidHostPermissionSchemes)
+static bool kind_may_name_scheme(MatchPatternKind kind, StringView scheme)
+{
+    switch (kind) {
+    case MatchPatternKind::ContentScript:
+        return scheme.is_one_of("http"sv, "https"sv, "file"sv, "ftp"sv);
+    case MatchPatternKind::HostPermission:
+        return scheme.is_one_of("http"sv, "https"sv, "ws"sv, "wss"sv, "file"sv, "ftp"sv);
+    case MatchPatternKind::Filter:
+        return true;
+    }
+    VERIFY_NOT_REACHED();
+}
+
 // https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns
 ErrorOr<MatchPattern> MatchPattern::parse(StringView text, MatchPatternKind kind)
 {
@@ -80,6 +95,8 @@ ErrorOr<MatchPattern> MatchPattern::parse(StringView text, MatchPatternKind kind
         // NB: URLs have their schemes in lowercase, so a scheme with any other character would never match.
         if (scheme.is_empty() || !is_ascii_lower_alpha(scheme[0]) || !all_of(scheme, [](char c) { return is_ascii_lower_alpha(c) || is_ascii_digit(c) || c == '+' || c == '-' || c == '.'; }))
             return Error::from_string_literal("Invalid scheme in match pattern");
+        if (!kind_may_name_scheme(kind, scheme))
+            return Error::from_string_literal("A match pattern of this kind cannot name that scheme");
         pattern.m_schemes.append(TRY(String::from_utf8(scheme)));
     }
 

@@ -74,6 +74,14 @@ repeated.
     several versions and serves from a stand-in store; it records `runtime.onInstalled` and `onUpdateAvailable`.
   - `persistent-ext`, `event-page-ext`: a Manifest V2 background page, which keeps running, and an event page
     (`"persistent": false`), which stops while idle.
+  - `xext-ext`: "Cross". Content scripts for `<all_urls>` in every frame, one in each world, with every host
+    permission, `scripting`, `tabs` and `webNavigation`. `test-webdriver-extensions.py` checks that none of its scripts
+    run in its own pages, in `war-ext`'s, in web pages those frame, or in `data:` documents, that `scripting` can't
+    reach any extension's page and that `webNavigation.getAllFrames` leaves out other extensions' frames.
+    `xext-bad-ext` ("Crossbad") names `chrome-extension://*/*` in its content script's matches and must fail to load.
+  - `reg-ext`: "Registrar". Only `scripting`, with `http://127.0.0.1/*` as an optional host permission.
+    `test-webdriver-extensions.py` registers content scripts for `<all_urls>` from its page, which must not run until
+    the host is granted, and patterns that name extension pages or `data:`, which must be refused.
   - `key-ext`, `log-ext`, `diag-ext`: synthetic key events, content script `console.log`, general diagnostics.
   - `broken-ext` (invalid JSON), `bad-ext` (unsupported manifest version), `nothing-ext` (a manifest and nothing
     else): load failures and the about:extensions layout.
