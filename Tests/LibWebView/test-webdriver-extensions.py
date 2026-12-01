@@ -1076,6 +1076,27 @@ def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
     print("PASS: the log tells which message got a renderer killed")
 
 
+def check_document_claims(session, web_page, log, trust_id):
+    session.go(web_page)
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+
+    def call(**context):
+        return send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.get", arguments='["value"]', context=context)
+
+    # A call names the document that made it, which the UI process knows by the same ID.
+    assert not call().startswith("error")
+    assert "names no document" not in Path(log).read_text(errors="replace")
+    assert " names document " not in Path(log).read_text(errors="replace")
+
+    # FIXME: For now, a claim of another document is only logged; the call goes on.
+    forged = "0000000000000001" + "0000000000000001"
+    assert not call(documentId=forged).startswith("error")
+    wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names document 1:1 in frame 0, whose active document is" in text, "the log of a forged document")
+    assert not call(documentId=None).startswith("error")
+    wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names no document in frame 0" in text, "the log of a call naming no document")
+    print("PASS: extension calls name their document, and the browser logs a claim of another")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments, log=None):
     # With a log, the browser's output goes there, where expect_kill() looks for the renderers it killed.
@@ -1170,7 +1191,9 @@ def main():
             other_site_page = f"http://localhost:{server.server_address[1]}/"
             log = work / "trust.log"
             with browser(webdriver_binary, work, ("trust-ext",), "--expose-internals-object", log=log) as session:
-                check_ipc_harness(session, web_page, other_site_page, log, extension_ids(session, 1)["trust"])
+                trust_id = extension_ids(session, 1)["trust"]
+                check_document_claims(session, web_page, log, trust_id)
+                check_ipc_harness(session, web_page, other_site_page, log, trust_id)
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
                 check_idle_background(session, extension_ids(session, 1)["idle"])

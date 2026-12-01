@@ -532,6 +532,33 @@ bool ExtensionHost::content_script_may_call(LoadedExtension const& extension, St
     return false;
 }
 
+// FIXME: Resolve the caller by the document it names, and refuse a claim that the UI process knows to be false. Until
+//        then, this only logs where a renderer's claim disagrees with what the UI process knows, to learn which honest
+//        renderers do so (a frame that still shows its initial about:blank document, say) before any is refused.
+static void note_claimed_document(WebContentPage const& page, JsonObject const& context, StringView extension_id, StringView api)
+{
+    auto frame_id = context.get_integer<u64>("frameId"sv).value_or(0);
+    auto document_id = context.get_string("documentId"sv).map([](auto const& id) { return Web::Extensions::parse_document_id(id); }).value_or({});
+    if (!document_id.has_value()) {
+        dbgln("Extension API: {} for extension {} names no document in frame {}", api, extension_id, frame_id);
+        return;
+    }
+
+    Optional<CanonicalNavigable const&> frame;
+    page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        if (frame_id_of(navigable) != frame_id)
+            return IterationDecision::Continue;
+        frame = navigable;
+        return IterationDecision::Break;
+    });
+    if (!frame.has_value()) {
+        dbgln("Extension API: {} for extension {} names document {} in frame {}, which shows no document the page hosts", api, extension_id, *document_id, frame_id);
+        return;
+    }
+    if (auto active_document_id = frame->active_document().id(); active_document_id != *document_id)
+        dbgln("Extension API: {} for extension {} names document {} in frame {}, whose active document is {}", api, extension_id, *document_id, frame_id, active_document_id);
+}
+
 void ExtensionHost::handle_api_call(WebContentPage& page, String const& extension_id, String const& context_json, String const& api, String const& arguments_json, u64 call_id)
 {
     // A call that a background page is waiting for keeps it from stopping, as Firefox keeps an event page while it
@@ -591,6 +618,7 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
         context.type = object.get_string("contextType"sv).value_or({});
         context.frame_id = object.get_integer<u64>("frameId"sv).value_or(0);
         context.url = object.get_string("url"sv).value_or({});
+        note_claimed_document(page, object, extension_id, api);
     }
 
     // The background page opens session storage to content scripts as it starts, which those in a tab that loaded first

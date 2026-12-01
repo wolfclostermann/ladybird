@@ -37,6 +37,7 @@
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/ExceptionOrUtils.h>
 #include <LibWeb/WebIDL/Promise.h>
+#include <LibWebCommon/Extensions/DocumentTarget.h>
 #include <LibWebCommon/Extensions/FrameId.h>
 
 namespace Web::Extensions {
@@ -612,6 +613,8 @@ static String context_json_for(DOM::Document const& document, ExtensionContext::
     JsonObject context;
     context.set("contextType"sv, type == ExtensionContext::Type::ContentScript ? "content_script"sv : "extension_page"sv);
     context.set("frameId"sv, frame_id_of(document));
+    // NB: The UI process knows the document by the same ID, which tells it from the others its frame shows.
+    context.set("documentId"sv, serialize_document_id(document.id()));
     context.set("url"sv, document.url().serialize());
     if (auto navigable = document.navigable(); navigable && navigable->parent())
         context.set("parentFrameId"sv, frame_id_for_navigable(navigable->parent()->id(), navigable->parent()->is_top_level_traversable()));
