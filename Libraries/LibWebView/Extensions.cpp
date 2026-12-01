@@ -104,7 +104,7 @@ static ErrorOr<IPC::File> open_resource_in(LoadedExtension const& extension, Web
 
     // A file the browser unpacked has only the one name. Another name would be a hard link from somewhere else, which
     // the directory's own rules would then expose.
-    if (extension.files == ExtensionFiles::Package) {
+    if (is_package_location(extension.location)) {
         auto stat = TRY(Core::System::fstat(opened.file.fd()));
         if (S_ISREG(stat.st_mode) && stat.st_nlink > 1)
             return Error::from_errno(EACCES);
@@ -132,6 +132,37 @@ static ErrorOr<String> read_text_file_named_by_manifest(LoadedExtension const& e
     if (!resource_path.has_value())
         return Error::from_string_literal("The manifest names a file by a path that is not one inside the extension");
     return read_extension_text_resource(extension, *resource_path);
+}
+
+StringView extension_location_name(ExtensionLocation location)
+{
+    switch (location) {
+    case ExtensionLocation::WebStore:
+        return "web-store"sv;
+    case ExtensionLocation::CrxFile:
+        return "crx-file"sv;
+    case ExtensionLocation::ZipFile:
+        return "zip-file"sv;
+    case ExtensionLocation::Unpacked:
+        return "unpacked"sv;
+    case ExtensionLocation::CommandLine:
+        return "command-line"sv;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+Optional<ExtensionLocation> extension_location_from_name(StringView name)
+{
+    for (auto location : { ExtensionLocation::WebStore, ExtensionLocation::CrxFile, ExtensionLocation::ZipFile, ExtensionLocation::Unpacked, ExtensionLocation::CommandLine }) {
+        if (extension_location_name(location) == name)
+            return location;
+    }
+    return {};
+}
+
+bool is_package_location(ExtensionLocation location)
+{
+    return location == ExtensionLocation::WebStore || location == ExtensionLocation::CrxFile || location == ExtensionLocation::ZipFile;
 }
 
 static Vector<String> strings_of(JsonObject const& object, StringView key)
@@ -182,11 +213,11 @@ ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension const& extens
     return serialized;
 }
 
-ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key, ExtensionFiles files)
+ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key, ExtensionLocation location)
 {
     LoadedExtension extension;
     extension.directory = TRY(FileSystem::real_path(directory_path));
-    extension.files = files;
+    extension.location = location;
     auto const& directory = extension.directory;
 
     auto manifest_source = TRY(read_text_file_named_by_manifest(extension, "manifest.json"sv));

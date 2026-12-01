@@ -52,6 +52,7 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/DownloadStore.h>
 #include <LibWebView/ExtensionHost.h>
+#include <LibWebView/ExtensionRecords.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/ExternalURLHandler.h>
 #include <LibWebView/FileDownloader.h>
@@ -115,7 +116,7 @@ public:
     void open_extension_options_page(StringView id);
     // The extensions whose toolbar buttons the user pinned, in the order the buttons show. The others are reached from
     // the extensions menu, as in Chromium.
-    Vector<String> const& pinned_extension_ids() const { return m_pinned_extension_ids; }
+    Vector<String> const& pinned_extension_ids() const { return m_extensions_state.pinned; }
     bool is_extension_pinned(StringView id) const;
     // Pins an extension's toolbar button, after the ones pinned before it, or unpins it, for this run and later ones.
     void set_extension_pinned(StringView id, bool pinned);
@@ -607,6 +608,8 @@ private:
     ErrorOr<bool> load_content_blocker_lists();
     void apply_content_blocker_settings();
     void rebuild_content_blocker_list_paths();
+    // Reads what the profile keeps of its extensions, from the first format of extensions.json too.
+    void load_extensions_state();
     void load_extensions();
     ErrorOr<void> start_extension_background_pages();
     void start_extension_background_page(LoadedExtension const&, Core::AnonymousBuffer const& theme);
@@ -616,7 +619,12 @@ private:
     ErrorOr<void> start_extension_background_page(LoadedExtension const&);
     ByteString extensions_state_path() const;
     ByteString extension_packages_path() const;
-    ErrorOr<LoadedExtension> load_extension_from(StringView path) const;
+    // Loads the extension in a folder, from a location if it is known, or else from the one its files tell.
+    ErrorOr<LoadedExtension> load_extension_from(StringView path, Optional<ExtensionLocation> = {}) const;
+    // Loads a folder that was installed but has no record, and records it as installed if it loads.
+    ErrorOr<LoadedExtension> load_unrecorded_folder(ByteString const& directory);
+    // Records the version an installed extension has now, as it was loaded again from its folder.
+    void note_loaded_version(LoadedExtension const&);
     void save_extensions_state();
     ByteString content_blocker_list_path(StringView identifier) const;
     ErrorOr<void> save_content_blocker_list(ByteString const& path, ReadonlyBytes);
@@ -777,12 +785,8 @@ private:
     Vector<LoadedExtension> m_extensions;
     Vector<LoadedExtension> m_disabled_extensions;
     Vector<ExtensionLoadError> m_extension_load_errors;
-    // The IDs of the extensions the user turned off, and the folders of those they installed, kept in the profile.
-    HashTable<String> m_disabled_extension_ids;
-    Vector<ByteString> m_installed_extension_paths;
-    Vector<String> m_pinned_extension_ids;
-    HashMap<String, ExtensionPermissions> m_granted_extension_permissions;
-    ExtensionShortcutChoices m_extension_shortcut_choices;
+    // What the profile keeps of the extensions: where each was installed from, and what the user chose for it.
+    ExtensionsState m_extensions_state;
     // NB: The host outlives the views of background pages, which it hears of as they go away.
     ExtensionHost m_extension_host;
     HashMap<String, NonnullOwnPtr<HeadlessWebView>> m_extension_background_views;

@@ -1277,7 +1277,9 @@ def main():
             gone = work / "gone-ext"
             state_path = extensions_state(work)
             state = json.loads(state_path.read_text())
-            state["unpacked"] = [str(installed.resolve()), str(gone)]
+            assert state["schema"] == 2, state
+            # Neither has loaded yet, so they wait to be tried as the browser starts, as they would after a failure.
+            state["unpacked_failures"] = [str(installed.resolve()), str(gone)]
             state_path.write_text(json.dumps(state))
 
             with browser(webdriver_binary, work, ("cmd-ext",)) as session:

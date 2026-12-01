@@ -37,6 +37,7 @@ set(SOURCES
     ExtensionHost.cpp
     ExtensionIdle.cpp
     ExtensionPackage.cpp
+    ExtensionRecords.cpp
     ExtensionUpdater.cpp
     Extensions.cpp
     ExternalURLHandler.cpp

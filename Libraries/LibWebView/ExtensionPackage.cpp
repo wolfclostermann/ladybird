@@ -464,7 +464,7 @@ ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView
         if (crx.has_value())
             TRY(write_key_into_manifest(staging, crx->public_key));
         // What was unpacked before is replaced only by files that load as an extension.
-        (void)TRY(load_unpacked_extension(staging, {}, ExtensionFiles::Package));
+        (void)TRY(load_unpacked_extension(staging, {}, crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile));
         return {};
     };
     if (auto result = unpack(); result.is_error()) {

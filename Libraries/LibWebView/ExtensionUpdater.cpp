@@ -390,7 +390,7 @@ static ByteString check_state_path()
     return LexicalPath::join(extensions_data_path(), "update-check.json"sv).string();
 }
 
-void ExtensionUpdater::install_waiting_updates(StringView packages_directory)
+void ExtensionUpdater::install_waiting_updates(StringView packages_directory, Function<bool(StringView id)> const& is_installed_package)
 {
     auto directory = updates_path();
     if (!FileSystem::is_directory(directory))
@@ -400,7 +400,7 @@ void ExtensionUpdater::install_waiting_updates(StringView packages_directory)
     (void)Core::Directory::for_each_entry(directory, Core::DirIterator::SkipParentAndBaseDir, [&](auto const& entry, auto const&) -> ErrorOr<IterationDecision> {
         auto path = LexicalPath::join(directory, entry.name).string();
         auto name = LexicalPath { entry.name };
-        if (name.extension() == "crx"sv && FileSystem::exists(LexicalPath::join(packages_directory, name.title()).string())) {
+        if (name.extension() == "crx"sv && is_installed_package(name.title()) && FileSystem::exists(LexicalPath::join(packages_directory, name.title()).string())) {
             if (auto unpacked = unpack_extension_package(path, packages_directory); unpacked.is_error())
                 warnln("Unable to install the update of extension {}: {}", name.title(), unpacked.error());
             else
@@ -656,7 +656,7 @@ void ExtensionUpdater::did_download_update(Candidate const& candidate, String co
             (void)FileSystem::remove(download_path, FileSystem::RecursionMode::Disallowed);
             return unpacked.release_error();
         }
-        auto update = load_unpacked_extension(unpacked.value(), {}, ExtensionFiles::Package);
+        auto update = load_unpacked_extension(unpacked.value(), {}, ExtensionLocation::CrxFile);
         if (update.is_error() || update.value().id != candidate.id || compare_extension_versions(update.value().version, candidate.version) <= 0) {
             (void)FileSystem::remove(download_path, FileSystem::RecursionMode::Disallowed);
             return Error::from_string_literal("The update is not a newer version of the extension");

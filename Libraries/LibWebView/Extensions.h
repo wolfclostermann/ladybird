@@ -26,12 +26,24 @@
 // WebExtensions, loaded from directories that hold them unpacked: https://developer.chrome.com/docs/extensions
 namespace WebView {
 
-// Who put an extension's files where they are: the user, in a folder they load the extension from, or the browser,
-// which unpacked a package it installed into the profile.
-enum class ExtensionFiles : u8 {
-    UserFolder,
-    Package,
+// Where an extension came from, which decides who put its files where they are: the user, in a folder they load it
+// from, or the browser, which unpacked a package it installed into the profile.
+enum class ExtensionLocation : u8 {
+    // A package from the Chrome Web Store.
+    WebStore,
+    // A signed package the user installed from a .crx file.
+    CrxFile,
+    // An unsigned package the user installed from a .zip file.
+    ZipFile,
+    // A folder the user installed with Load Unpacked.
+    Unpacked,
+    // A folder that --load-extension names, which is loaded only while it does.
+    CommandLine,
 };
+WEBVIEW_API StringView extension_location_name(ExtensionLocation);
+WEBVIEW_API Optional<ExtensionLocation> extension_location_from_name(StringView);
+// Whether the browser unpacked the extension's files from a package.
+WEBVIEW_API bool is_package_location(ExtensionLocation);
 
 struct LoadedExtension {
     // Like Chromium, an unpacked extension's ID derives from the manifest's "key" if it has one, else from the path of
@@ -60,7 +72,7 @@ struct LoadedExtension {
     Vector<String> granted_permissions;
     Vector<String> granted_origins;
 
-    ExtensionFiles files { ExtensionFiles::UserFolder };
+    ExtensionLocation location { ExtensionLocation::Unpacked };
 };
 
 // An extension that could not be loaded, and why.
@@ -86,7 +98,7 @@ struct ContentScriptDeclaration {
 WEBVIEW_API ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension const&, ContentScriptDeclaration const&);
 
 // Loads the extension in a directory. Its ID is id_without_key, if given, when the manifest has no "key".
-WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {}, ExtensionFiles = ExtensionFiles::UserFolder);
+WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {}, ExtensionLocation = ExtensionLocation::Unpacked);
 
 // Picks the messages of an extension for the first of the user's languages, and puts them in place of the __MSG_name__
 // references of its manifest's name, description, toolbar button title and command descriptions.
