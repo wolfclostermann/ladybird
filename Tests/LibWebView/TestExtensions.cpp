@@ -16,6 +16,7 @@
 #include <LibTest/TestCase.h>
 #include <LibURL/Origin.h>
 #include <LibURL/Parser.h>
+#include <LibWebView/ExtensionInstaller.h>
 #include <LibWebView/ExtensionPackage.h>
 #include <LibWebView/ExtensionRecords.h>
 #include <LibWebView/ExtensionUpdater.h>
@@ -667,6 +668,107 @@ TEST_CASE(manifest_versions_must_be_chromium_versions)
     EXPECT(!WebView::is_valid_extension_version("1.0.0.0.0"sv));
     EXPECT(!WebView::is_valid_extension_version("00"sv));
     EXPECT(!WebView::is_valid_extension_version("1.65536"sv));
+}
+
+// Every way an extension's files can be installed is decided by one table: an ID stays with the source and folder it was
+// installed from, a signed package never goes back to an older version, and the user is asked about the permissions
+// that Chromium warns of whenever an extension would gain them.
+TEST_CASE(extension_installs_are_decided_by_one_table)
+{
+    using WebView::ExtensionLocation;
+    using WebView::InstallKind;
+    using WebView::InstallRequest;
+
+    auto extension = [](StringView version, StringView manifest = R"({ "manifest_version": 3, "permissions": ["storage"] })"sv) {
+        auto extension = extension_with_manifest(manifest);
+        extension.version = MUST(String::from_utf8(version));
+        return extension;
+    };
+    auto store_directory = "/profile/Extensions/Packed/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"sv;
+    auto installed_v2 = extension("2"sv);
+    WebView::InstalledExtension store_install { ExtensionLocation::WebStore, store_directory, installed_v2 };
+    WebView::InstalledExtension unpacked_install { ExtensionLocation::Unpacked, "/home/me/ext"sv, installed_v2 };
+
+    auto decide = [](Optional<WebView::InstalledExtension const&> installed, WebView::LoadedExtension const& staged, ExtensionLocation location, StringView directory, InstallRequest request, Optional<String> expected_version = {}) {
+        return WebView::decide_install(installed, { staged, location, directory, move(expected_version) }, request);
+    };
+    auto kind_of = [](ErrorOr<WebView::InstallDecision> const& decision) -> Optional<InstallKind> {
+        if (decision.is_error())
+            return {};
+        return decision.value().kind;
+    };
+
+    auto v1 = extension("1"sv);
+    auto v2 = extension("2"sv);
+    auto v3 = extension("3"sv);
+    auto v10 = extension("10"sv);
+
+    // A new extension.
+    EXPECT(kind_of(decide({}, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Fresh);
+    EXPECT(kind_of(decide({}, v1, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Install)) == InstallKind::Fresh);
+    EXPECT(decide({}, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Update).is_error());
+    EXPECT(decide({}, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+
+    // A package from the store, again: newer, the same, older, as the updater downloads it, and loaded again.
+    EXPECT(kind_of(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Update);
+    EXPECT(kind_of(decide(store_install, v10, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Update);
+    EXPECT(kind_of(decide(store_install, v2, ExtensionLocation::WebStore, store_directory, InstallRequest::Install)) == InstallKind::Reinstall);
+    EXPECT(decide(store_install, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Install).is_error());
+    EXPECT(kind_of(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Update)) == InstallKind::Update);
+    EXPECT(decide(store_install, v2, ExtensionLocation::WebStore, store_directory, InstallRequest::Update).is_error());
+    EXPECT(decide(store_install, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Update).is_error());
+    EXPECT(kind_of(decide(store_install, v2, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload)) == InstallKind::Reload);
+    EXPECT(decide(store_install, v1, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+
+    // An update is the version its update manifest said it is.
+    EXPECT(kind_of(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Update, "3"_string)) == InstallKind::Update);
+    EXPECT(decide(store_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Update, "4"_string).is_error());
+
+    // The ID stays with the source and the folder it was installed from, both ways.
+    EXPECT(decide(store_install, v3, ExtensionLocation::CrxFile, store_directory, InstallRequest::Install).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::ZipFile, "/profile/Extensions/Packed/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"sv, InstallRequest::Install).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::Unpacked, "/home/me/impostor"sv, InstallRequest::Install).is_error());
+    EXPECT(decide(store_install, v3, ExtensionLocation::CommandLine, "/home/me/impostor"sv, InstallRequest::Install).is_error());
+    EXPECT(decide(unpacked_install, v3, ExtensionLocation::WebStore, store_directory, InstallRequest::Install).is_error());
+    EXPECT(decide(unpacked_install, v3, ExtensionLocation::Unpacked, "/home/me/another"sv, InstallRequest::Install).is_error());
+
+    // Nor may files of another ID come in its place.
+    auto other = extension("3"sv);
+    other.id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_string;
+    EXPECT(decide(store_install, other, ExtensionLocation::WebStore, store_directory, InstallRequest::Reload).is_error());
+
+    // The user's own folder is loaded again whatever its version, and never updated.
+    EXPECT(kind_of(decide(unpacked_install, v1, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Install)) == InstallKind::DeveloperReload);
+    EXPECT(kind_of(decide(unpacked_install, v3, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Reload)) == InstallKind::DeveloperReload);
+    EXPECT(decide(unpacked_install, v3, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Update).is_error());
+
+    // A package from a .zip file is not updated, though installed again it may be.
+    WebView::InstalledExtension zip_install { ExtensionLocation::ZipFile, "/profile/Extensions/Packed/cccccccccccccccccccccccccccccccc"sv, installed_v2 };
+    EXPECT(kind_of(decide(zip_install, v3, ExtensionLocation::ZipFile, zip_install.directory, InstallRequest::Install)) == InstallKind::Update);
+    EXPECT(decide(zip_install, v3, ExtensionLocation::ZipFile, zip_install.directory, InstallRequest::Update).is_error());
+
+    // The user is asked about everything a new extension asks for that Chromium warns of, and about what a version
+    // gains over the one installed. A host pattern the installed one covers gains nothing.
+    auto asks_for_tabs = extension("3"sv, R"({ "manifest_version": 3, "permissions": ["storage", "tabs"], "host_permissions": ["https://example.com/*"] })"sv);
+    auto fresh = MUST(decide({}, asks_for_tabs, ExtensionLocation::WebStore, store_directory, InstallRequest::Install));
+    EXPECT_EQ(fresh.needs_approval.permissions, Vector<String> { "tabs"_string });
+    EXPECT_EQ(fresh.needs_approval.origins, Vector<String> { "https://example.com/*"_string });
+    auto update = MUST(decide(store_install, asks_for_tabs, ExtensionLocation::WebStore, store_directory, InstallRequest::Update));
+    EXPECT_EQ(update.needs_approval.permissions, Vector<String> { "tabs"_string });
+    EXPECT_EQ(update.needs_approval.origins, Vector<String> { "https://example.com/*"_string });
+
+    auto everywhere = extension("2"sv, R"({ "manifest_version": 3, "host_permissions": ["<all_urls>"] })"sv);
+    auto narrower = extension("3"sv, R"({ "manifest_version": 3, "host_permissions": ["*://*/*"] })"sv);
+    WebView::InstalledExtension everywhere_install { ExtensionLocation::WebStore, store_directory, everywhere };
+    auto narrowed = MUST(decide(everywhere_install, narrower, ExtensionLocation::WebStore, store_directory, InstallRequest::Update));
+    EXPECT(narrowed.needs_approval.permissions.is_empty());
+    EXPECT(narrowed.needs_approval.origins.is_empty());
+
+    // Nothing is asked of the user's own folders loaded again, nor of those --load-extension names.
+    EXPECT(MUST(decide(unpacked_install, asks_for_tabs, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Reload)).needs_approval.permissions.is_empty());
+    EXPECT(MUST(decide({}, asks_for_tabs, ExtensionLocation::CommandLine, "/home/me/ext"sv, InstallRequest::Install)).needs_approval.permissions.is_empty());
+    EXPECT(!MUST(decide({}, asks_for_tabs, ExtensionLocation::Unpacked, "/home/me/ext"sv, InstallRequest::Install)).needs_approval.permissions.is_empty());
 }
 
 // The first format of extensions.json listed the folders to load, and kept what the user chose in lists by ID. Each
