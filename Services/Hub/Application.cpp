@@ -253,17 +253,18 @@ void Application::open_url_in_new_window(URL::URL const& url, WebView::IsPrivate
         ui->async_app_open_url_in_new_window(url, is_private);
 }
 
-void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, WebView::ViewImplementation const* source_view) const
+// NB: The UI opens the navigation, and hands it back to be loaded (see ConnectionFromUI::initiator_of_navigation_from_ui()).
+void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, WebView::NavigationInitiator initiator, WebView::ViewImplementation const* source_view) const
 {
     if (auto* ui = ConnectionFromUI::the()) {
         auto source = new_tab_source(source_view);
         ui->async_app_open_navigation_in_new_tab(move(navigation), activate_tab, source.view_id, source.is_private);
     } else {
-        WebView::Application::open_navigation_in_new_tab(move(navigation), activate_tab, source_view);
+        WebView::Application::open_navigation_in_new_tab(move(navigation), activate_tab, move(initiator), source_view);
     }
 }
 
-void Application::open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private)
+void Application::open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private, WebView::NavigationInitiator)
 {
     if (auto* ui = ConnectionFromUI::the())
         ui->async_app_open_navigation_in_new_window(move(navigation), is_private);

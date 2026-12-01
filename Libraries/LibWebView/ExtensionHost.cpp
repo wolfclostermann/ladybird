@@ -942,7 +942,7 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         return bookmarks_call(api.substring_view(10), arguments, move(complete));
 
     if (api == "search.query"sv)
-        return search_query(page, arguments, move(complete));
+        return search_query(page, extension, arguments, move(complete));
 
     if (api.starts_with("sessions."sv))
         return sessions_call(extension, api.substring_view(9), arguments, move(complete));
@@ -1911,7 +1911,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             return complete(error("Tabs cannot be created here"sv));
 
         if (url.has_value())
-            view->load_from_browser_ui(*url);
+            view->load_url(*url, NavigationInitiator::Extension { extension.id });
 
         auto tab = tab_object_with_id(static_cast<i64>(view->view_id())).value_or(tab_object_for(*view, 0));
         if (url.has_value())
@@ -2011,7 +2011,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             auto url = url_for_extension(extension, *url_string);
             if (!url.has_value())
                 return complete(error(MUST(String::formatted("Invalid url: \"{}\"", *url_string))));
-            view->load_from_browser_ui(*url);
+            view->load_url(*url, NavigationInitiator::Extension { extension.id });
         }
         if (properties.get_bool("active"sv).value_or(false) || properties.get_bool("highlighted"sv).value_or(false)) {
             if (view->on_activate_tab)
@@ -2046,7 +2046,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         auto new_view = Application::the().open_blank_new_tab(Web::HTML::ActivateTab::Yes, &*view);
         if (!new_view.has_value())
             return complete(error("Tabs cannot be created here"sv));
-        new_view->load_from_browser_ui(url);
+        new_view->load_url(url, NavigationInitiator::Extension { extension.id });
         return complete(tab_result(*new_view));
     }
 
@@ -2072,7 +2072,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/search#method-query
-void ExtensionHost::search_query(WebContentPage& page, JsonArray const& arguments, Completion complete)
+void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& extension, JsonArray const& arguments, Completion complete)
 {
     auto query_info = !arguments.is_empty() && arguments.at(0).is_object() ? arguments.at(0).as_object() : JsonObject {};
     auto text = query_info.get_string("text"sv);
@@ -2095,6 +2095,8 @@ void ExtensionHost::search_query(WebContentPage& page, JsonArray const& argument
         Optional<ViewImplementation&> source_view = tab_view_of_page(page);
         if (!source_view.has_value())
             source_view = active_tab_view();
+        // FIXME: The URL goes through the browser's UI, which loads it as the user's. It is the search engine's, which the
+        //        user chose, but the extension chose the terms.
         Application::the().open_url_in_new_tab(*url, Web::HTML::ActivateTab::Yes, source_view.has_value() ? &*source_view : nullptr);
         return complete(undefined_result());
     }
@@ -2107,7 +2109,7 @@ void ExtensionHost::search_query(WebContentPage& page, JsonArray const& argument
     auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : active_tab_view();
     if (!view.has_value())
         return complete(error(MUST(String::formatted("No tab with id: {}", tab_id.value_or(-1)))));
-    view->load_from_browser_ui(*url);
+    view->load_url(*url, NavigationInitiator::Extension { extension.id });
     complete(undefined_result());
 }
 
@@ -2914,7 +2916,7 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         // FIXME: Open every URL given, each in a tab of the window.
         auto id = m_next_window_id++;
         m_created_windows.set(id, { view->view_id(), type });
-        view->load_from_browser_ui(urls.is_empty() ? URL::about_blank() : urls.first());
+        view->load_url(urls.is_empty() ? URL::about_blank() : urls.first(), NavigationInitiator::Extension { extension.id });
 
         auto window = window_object(id, true).release_value();
         if (dispatches_events()) {

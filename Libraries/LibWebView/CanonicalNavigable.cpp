@@ -130,9 +130,9 @@ static bool navigation_must_be_a_replace(URL::URL const& url, CanonicalDocument 
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
 // NB: This is a navigation from the browser's UI, whose sourceDocument is null.
-void CanonicalNavigable::navigate(URL::URL url, Web::HTML::DocumentResource document_resource, Web::Bindings::NavigationHistoryBehavior history_handling)
+void CanonicalNavigable::navigate(URL::URL url, NavigationInitiator initiator, Web::HTML::DocumentResource document_resource, Web::Bindings::NavigationHistoryBehavior history_handling)
 {
-    begin_navigation(prepare_navigation(move(url), move(document_resource), history_handling));
+    begin_navigation(prepare_navigation(move(url), move(document_resource), history_handling), move(initiator));
 }
 
 // Steps 1 to 7 of navigate, for a navigation from the browser's UI.
@@ -183,7 +183,7 @@ Web::HTML::PreparedNavigationDescriptor CanonicalNavigable::prepare_navigation(U
 }
 
 // Continue the navigate algorithm at step 9 with the values prepared by steps 1-7.
-void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescriptor navigation, RefPtr<WebContentPage> source_page, LocalFileAccess local_file_access)
+void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescriptor navigation, NavigationInitiator initiator, RefPtr<WebContentPage> source_page, LocalFileAccess local_file_access)
 {
     auto& traversable = top_level_traversable();
     auto const& url = navigation.url;
@@ -278,7 +278,7 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
 
     // 20. If url's scheme is "javascript", then:
     if (is_javascript_url) {
-        begin_evaluating_javascript_url(url, navigation_id, *host);
+        begin_evaluating_javascript_url(url, navigation_id, *host, initiator);
 
         // 1. Let request be a new request whose URL is url and whose policy container is sourceSnapshotParams's source
         //    policy container.
@@ -334,6 +334,7 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
     set_ongoing_navigation({
         .url = url,
         .navigation_id = navigation_id,
+        .initiator = move(initiator),
         .retry = move(retry),
         .sequence_number = traversable.next_sequence_number(),
         .state = CanonicalNavigation::CheckingIfUnloadingIsCanceled { move(start_request) },
@@ -1792,11 +1793,12 @@ void CanonicalNavigable::set_ongoing_navigation(CanonicalNavigation::Start navig
 }
 
 // Navigate, step 20, in the page hosting navigable's active document.
-void CanonicalNavigable::begin_evaluating_javascript_url(URL::URL const& url, Utf16String const& navigation_id, WebContentPage& host)
+void CanonicalNavigable::begin_evaluating_javascript_url(URL::URL const& url, Utf16String const& navigation_id, WebContentPage& host, NavigationInitiator initiator)
 {
     set_ongoing_navigation({
         .url = url,
         .navigation_id = navigation_id,
+        .initiator = move(initiator),
         .sequence_number = top_level_traversable().next_sequence_number(),
         .state = CanonicalNavigation::EvaluatingJavaScriptURL {},
         .page = host,

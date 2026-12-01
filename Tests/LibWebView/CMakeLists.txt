@@ -90,6 +90,7 @@ set(TEST_SOURCES
     TestHSTSStore.cpp
     TestLingeringIndicator.cpp
     TestMediaSessionCoordinator.cpp
+    TestNavigationInitiator.cpp
     TestNavigationLoader.cpp
     TestNotificationAttribution.cpp
     TestNotificationFreedesktopArguments.cpp

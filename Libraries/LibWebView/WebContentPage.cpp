@@ -780,7 +780,8 @@ void WebContentPage::did_request_navigation_of_navigable(Web::HTML::CrossProcess
     //    3. Set initiatorOriginSnapshot to sourceDocument's origin.
     navigation.initiator_origin_snapshot = source_document.origin();
 
-    target->begin_navigation(move(navigation), move(source_page), client().local_file_access());
+    NavigationInitiator::Document initiator { source_document.origin(), source_document.id() };
+    target->begin_navigation(move(navigation), move(initiator), move(source_page), client().local_file_access());
 }
 
 static bool navigation_can_violate(Web::ContentSecurityPolicy::RemoteViolationDirective directive, CanonicalNavigable const& navigable, Web::HTML::NavigationPopulationRequest const& request)
@@ -1126,9 +1127,11 @@ void WebContentPage::did_click_link(Web::HTML::PreparedNavigationDescriptor navi
         //     click handler opened.
         if (!view().take_input_to_open_link_in_new_tab({}, *this))
             return;
-        view().open_navigation_in_new_tab(verified_navigation.release_value(), open_in_background ? Web::HTML::ActivateTab::No : Web::HTML::ActivateTab::Yes);
+        NavigationInitiator::Document initiator { verified_navigation->initiator_origin_snapshot, {} };
+        view().open_navigation_in_new_tab(verified_navigation.release_value(), open_in_background ? Web::HTML::ActivateTab::No : Web::HTML::ActivateTab::Yes, move(initiator));
     } else {
-        view().load(verified_navigation.release_value());
+        NavigationInitiator::Document initiator { verified_navigation->initiator_origin_snapshot, {} };
+        view().load(verified_navigation.release_value(), move(initiator));
     }
 }
 
@@ -1147,7 +1150,8 @@ void WebContentPage::did_middle_click_link(Web::HTML::PreparedNavigationDescript
     //     That click opens the link whatever activation the page used up for other things.
     if (!view().take_input_to_open_link_in_new_tab({}, *this))
         return;
-    view().open_navigation_in_new_tab(verified_navigation.release_value(), Web::HTML::ActivateTab::No);
+    NavigationInitiator::Document initiator { verified_navigation->initiator_origin_snapshot, {} };
+    view().open_navigation_in_new_tab(verified_navigation.release_value(), Web::HTML::ActivateTab::No, move(initiator));
 }
 
 void WebContentPage::did_request_external_url(URL::URL url, URL::Origin initiator_origin, bool has_transient_activation)
@@ -2809,14 +2813,19 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
             client().did_misbehave("did_request_navigation_start"sv, "navigation without a start request is not to a javascript: URL"sv);
             return;
         }
-        target_navigable->begin_evaluating_javascript_url(url, navigation_id, *this);
+        // NB: A javascript: URL runs in the navigable's active document, which only a document of the page can do.
+        // FIXME: Name the source document, which the renderer does not report here.
+        auto const& target_document = target_navigable->active_document();
+        target_navigable->begin_evaluating_javascript_url(url, navigation_id, *this, NavigationInitiator::Document { target_document.origin(), {} });
         return;
     }
 
     auto retry = prepare_navigation_to_retry(*start_request);
+    auto initiator = NavigationInitiator::Document { start_request->initiator_origin, {} };
     target_navigable->set_ongoing_navigation(CanonicalNavigation::Start {
         .url = move(url),
         .navigation_id = navigation_id,
+        .initiator = move(initiator),
         .retry = move(retry),
         .sequence_number = target_navigable->top_level_traversable().next_sequence_number(),
         .state = CanonicalNavigation::CheckingIfUnloadingIsCanceled { start_request.release_value() },

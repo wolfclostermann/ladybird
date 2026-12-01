@@ -42,6 +42,7 @@
 #include <LibWebView/CanonicalSessionHistoryEntry.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
+#include <LibWebView/NavigationInitiator.h>
 #include <LibWebView/NavigationLoader.h>
 #include <LibWebView/WebContentPage.h>
 
@@ -119,9 +120,10 @@ public:
     CanonicalBrowsingContext& active_browsing_context() const;
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
-    void navigate(URL::URL, Web::HTML::DocumentResource = {}, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
+    void navigate(URL::URL, NavigationInitiator, Web::HTML::DocumentResource = {}, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
     Web::HTML::PreparedNavigationDescriptor prepare_navigation(URL::URL, Web::HTML::DocumentResource = {}, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
-    void begin_navigation(Web::HTML::PreparedNavigationDescriptor, RefPtr<WebContentPage> source_page = {}, LocalFileAccess = {});
+    // The initiator is who started the navigation, which the UI code path that starts it must say.
+    void begin_navigation(Web::HTML::PreparedNavigationDescriptor, NavigationInitiator, RefPtr<WebContentPage> source_page = {}, LocalFileAccess = {});
 
     CanonicalBrowsingContext::BrowsingContextAndDocument obtain_a_browsing_context_to_use_for_a_navigation_response(NavigationLoader::ResponseDocument const&);
     NonnullRefPtr<CanonicalDocument> create_and_initialize_a_document(NavigationLoader::ResponseDocument const&);
@@ -258,7 +260,7 @@ public:
     void retain_blob_url_token(URL::BlobURLEntry::Token);
 
     void set_ongoing_navigation(CanonicalNavigation::Start);
-    void begin_evaluating_javascript_url(URL::URL const&, Utf16String const& navigation_id, WebContentPage& host);
+    void begin_evaluating_javascript_url(URL::URL const&, Utf16String const& navigation_id, WebContentPage& host, NavigationInitiator);
     void set_ongoing_navigation_to_traversal(Web::HTML::CrossProcessId operation_id);
     void clear_ongoing_navigation_traversal(Web::HTML::CrossProcessId operation_id);
     void clear_ongoing_navigation();

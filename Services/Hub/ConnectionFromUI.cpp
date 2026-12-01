@@ -491,22 +491,38 @@ void ConnectionFromUI::view_did_show_permission_prompt(u64 view_id, WebView::Per
         view->did_show_permission_prompt(request);
 }
 
+// The UI hands back navigations that a page asked it to open, such as a link the user opens in a new tab from the page's
+// context menu, as well as its own.
+// FIXME: Carry the initiator through the UI, rather than telling a page's navigation by its fetch client.
+WebView::NavigationInitiator ConnectionFromUI::initiator_of_navigation_from_ui(Web::HTML::PreparedNavigationDescriptor const& navigation)
+{
+    if (navigation.source_snapshot_params.fetch_client.has_value())
+        return WebView::NavigationInitiator::Document { navigation.initiator_origin_snapshot, {} };
+    return WebView::NavigationInitiator::BrowserUI {};
+}
+
 void ConnectionFromUI::view_load_navigation(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation)
 {
-    if (auto* view = find_view(view_id))
-        view->load(move(navigation));
+    if (auto* view = find_view(view_id)) {
+        auto initiator = initiator_of_navigation_from_ui(navigation);
+        view->load(move(navigation), move(initiator));
+    }
 }
 
 void ConnectionFromUI::view_open_navigation_in_new_tab(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab)
 {
-    if (auto* view = find_view(view_id))
-        view->open_navigation_in_new_tab(move(navigation), activate_tab);
+    if (auto* view = find_view(view_id)) {
+        auto initiator = initiator_of_navigation_from_ui(navigation);
+        view->open_navigation_in_new_tab(move(navigation), activate_tab, move(initiator));
+    }
 }
 
 void ConnectionFromUI::view_open_navigation_in_new_window(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private)
 {
-    if (auto* view = find_view(view_id))
-        view->open_navigation_in_new_window(move(navigation), is_private);
+    if (auto* view = find_view(view_id)) {
+        auto initiator = initiator_of_navigation_from_ui(navigation);
+        view->open_navigation_in_new_window(move(navigation), is_private, move(initiator));
+    }
 }
 
 void ConnectionFromUI::view_traverse_the_history_to_step(u64 view_id, i32 step)

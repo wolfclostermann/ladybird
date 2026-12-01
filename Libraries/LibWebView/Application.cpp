@@ -1561,7 +1561,7 @@ ErrorOr<void> Application::create_extension_offscreen_document(StringView extens
             exchange(on_load, nullptr)();
     };
     m_extension_offscreen_views.set(key, move(view));
-    m_extension_offscreen_views.get(key).value()->load_from_browser_ui(url);
+    m_extension_offscreen_views.get(key).value()->load_url(url, NavigationInitiator::Extension { extension->id });
     return {};
 }
 
@@ -1692,7 +1692,7 @@ void Application::start_extension_background_page(LoadedExtension const& extensi
     // The background page is never shown, so it is hosted by a view without a window.
     auto view = HeadlessWebView::create(theme, { 800, 600 });
     m_extension_background_views.set(extension.id, move(view));
-    m_extension_background_views.get(extension.id).value()->load_from_browser_ui(*url);
+    m_extension_background_views.get(extension.id).value()->load_url(*url, NavigationInitiator::Extension { extension.id });
 }
 
 void Application::rebuild_content_blocker_list_paths()
@@ -1970,10 +1970,10 @@ void Application::activate_or_open_tab_with_url(URL::URL const& url) const
         open_url_in_new_tab(url, Web::HTML::ActivateTab::Yes);
 }
 
-void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, ViewImplementation const* source_view) const
+void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, NavigationInitiator initiator, ViewImplementation const* source_view) const
 {
     if (auto view = open_blank_new_tab(activate_tab, source_view); view.has_value())
-        view->load(move(navigation));
+        view->load(move(navigation), move(initiator));
 }
 
 void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
@@ -4303,7 +4303,7 @@ void Application::navigate_tab(DevTools::TabDescription const& description, Stri
     if (!parsed_url.has_value())
         return;
 
-    view->load_from_browser_ui(*parsed_url);
+    view->load_url(*parsed_url, NavigationInitiator::DevTools {});
 }
 
 void Application::traverse_the_history_by_delta(DevTools::TabDescription const& description, int delta) const

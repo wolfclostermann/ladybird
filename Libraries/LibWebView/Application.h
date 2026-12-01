@@ -58,6 +58,7 @@
 #include <LibWebView/Forward.h>
 #include <LibWebView/LocalFileRoot.h>
 #include <LibWebView/MediaSessionCoordinator.h>
+#include <LibWebView/NavigationInitiator.h>
 #include <LibWebView/Options.h>
 #include <LibWebView/PlatformFeatureDecisions.h>
 #include <LibWebView/Process.h>
@@ -420,8 +421,8 @@ public:
     virtual void reopen_recently_closed_tab(Optional<i64> = {}) const { }
     virtual void open_urls_in_new_tabs(ReadonlySpan<URL::URL>) const;
     virtual void open_url_in_new_window(URL::URL const&, IsPrivate) { }
-    virtual void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab, ViewImplementation const* source_view = nullptr) const;
-    virtual void open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor, IsPrivate) { }
+    virtual void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab, NavigationInitiator, ViewImplementation const* source_view = nullptr) const;
+    virtual void open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor, IsPrivate, NavigationInitiator) { }
 
     virtual void resolve_external_url_handler(URL::URL const&, ExternalURLHandlerCallback callback) const { callback(nullptr); }
 
