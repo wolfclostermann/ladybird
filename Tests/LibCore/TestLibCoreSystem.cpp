@@ -7,6 +7,7 @@
 #include <AK/ByteString.h>
 #include <LibCore/DirIterator.h>
 #include <LibCore/System.h>
+#include <LibFileSystem/FileSystem.h>
 #include <LibTest/TemporaryDirectory.h>
 #include <LibTest/TestCase.h>
 
@@ -69,4 +70,37 @@ TEST_CASE(paths_with_a_nul_byte_are_refused)
     expect_einval(Core::System::path_for_syscall(file_with_nul, "test"sv));
     EXPECT(Core::System::stat(other_path).is_error());
     EXPECT_EQ(TRY_OR_FAIL(Core::System::path_for_syscall(file_path, "test"sv)), file_path);
+}
+
+// LibFileSystem calls the system itself for some paths, and refuses those with a NUL byte as LibCore does.
+TEST_CASE(file_system_paths_with_a_nul_byte_are_refused)
+{
+    Test::TemporaryDirectory directory { "TestLibCoreSystem"sv };
+    auto file_path = directory.path().append("a"sv).string();
+    auto other_path = directory.path().append("other"sv).string();
+    {
+        auto fd = TRY_OR_FAIL(Core::System::open(file_path, O_CREAT | O_WRONLY, 0600));
+        TRY_OR_FAIL(Core::System::close(fd));
+    }
+    auto file_with_nul = ByteString::formatted("{}\0b", file_path);
+    auto other_with_nul = ByteString::formatted("{}\0b", other_path);
+
+    auto expect_einval = [](auto result) {
+        EXPECT(result.is_error());
+        if (result.is_error())
+            EXPECT_EQ(result.error().code(), EINVAL);
+    };
+
+    // real_path() would otherwise resolve the file the path names up to its NUL byte.
+    expect_einval(FileSystem::real_path(file_with_nul));
+    EXPECT_EQ(TRY_OR_FAIL(FileSystem::real_path(file_path)), ByteString::formatted("{}/a", TRY_OR_FAIL(FileSystem::real_path(directory.path().string()))));
+
+    // Renaming without replacing would otherwise move a to other, or onto a.
+    expect_einval(FileSystem::rename_without_replacing(other_path, file_with_nul));
+    expect_einval(FileSystem::rename_without_replacing(other_with_nul, file_path));
+    EXPECT(FileSystem::exists(file_path));
+    EXPECT(!FileSystem::exists(other_path));
+
+    expect_einval(FileSystem::compute_disk_space(LexicalPath { file_with_nul }));
+    EXPECT(!FileSystem::compute_disk_space(directory.path()).is_error());
 }
