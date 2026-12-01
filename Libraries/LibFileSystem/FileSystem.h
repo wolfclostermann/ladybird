@@ -50,6 +50,9 @@ ErrorOr<void> move_file(StringView destination_path, StringView source_path, Pre
 // that cannot do that atomically gets a copy in a destination file created only if none exists. The file is at its
 // destination when this succeeds, even if a source the copy could not remove is left behind.
 ErrorOr<void> rename_without_replacing(StringView destination_path, StringView source_path);
+// Swaps two files or directories within one file system atomically, so that at no moment does either path name nothing,
+// or anything but one of the two. Fails with ENOTSUP where the system or file system cannot, leaving both as they are.
+ErrorOr<void> exchange(StringView first_path, StringView second_path);
 ErrorOr<void> remove(StringView path, RecursionMode);
 ErrorOr<off_t> size_from_stat(StringView path);
 

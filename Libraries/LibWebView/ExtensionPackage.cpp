@@ -491,9 +491,27 @@ ErrorOr<StagedPackage> stage_extension_package(StringView package_path, StringVi
 
 ErrorOr<ByteString> commit_staged_package(StagedPackage const& staged)
 {
-    if (FileSystem::exists(staged.destination))
-        TRY(FileSystem::remove(staged.destination, FileSystem::RecursionMode::Allowed));
-    TRY(Core::System::rename(staged.staging_directory, staged.destination));
+    if (!FileSystem::exists(staged.destination)) {
+        TRY(Core::System::rename(staged.staging_directory, staged.destination));
+        return staged.destination;
+    }
+
+    // NB: The installed folder is swapped with the new one at once, so that a crash or an error never leaves the
+    //     extension without its files, or with some of each; the old files are then in the staging folder, which is
+    //     removed. A file system that can't swap gets the old folder moved aside first, which a crash may leave there.
+    if (auto result = FileSystem::exchange(staged.staging_directory, staged.destination); result.is_error()) {
+        if (result.error().code() != ENOTSUP)
+            return result.release_error();
+        auto old_directory = ByteString::formatted("{}.old", staged.staging_directory);
+        TRY(Core::System::rename(staged.destination, old_directory));
+        if (auto renamed = Core::System::rename(staged.staging_directory, staged.destination); renamed.is_error()) {
+            (void)Core::System::rename(old_directory, staged.destination);
+            return renamed.release_error();
+        }
+        (void)FileSystem::remove(old_directory, FileSystem::RecursionMode::Allowed);
+        return staged.destination;
+    }
+    (void)FileSystem::remove(staged.staging_directory, FileSystem::RecursionMode::Allowed);
     return staged.destination;
 }
 

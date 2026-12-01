@@ -334,6 +334,26 @@ ErrorOr<void> rename_without_replacing(StringView destination_path, StringView s
     return {};
 }
 
+ErrorOr<void> exchange(StringView first_path, StringView second_path)
+{
+    auto first = TRY(Core::System::path_for_syscall(first_path, "rename"sv));
+    auto second = TRY(Core::System::path_for_syscall(second_path, "rename"sv));
+#    if defined(AK_OS_MACOS)
+    if (::renamex_np(first.characters(), second.characters(), RENAME_SWAP) == 0)
+        return {};
+    return Error::from_syscall("renamex_np"sv, errno);
+#    elif defined(AK_OS_LINUX) && defined(SYS_renameat2)
+    if (::syscall(SYS_renameat2, AT_FDCWD, first.characters(), AT_FDCWD, second.characters(), RENAME_EXCHANGE) == 0)
+        return {};
+    // NB: A kernel or file system that cannot exchange says so with EINVAL or ENOSYS.
+    if (errno == EINVAL || errno == ENOSYS)
+        return Error::from_errno(ENOTSUP);
+    return Error::from_syscall("renameat2"sv, errno);
+#    else
+    return Error::from_errno(ENOTSUP);
+#    endif
+}
+
 #endif // !AK_OS_WINDOWS
 
 #ifdef AK_OS_WINDOWS
@@ -359,6 +379,11 @@ ErrorOr<void> rename_without_replacing(StringView destination_path, StringView s
     if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
         return Error::from_errno(EEXIST);
     return Error::from_windows_error(error);
+}
+
+ErrorOr<void> exchange(StringView, StringView)
+{
+    return Error::from_errno(ENOTSUP);
 }
 #endif
 

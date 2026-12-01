@@ -101,6 +101,40 @@ TEST_CASE(file_system_paths_with_a_nul_byte_are_refused)
     EXPECT(FileSystem::exists(file_path));
     EXPECT(!FileSystem::exists(other_path));
 
+    // Exchanging would otherwise swap a with other's neighbour.
+    expect_einval(FileSystem::exchange(file_with_nul, other_path));
+    expect_einval(FileSystem::exchange(other_path, file_with_nul));
+    EXPECT(FileSystem::exists(file_path));
+
     expect_einval(FileSystem::compute_disk_space(LexicalPath { file_with_nul }));
     EXPECT(!FileSystem::compute_disk_space(directory.path()).is_error());
+}
+
+// Exchanging swaps two directories at once, so that each path always names one of them.
+TEST_CASE(exchange_swaps_two_directories)
+{
+    Test::TemporaryDirectory directory { "TestLibCoreSystem"sv };
+    auto first = directory.path().append("first"sv).string();
+    auto second = directory.path().append("second"sv).string();
+    TRY_OR_FAIL(Core::System::mkdir(first, 0700));
+    TRY_OR_FAIL(Core::System::mkdir(second, 0700));
+    TRY_OR_FAIL(Core::System::mkdir(ByteString::formatted("{}/was-first", first), 0700));
+    TRY_OR_FAIL(Core::System::mkdir(ByteString::formatted("{}/was-second", second), 0700));
+
+    auto result = FileSystem::exchange(first, second);
+    if (result.is_error() && result.error().code() == ENOTSUP)
+        return;
+    TRY_OR_FAIL(move(result));
+    EXPECT(FileSystem::exists(ByteString::formatted("{}/was-second", first)));
+    EXPECT(FileSystem::exists(ByteString::formatted("{}/was-first", second)));
+    EXPECT(!FileSystem::exists(ByteString::formatted("{}/was-first", first)));
+
+    // Nothing is swapped with a path that names nothing, which stays so.
+    auto missing = directory.path().append("missing"sv).string();
+    result = FileSystem::exchange(first, missing);
+    EXPECT(result.is_error());
+    if (result.is_error())
+        EXPECT_EQ(result.error().code(), ENOENT);
+    EXPECT(FileSystem::exists(ByteString::formatted("{}/was-second", first)));
+    EXPECT(!FileSystem::exists(missing));
 }

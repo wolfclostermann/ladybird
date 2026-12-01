@@ -381,6 +381,9 @@ def check_install_prompt(webdriver_binary, store, owner_key, extension_id):
                 "the install to finish",
             )
             assert session.run("return document.querySelector('#install-failure').classList.contains('hidden')") is True
+            # The new files took the place of the old at once, which are gone.
+            assert (packed_folder(work, extension_id) / "manifest.json").exists()
+            assert [path.name for path in packed_folder(work, extension_id).parent.iterdir()] == [extension_id]
 
             # A version that would gain a permission the user is warned of is asked about.
             store.extensions[extension_id] = ("2.0", pack_version(work, "2.0", owner_key, ("storage", "tabs")))
