@@ -39,6 +39,10 @@ repeated.
   - `bm-ext`, `search-ext`, `fav-ext`: bookmarks, `search.query`, the `_favicon/` endpoint (with `sites/fav-site`).
   - `csp-ext`: content scripts on a page with a strict CSP and Trusted Types (`sites/csp-site`, served by
     `tools/csp-server.py`).
+  - `csp-page-ext`: "CSP page". The Content Security Policy an extension's own pages are served with.
+    `test-webdriver-extensions.py` checks that `page.html` runs no inline script, handler, `eval`, WebAssembly or
+    remote script, that `sandboxed.html` (a manifest `sandbox.pages` page) runs inline script with an opaque origin,
+    and, from a copy whose manifest allows `'wasm-unsafe-eval'`, that the manifest's policy is used.
   - `host-ext`, `inject-ext`, `noperm-ext`: permission and host permission enforcement (`sites/perm-page`).
   - `iso-ext`, `war-ext`, `war-other-ext`: process isolation of extension frames and `web_accessible_resources`
     (`sites/iso-site`, `sites/war-site`, `sites/neg-site`). `test-webdriver-extensions.py` loads `war-ext`'s `nul/`

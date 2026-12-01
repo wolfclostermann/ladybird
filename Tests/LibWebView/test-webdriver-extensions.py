@@ -304,6 +304,39 @@ for (const path of paths) {
 """
 
 
+# An extension's pages are served with its Content Security Policy, as in Chromium: Manifest V3's default runs only the
+# extension's own script files, so no inline script, event handler attribute, eval or script from elsewhere, and no
+# WebAssembly unless the manifest allows it. The pages its manifest lists as sandboxed may run inline script, but are
+# sandboxed into an opaque origin, without the extension's APIs.
+def check_extension_page_csp(session, web_page, csp_id, log):
+    session.go(f"chrome-extension://{csp_id}/page.html?remote={web_page}remote.js")
+    probe = session.wait_for(
+        "return window.probe && window.probe.wasm !== 'pending' && window.probe.remote ? window.probe : null",
+        lambda probe: probe is not None,
+        "the probe of the extension's page",
+    )
+    session.run("document.getElementById('button').click()")
+    assert session.run("return [window.inlineRan ?? false, window.handlerRan ?? false]") == [False, False], "Inline script ran"
+    assert probe["evalBlocked"] and probe["functionBlocked"], f"eval ran: {probe}"
+    assert probe["wasm"].startswith("refused"), f"WebAssembly compiled under the default policy: {probe}"
+    assert probe["remote"] == "refused", f"Script from elsewhere ran: {probe}"
+    violations = session.run("return window.probe.violations")
+    assert "script-src-elem" in violations and "script-src-attr" in violations, violations
+
+    session.go(f"chrome-extension://{csp_id}/sandboxed.html")
+    sandboxed = session.wait_for("return window.sandboxedScriptRan ? window.sandboxed : null", lambda value: value is not None, "the sandboxed page")
+    assert sandboxed["inlineRan"] and sandboxed["origin"] == "null", sandboxed
+    print("PASS: extension pages are served with the extension's Content Security Policy, and sandboxed pages are sandboxed")
+
+
+def check_manifest_csp_allowing_wasm(session, csp_id):
+    session.go(f"chrome-extension://{csp_id}/page.html")
+    probe = session.wait_for("return window.probe && window.probe.wasm !== 'pending' ? window.probe : null", lambda probe: probe is not None, "the probe")
+    assert probe["wasm"] == "compiled", probe
+    assert probe["evalBlocked"], probe
+    print("PASS: a manifest may allow its pages WebAssembly")
+
+
 def check_war_paths(session, web_page, war_id):
     # War's nul/*.js files are web accessible. nul/hidden.txt is not, though "hidden.txt%00.js" ends as if it were one
     # of them, and an encoded '/' or '\' would let the path that is checked differ from the one that is opened.
@@ -1505,6 +1538,7 @@ def main():
                 "event-page-ext",
                 "trust-ext",
                 "frames-ext",
+                "csp-page-ext",
                 "war-ext",
                 "optional-ext",
                 "nav-ext",
@@ -1562,6 +1596,18 @@ def main():
 
             with browser(webdriver_binary, work, ("war-ext",)) as session:
                 check_war_paths(session, web_page, extension_ids(session, 1)["war"])
+
+            log = work / "csp.log"
+            with browser(webdriver_binary, work, ("csp-page-ext",), log=log) as session:
+                check_extension_page_csp(session, web_page, extension_ids(session, 1)["csp"], log)
+
+            wasm = work / "csp-wasm-ext"
+            shutil.copytree(EXTENSIONS / "csp-page-ext", wasm)
+            manifest = json.loads((wasm / "manifest.json").read_text())
+            manifest["content_security_policy"] = {"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"}
+            (wasm / "manifest.json").write_text(json.dumps(manifest))
+            with browser(webdriver_binary, work, ("csp-wasm-ext",)) as session:
+                check_manifest_csp_allowing_wasm(session, extension_ids(session, 1)["csp"])
 
             with browser(webdriver_binary, work, ("nav-ext", "war-ext")) as session:
                 ids = extension_ids(session, 2)

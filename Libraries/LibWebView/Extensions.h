@@ -226,6 +226,12 @@ WEBVIEW_API bool is_web_accessible(LoadedExtension const&, Web::Extensions::Reso
 // https://developer.chrome.com/docs/extensions/reference/manifest/sandbox
 WEBVIEW_API bool is_sandboxed_page(LoadedExtension const&, Web::Extensions::ResourcePath const&);
 
+// The Content Security Policies a file of an extension is served with, as Chromium serves them: the policy its manifest
+// asks for, or the default, and the floor no manifest can loosen; or for a page the manifest lists as sandboxed, the
+// sandbox policy, and the floor that sandboxes it.
+// https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy
+WEBVIEW_API Vector<String> content_security_policies_for(LoadedExtension const&, Web::Extensions::ResourcePath const&);
+
 // A file a renderer can read the bytes from.
 WEBVIEW_API ErrorOr<IPC::File> file_with_contents(ReadonlyBytes);
 

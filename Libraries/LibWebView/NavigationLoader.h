@@ -139,6 +139,7 @@ private:
     Optional<LocalFileRoot> root_of_local_file(ByteString const& canonical_path) const;
     void did_read_local_file_for_response(ErrorOr<LocalFile>);
     void read_privileged_document_for_response();
+    void apply_content_security_policies_of_extension_page(HTTP::HeaderList&);
 
     void determine_the_origin_of_the_response();
     bool reported_urls_match_the_response_url(URL::URL const&) const;

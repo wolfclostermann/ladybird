@@ -16,11 +16,13 @@
 #include <LibThreading/ThreadPool.h>
 #include <LibURL/Parser.h>
 #include <LibURL/Site.h>
+#include <LibWebCommon/ContentSecurityPolicy/SerializedPolicyDirectives.h>
 #include <LibWebCommon/Fetch/Infrastructure/URL.h>
 #include <LibWebCommon/HTML/BrowsingContext.h>
 #include <LibWebCommon/HTML/CrossOrigin/OpenerPolicyEnforcement.h>
 #include <LibWebCommon/HTML/EmbedderPolicy.h>
 #include <LibWebCommon/HTML/NavigationParamsDescriptor.h>
+#include <LibWebCommon/HTML/SandboxingFlagSet.h>
 #include <LibWebCommon/Loader/FileResponseHeaders.h>
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 #include <LibWebView/Application.h>
@@ -542,6 +544,48 @@ static ExtensionFileRequester extension_file_requester_for(NavigationInitiator c
     return ExtensionFileRequester::ExtensionPage;
 }
 
+// An extension's page is held to the Content Security Policies the extension's files are served with, as in Chromium.
+// NB: The process that fetched the response ran the steps that create the navigation's policy container from the
+//     response, and determine its sandboxing flags and origin, with a response that had no headers, as only the UI
+//     process reads the page. So they are run again here for the policies the page is served with.
+void NavigationLoader::apply_content_security_policies_of_extension_page(HTTP::HeaderList& headers)
+{
+    auto& navigation_params = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
+    auto const* extension = Application::the().extension_with_id(m_requested_url.serialized_host());
+    auto path = Web::Extensions::ResourcePath::from_url_path(m_requested_url.serialize_path());
+    VERIFY(extension && path.has_value());
+
+    // https://w3c.github.io/webappsec-csp/#parse-response-csp
+    Optional<Vector<Utf16String>> sandbox_directive;
+    for (auto const& policy : content_security_policies_for(*extension, *path)) {
+        headers.append({ "Content-Security-Policy"sv, policy.to_byte_string() });
+
+        auto directives = Web::ContentSecurityPolicy::parse_the_directives_of_a_serialized_csp(policy);
+        for (auto const& directive : directives) {
+            if (directive.name == "sandbox"sv)
+                sandbox_directive = directive.value;
+        }
+        navigation_params.policy_container.csp_list.append({
+            .directives = move(directives),
+            .disposition = Web::Bindings::SecurityPolicyViolationEventDisposition::Enforce,
+            .source = Web::ContentSecurityPolicy::PolicySource::Header,
+            .self_origin = m_requested_url.origin(),
+            .pre_parsed_policy_string = policy,
+        });
+    }
+
+    // https://html.spec.whatwg.org/multipage/browsing-the-web.html#populating-a-session-history-entry
+    // 10. Set finalSandboxFlags to the union of targetSnapshotParams's sandboxing flags and responsePolicyContainer's
+    //     CSP list's CSP-derived sandboxing flags.
+    // 11. Set responseOrigin to the result of determining the origin given response's URL, finalSandboxFlags, and entry's
+    //     document state's initiator origin.
+    if (!sandbox_directive.has_value())
+        return;
+    navigation_params.final_sandboxing_flag_set |= Web::HTML::parse_a_sandboxing_directive(sandbox_directive->span());
+    if (has_flag(navigation_params.final_sandboxing_flag_set, Web::HTML::SandboxingFlagSet::SandboxedOrigin))
+        navigation_params.origin = URL::Origin::create_opaque();
+}
+
 // NB: The process that fetched the response to a navigation to a file of an extension, or to a page of the browser's
 //     own, ran the navigation's population steps for a source document that can be web content. It neither reads the
 //     file nor makes the page: a page of the browser's talks to the browser, and an extension's runs as the extension.
@@ -583,7 +627,9 @@ void NavigationLoader::read_privileged_document_for_response()
     auto& response = m_result->navigation_params.get<Web::HTML::NavigationParamsDescriptor>().response;
     if (m_requested_url.scheme() == "chrome-extension"sv) {
         // The type of the file follows from the extension of its name, as for a file: URL.
-        response.headers = Web::response_headers_for_file(URL::percent_decode(m_requested_url.serialize_path()), document.value().size(), {})->headers();
+        auto headers = Web::response_headers_for_file(URL::percent_decode(m_requested_url.serialize_path()), document.value().size(), {});
+        apply_content_security_policies_of_extension_page(*headers);
+        response.headers = headers->headers();
     } else {
         response.headers = HTTP::HeaderList::create({ { "Content-Type"sv, "text/html; charset=UTF-8"sv } })->headers();
     }
