@@ -924,6 +924,95 @@ def check_idle_background(session, idle_id):
     print("PASS: an MV3 background stops while idle and starts again for its events")
 
 
+# What about:extensions says of an extension's background: "running", "inactive" or "not running".
+BACKGROUND_STATE = """
+const [id] = arguments;
+const row = document.querySelector(`.extension[data-id="${id}"]`);
+const term = [...(row?.querySelectorAll("dt") ?? [])].find(term => term.textContent === "Background");
+return term ? term.nextElementSibling.textContent.split(", ").pop() : null;
+"""
+
+
+# Seconds from now until the extension's background has stopped, checked about every 50 milliseconds.
+def seconds_until_stopped(session, limit=20):
+    started = time.monotonic()
+    while session.run_async(BACKGROUND_RUNNING):
+        elapsed = time.monotonic() - started
+        assert elapsed < limit, f"the background still runs after {elapsed:.1f} s"
+        time.sleep(0.05)
+    return time.monotonic() - started
+
+
+def check_idle_timing(session, ids):
+    # The browser runs with a background idle timeout of two seconds.
+    idle_id = ids["idle"]
+    session.go(f"chrome-extension://{idle_id}/page.html")
+
+    def log():
+        return session.run_async(IDLE_LOG)
+
+    def send(message):
+        return session.run_async(SEND_MESSAGE, message)
+
+    seconds_until_stopped(session)
+
+    # It stops two seconds after its last activity (here, answering a message that started it), not before.
+    starts = send("starts")
+    elapsed = seconds_until_stopped(session)
+    assert 1.9 <= elapsed <= 3.5, f"stopped {elapsed:.2f} s after its last activity"
+    print(f"PASS: an idle background stops after the timeout ({elapsed:.2f} s for 2 s)")
+
+    # Each event it listens for starts its idle time again: messages every second for six seconds keep the same start
+    # of it running.
+    starts = send("starts")
+    for _ in range(6):
+        time.sleep(1)
+        assert session.run_async(BACKGROUND_RUNNING) is True
+        assert send("starts") == starts
+    elapsed = seconds_until_stopped(session)
+    assert 1.9 <= elapsed <= 3.5, f"stopped {elapsed:.2f} s after the last message"
+    print("PASS: events it listens for start its idle time again")
+
+    # So does each call it makes to an extension API: calling one every half second for six seconds keeps it running.
+    starts = send({"pollApi": 6000})
+    elapsed = seconds_until_stopped(session)
+    assert 6.5 <= elapsed <= 10, f"stopped {elapsed:.2f} s after it began calling an API for 6 s"
+    print(f"PASS: calls it makes to extension APIs keep it running ({elapsed:.2f} s for 6 s of calls)")
+
+    # A listener of runtime.onSuspend whose promise never settles holds it for five seconds at most.
+    starts = send({"suspendHold": "never"})
+    elapsed = seconds_until_stopped(session)
+    assert 6.5 <= elapsed <= 9, f"stopped {elapsed:.2f} s after its last activity, with runtime.onSuspend held"
+    assert f"suspend {starts}" in log()
+    print(f"PASS: a runtime.onSuspend listener that never settles holds it for 5 s at most ({elapsed:.2f} s)")
+
+    # An event that comes while runtime.onSuspend's listeners run keeps it, and it is told so.
+    starts = send({"suspendHold": 2500})
+    wait_until(log, lambda value: f"suspend {starts}" in value, "runtime.onSuspend")
+    assert send("starts") == starts
+    wait_until(log, lambda value: f"suspend canceled {starts}" in value, "runtime.onSuspendCanceled")
+    assert session.run_async(BACKGROUND_RUNNING) is True
+    assert send("starts") == starts
+    print("PASS: an event while runtime.onSuspend runs keeps the background, which is told so")
+
+    # A Manifest V2 background page runs as long as its extension; an event page stops like the others. By now both
+    # have been idle for far longer than the timeout.
+    session.go("about:extensions")
+    assert session.run(BACKGROUND_STATE, ids["persistent"]) == "running"
+    assert session.run(BACKGROUND_STATE, ids["event"]) == "inactive"
+    print("PASS: a Manifest V2 background page keeps running, and an event page stops")
+
+
+def check_idle_timeout_zero(session, idle_id):
+    # The browser runs with a background idle timeout of 0, which keeps it running.
+    session.go(f"chrome-extension://{idle_id}/page.html")
+    assert session.run_async(SEND_MESSAGE, "starts") == 1
+    time.sleep(4)
+    assert session.run_async(BACKGROUND_RUNNING) is True
+    assert session.run_async(SEND_MESSAGE, "starts") == 1
+    print("PASS: with a timeout of 0, the background keeps running")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments):
     process, port = helpers["launch_webdriver"](
@@ -962,7 +1051,16 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
-            for name in ("mark-ext", "msg-ext", "cmd-ext", "notify-ext", "mv3-ext", "idle-ext"):
+            for name in (
+                "mark-ext",
+                "msg-ext",
+                "cmd-ext",
+                "notify-ext",
+                "mv3-ext",
+                "idle-ext",
+                "persistent-ext",
+                "event-page-ext",
+            ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
             # A copy of Marker under another name, whose manifest is broken at first.
@@ -1001,6 +1099,13 @@ def main():
 
             with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=1") as session:
                 check_idle_background(session, extension_ids(session, 1)["idle"])
+
+            timing_extensions = ("idle-ext", "persistent-ext", "event-page-ext")
+            with browser(webdriver_binary, work, timing_extensions, "--extension-background-idle-timeout=2") as session:
+                check_idle_timing(session, extension_ids(session, 3))
+
+            with browser(webdriver_binary, work, ("idle-ext",), "--extension-background-idle-timeout=0") as session:
+                check_idle_timeout_zero(session, extension_ids(session, 1)["idle"])
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"

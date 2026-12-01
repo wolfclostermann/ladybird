@@ -1,0 +1,7 @@
+{
+    "manifest_version": 2,
+    "name": "Event page probe",
+    "version": "1.0",
+    "description": "A Manifest V2 event page, which stops while idle, for the WebDriver tests.",
+    "background": { "scripts": ["bg.js"], "persistent": false }
+}

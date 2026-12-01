@@ -1,0 +1,7 @@
+{
+    "manifest_version": 2,
+    "name": "Persistent probe",
+    "version": "1.0",
+    "description": "A Manifest V2 background page, which runs as long as the extension, for the WebDriver tests.",
+    "background": { "scripts": ["bg.js"] }
+}
