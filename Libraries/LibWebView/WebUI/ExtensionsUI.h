@@ -33,6 +33,10 @@ private:
     void retry_extension_load(JsonValue const&);
     // Asks the user for an unpacked extension's folder, or a packed extension's file, and installs it.
     void install_extension(bool package);
+    // Downloads an extension from the Chrome Web Store, which a link or an ID names, and installs it.
+    void install_from_web_store(JsonValue const&);
+    // Installs an update that asks for more permissions, as the user agreed to them.
+    void approve_extension_update(JsonValue const&);
     void forget_extension_folder(JsonValue const&);
     // Takes back an optional permission or host permission the user granted an extension.
     void revoke_extension_permission(JsonValue const&);

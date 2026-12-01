@@ -226,7 +226,7 @@ static constexpr StringView runtime_source = R"~~~(
     // Content scripts may use runtime only to message the extension, as in Chromium.
     runtime = namespace("runtime",
         contextType === "extension_page"
-            ? ["getPlatformInfo", "openOptionsPage", "reload", "setUninstallURL", "getContexts"]
+            ? ["getPlatformInfo", "openOptionsPage", "reload", "requestUpdateCheck", "setUninstallURL", "getContexts"]
             : [],
         ["onMessage", "onConnect", "onInstalled", "onStartup", "onSuspend", "onSuspendCanceled", "onUpdateAvailable", "onMessageExternal"],
         {

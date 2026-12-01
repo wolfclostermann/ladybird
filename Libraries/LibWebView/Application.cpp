@@ -55,6 +55,7 @@
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/CrashReportStore.h>
 #include <LibWebView/ExtensionPackage.h>
+#include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/FontService.h>
 #include <LibWebView/FontServiceHost.h>
@@ -372,6 +373,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     Vector<ByteString> content_blocker_list_paths;
     Vector<ByteString> extension_paths;
     Optional<u32> extension_background_idle_timeout_in_seconds;
+    Optional<URL::URL> extension_web_store_url;
     Optional<StringView> resource_substitution_map_path;
     bool enable_autoplay = false;
     bool expose_experimental_interfaces = false;
@@ -524,6 +526,16 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
             return extension_background_idle_timeout_in_seconds.has_value();
         },
     });
+    args_parser.add_option(Core::ArgsParser::Option {
+        .argument_mode = Core::ArgsParser::OptionArgumentMode::Required,
+        .help_string = "Where to download Chrome Web Store extensions and their updates from (for testing)",
+        .long_name = "extension-web-store-url",
+        .value_name = "url",
+        .accept_value = [&](StringView value) {
+            extension_web_store_url = URL::Parser::basic_parse(value);
+            return extension_web_store_url.has_value();
+        },
+    });
     args_parser.add_option(enable_autoplay, "Enable multimedia autoplay", "enable-autoplay");
     args_parser.add_option(expose_experimental_interfaces, "Expose experimental IDL interfaces", "expose-experimental-interfaces");
     args_parser.add_option(expose_internals_object, "Expose internals object", "expose-internals-object");
@@ -616,6 +628,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     m_extension_paths = move(extension_paths);
     if (extension_background_idle_timeout_in_seconds.has_value())
         m_extension_host.set_background_idle_timeout(AK::Duration::from_seconds(*extension_background_idle_timeout_in_seconds));
+    m_extension_web_store_url = move(extension_web_store_url);
 
     m_browser_options = {
         .urls = {},
@@ -749,7 +762,10 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     m_content_blocker_lists_directory = LexicalPath::join(profile().paths().data, "ContentBlocking/Lists"sv).string();
     rebuild_content_blocker_list_paths();
 
+    ExtensionUpdater::install_waiting_updates(extension_packages_path());
     load_extensions();
+    m_extension_updater = make<ExtensionUpdater>(move(m_extension_web_store_url));
+    m_extension_updater->start_automatic_checks();
 
     if (!m_settings->first_run_complete() && !m_browser_options.headless_mode.has_value()
         && !m_browser_options.webdriver_browser_endpoint.has_value()) {
@@ -1259,6 +1275,40 @@ ErrorOr<void> Application::install_extension_package(StringView path)
     return install_unpacked_extension(directory);
 }
 
+ErrorOr<void> Application::install_extension_update(StringView id, StringView crx_path)
+{
+    auto const* installed = installed_extension_with_id(id);
+    if (!installed || !is_unpacked_extension_package(installed->directory))
+        return Error::from_string_literal("No such packed extension");
+
+    // The new files replace the old only once they load as an extension.
+    auto unpacked = unpack_extension_package(crx_path, extension_packages_path());
+    (void)FileSystem::remove(crx_path, FileSystem::RecursionMode::Disallowed);
+    TRY(unpacked);
+
+    if (extension_with_id(id))
+        return reload_extension(id);
+
+    auto index = m_disabled_extensions.find_first_index_if([&](LoadedExtension const& extension) { return extension.id == id; });
+    if (index.has_value()) {
+        if (auto reloaded = load_extension_from(m_disabled_extensions[*index].directory); !reloaded.is_error())
+            m_disabled_extensions[*index] = reloaded.release_value();
+    }
+    extensions_did_change();
+    return {};
+}
+
+LoadedExtension const* Application::installed_extension_with_id(StringView id) const
+{
+    if (auto const* extension = extension_with_id(id))
+        return extension;
+    for (auto const& extension : m_disabled_extensions) {
+        if (extension.id == id)
+            return &extension;
+    }
+    return nullptr;
+}
+
 void Application::forget_extension_folder(StringView directory)
 {
     auto folder = ByteString { directory };
@@ -1292,6 +1342,8 @@ ErrorOr<void> Application::remove_extension(StringView id)
     m_granted_extension_permissions.remove(removed->id);
     m_extension_shortcut_choices.remove(removed->id);
     save_extensions_state();
+    if (m_extension_updater)
+        m_extension_updater->extension_was_removed(removed->id);
 
     // A packed extension's unpacked files go too, as nothing else would ever load them.
     if (is_unpacked_extension_package(removed->directory)) {
@@ -1316,6 +1368,10 @@ ErrorOr<void> Application::reload_extension(StringView id)
     auto index = m_extensions.find_first_index_if([&](LoadedExtension const& extension) { return extension.id == id; });
     if (!index.has_value())
         return Error::from_string_literal("No such extension");
+
+    // An update that waited for the extension to stop running is installed now, as in Chromium.
+    if (m_extension_updater)
+        m_extension_updater->unpack_waiting_update(id);
 
     // If it no longer loads, the version that runs keeps running, and the user is told why.
     auto reloaded = TRY(load_extension_from(m_extensions[*index].directory));
@@ -3997,6 +4053,8 @@ void Application::tab_settings_changed(Badge<ApplicationSettingsObserver>)
 
 void Application::background_networking_settings_changed(Badge<ApplicationSettingsObserver>)
 {
+    if (m_extension_updater)
+        m_extension_updater->settings_changed();
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     if (m_update_checker)
         m_update_checker->settings_changed();

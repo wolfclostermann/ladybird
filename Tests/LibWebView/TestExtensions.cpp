@@ -17,6 +17,7 @@
 #include <LibURL/Origin.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/ExtensionPackage.h>
+#include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/NotificationManager.h>
 #include <LibWebView/RecordingNotificationBackend.h>
@@ -510,6 +511,101 @@ TEST_CASE(granted_optional_permissions_are_held)
     EXPECT(WebView::extension_has_host_access(extension, url, WebView::HostAccess::Explicit));
     EXPECT(WebView::extension_may_see_tab_with_url(extension, url));
     EXPECT(!WebView::extension_has_host_access(extension, URL::Parser::basic_parse("https://example.com/"sv).release_value(), WebView::HostAccess::Explicit));
+}
+
+TEST_CASE(web_store_links_name_extension_ids)
+{
+    auto vimium = "dbepggeogbaibhgnhhndojpepiihcmeb"_string;
+    EXPECT_EQ(WebView::extension_id_from_web_store_link("https://chromewebstore.google.com/detail/vimium/dbepggeogbaibhgnhhndojpepiihcmeb"sv), vimium);
+    EXPECT_EQ(WebView::extension_id_from_web_store_link("https://chromewebstore.google.com/detail/vimium/dbepggeogbaibhgnhhndojpepiihcmeb?hl=en-GB&pli=1"sv), vimium);
+    EXPECT_EQ(WebView::extension_id_from_web_store_link("https://chromewebstore.google.com/detail/dbepggeogbaibhgnhhndojpepiihcmeb"sv), vimium);
+    EXPECT_EQ(WebView::extension_id_from_web_store_link("https://chrome.google.com/webstore/detail/vimium/dbepggeogbaibhgnhhndojpepiihcmeb"sv), vimium);
+    EXPECT_EQ(WebView::extension_id_from_web_store_link("  dbepggeogbaibhgnhhndojpepiihcmeb\n"sv), vimium);
+
+    // Not IDs: too short, letters past p, another site, or no detail page.
+    EXPECT(!WebView::extension_id_from_web_store_link("dbepggeogbaibhgnhhndojpepiihcme"sv).has_value());
+    EXPECT(!WebView::extension_id_from_web_store_link("zbepggeogbaibhgnhhndojpepiihcmeb"sv).has_value());
+    EXPECT(!WebView::extension_id_from_web_store_link("https://example.com/detail/vimium/dbepggeogbaibhgnhhndojpepiihcmeb"sv).has_value());
+    EXPECT(!WebView::extension_id_from_web_store_link("https://chromewebstore.google.com/category/extensions"sv).has_value());
+    EXPECT(!WebView::extension_id_from_web_store_link(""sv).has_value());
+}
+
+TEST_CASE(update_checks_ask_in_chromiums_protocol)
+{
+    auto web_store = WebView::default_web_store_update_url();
+    EXPECT(WebView::is_web_store_update_url(web_store.serialize()));
+    EXPECT(!WebView::is_web_store_update_url("https://example.com/updates.xml"sv));
+
+    auto check = WebView::extension_update_check_url(web_store, "dbepggeogbaibhgnhhndojpepiihcmeb"sv, "2.4.2"sv);
+    EXPECT_EQ(check.serialize(), "https://clients2.google.com/service/update2/crx?prodversion=140.0.0.0&acceptformat=crx3&x=id%3Ddbepggeogbaibhgnhhndojpepiihcmeb%26v%3D2.4.2%26uc"sv);
+
+    // A self-hosted update_url keeps its own query.
+    auto hosted = URL::Parser::basic_parse("https://example.com/updates.xml?channel=beta"sv).release_value();
+    EXPECT(WebView::extension_update_check_url(hosted, "dbepggeogbaibhgnhhndojpepiihcmeb"sv, "1"sv).serialize().starts_with_bytes("https://example.com/updates.xml?channel=beta&prodversion="sv));
+
+    auto download = WebView::web_store_download_url(web_store, "dbepggeogbaibhgnhhndojpepiihcmeb"sv);
+    EXPECT(download.serialize().starts_with_bytes("https://clients2.google.com/service/update2/crx?response=redirect&"sv));
+    EXPECT(download.serialize().contains("x=id%3Ddbepggeogbaibhgnhhndojpepiihcmeb%26installsource%3Dondemand%26uc"sv));
+}
+
+TEST_CASE(update_manifests_name_newer_versions)
+{
+    auto id = "dbepggeogbaibhgnhhndojpepiihcmeb"sv;
+    auto base = URL::Parser::basic_parse("https://example.com/updates.xml"sv).release_value();
+
+    // The Web Store's answer, which has a status, and a self-hosted one with a relative codebase, which has none.
+    auto web_store = MUST(WebView::parse_extension_update_manifest(R"~~~(<?xml version="1.0" encoding="UTF-8"?>
+        <gupdate xmlns="http://www.google.com/update2/response" protocol="2.0" server="prod">
+        <daystart elapsed_days="7274" elapsed_seconds="20210"/>
+        <app appid="dbepggeogbaibhgnhhndojpepiihcmeb" cohort="1::" status="ok">
+        <updatecheck _esbAllowlist="true" codebase="https://clients2.googleusercontent.com/crx/blobs/x/vimium.crx" fp="1.abc" hash="" hash_sha256="00" protected="0" size="209213" status="ok" version="2.4.3"/>
+        </app></gupdate>)~~~"sv, id, base));
+    EXPECT(web_store.has_value());
+    EXPECT_EQ(web_store->version, "2.4.3"sv);
+    EXPECT_EQ(web_store->codebase.serialize(), "https://clients2.googleusercontent.com/crx/blobs/x/vimium.crx"sv);
+
+    auto hosted = MUST(WebView::parse_extension_update_manifest(R"~~~(<gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">
+        <app appid="dbepggeogbaibhgnhhndojpepiihcmeb"><updatecheck codebase="files/v3.crx" version="3.0" /></app>
+        </gupdate>)~~~"sv, id, base));
+    EXPECT_EQ(hosted->codebase.serialize(), "https://example.com/files/v3.crx"sv);
+
+    // No update, an extension the server doesn't have, and answers that aren't update manifests.
+    EXPECT(!MUST(WebView::parse_extension_update_manifest(R"~~~(<gupdate protocol="2.0"><app appid="dbepggeogbaibhgnhhndojpepiihcmeb" status="ok"><updatecheck status="noupdate"/></app></gupdate>)~~~"sv, id, base)).has_value());
+    EXPECT(WebView::parse_extension_update_manifest(R"~~~(<gupdate protocol="2.0"><app appid="dbepggeogbaibhgnhhndojpepiihcmeb" status="error-unknownApplication"/></gupdate>)~~~"sv, id, base).is_error());
+    EXPECT(WebView::parse_extension_update_manifest(R"~~~(<gupdate protocol="2.0"><app appid="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"><updatecheck codebase="a.crx" version="9"/></app></gupdate>)~~~"sv, id, base).is_error());
+    EXPECT(WebView::parse_extension_update_manifest(R"~~~(<gupdate protocol="2.0"><app appid="dbepggeogbaibhgnhhndojpepiihcmeb"><updatecheck codebase="file:///etc/passwd" version="9"/></app></gupdate>)~~~"sv, id, base).is_error());
+    EXPECT(WebView::parse_extension_update_manifest("<html>"sv, id, base).is_error());
+    EXPECT(WebView::parse_extension_update_manifest("{}"sv, id, base).is_error());
+}
+
+TEST_CASE(extension_versions_compare_as_numbers)
+{
+    EXPECT(WebView::compare_extension_versions("2.4.10"sv, "2.4.9"sv) > 0);
+    EXPECT(WebView::compare_extension_versions("2026.11.0"sv, "2026.10.2"sv) > 0);
+    EXPECT(WebView::compare_extension_versions("1.0"sv, "1"sv) == 0);
+    EXPECT(WebView::compare_extension_versions("1"sv, "1.0.0.1"sv) < 0);
+    EXPECT(WebView::compare_extension_versions("3"sv, "10"sv) < 0);
+}
+
+TEST_CASE(updates_that_ask_for_more_are_found)
+{
+    auto installed = extension_with_manifest(R"~~~({"manifest_version": 3,
+        "permissions": ["storage", "tabs"], "host_permissions": ["https://*/*"]})~~~"sv);
+    installed.granted_permissions.append("history"_string);
+
+    // Permissions that Chromium doesn't warn of, ones held already, and hosts that held patterns cover add nothing.
+    auto same = extension_with_manifest(R"~~~({"manifest_version": 3,
+        "permissions": ["storage", "tabs", "alarms", "history"], "host_permissions": ["https://example.com/*"]})~~~"sv);
+    auto nothing = WebView::permissions_added_by_update(installed, same);
+    EXPECT(nothing.permissions.is_empty());
+    EXPECT(nothing.origins.is_empty());
+
+    auto more = extension_with_manifest(R"~~~({"manifest_version": 3,
+        "permissions": ["storage", "bookmarks"], "host_permissions": ["http://example.com/*"]})~~~"sv);
+    more.content_scripts.must_append(JsonParser::parse(R"~~~({"matches": ["<all_urls>"]})~~~"sv).release_value());
+    auto added = WebView::permissions_added_by_update(installed, more);
+    EXPECT_EQ(added.permissions, (Vector<String> { "bookmarks"_string }));
+    EXPECT_EQ(added.origins, (Vector<String> { "http://example.com/*"_string, "<all_urls>"_string }));
 }
 
 TEST_CASE(match_patterns_cover_narrower_ones)

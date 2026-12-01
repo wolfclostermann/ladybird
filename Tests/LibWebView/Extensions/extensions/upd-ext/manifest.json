@@ -1,0 +1,9 @@
+{
+    "manifest_version": 3,
+    "name": "Updatable",
+    "version": "1.0",
+    "description": "Tells which version runs and what it learned of updates",
+    "update_url": "https://clients2.google.com/service/update2/crx",
+    "permissions": ["storage"],
+    "background": { "service_worker": "bg.js" }
+}

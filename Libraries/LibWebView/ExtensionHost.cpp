@@ -24,6 +24,7 @@
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionAlarms.h>
+#include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/ExtensionBackgroundLifetimes.h>
 #include <LibWebView/ExtensionContextMenus.h>
 #include <LibWebView/ExtensionHost.h>
@@ -843,6 +844,30 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         return complete(undefined_result());
     }
 
+    // https://developer.chrome.com/docs/extensions/reference/api/runtime#method-requestUpdateCheck
+    // An update that is found installs as any other, and the extension learns of it with onUpdateAvailable too.
+    if (api == "runtime.requestUpdateCheck"sv) {
+        Application::the().extension_updater().check_for_updates(ExtensionUpdater::Trigger::Extension, extension.id, [complete = move(complete)](ExtensionUpdater::CheckResult check_result, Optional<String> version) mutable {
+            JsonObject details;
+            switch (check_result) {
+            case ExtensionUpdater::CheckResult::UpdateAvailable:
+                details.set("status"sv, "update_available"sv);
+                break;
+            case ExtensionUpdater::CheckResult::Throttled:
+                details.set("status"sv, "throttled"sv);
+                break;
+            case ExtensionUpdater::CheckResult::NoUpdate:
+            case ExtensionUpdater::CheckResult::Failed:
+                details.set("status"sv, "no_update"sv);
+                break;
+            }
+            if (version.has_value())
+                details.set("version"sv, *version);
+            complete(result(details));
+        });
+        return;
+    }
+
     // https://developer.chrome.com/docs/extensions/reference/api/management#method-getSelf
     // An extension may learn of itself without the "management" permission. Of others, only with it, which Ladybird
     // doesn't give yet.
@@ -1208,9 +1233,12 @@ void ExtensionHost::stop_background_page(String const& extension_id)
     }
 
     // NB: This may run while the view's own messages are handled, so the view goes once they have been.
+    // An update that waited for the extension to go idle is installed now.
     Core::deferred_invoke([extension_id] {
-        if (Application::the().extension_host().is_background_page_stopped(extension_id))
-            Application::the().stop_extension_background_page(extension_id);
+        if (!Application::the().extension_host().is_background_page_stopped(extension_id))
+            return;
+        Application::the().stop_extension_background_page(extension_id);
+        Application::the().extension_updater().extension_became_idle(extension_id);
     });
 }
 

@@ -70,6 +70,8 @@ Goal: load unpacked Chrome extensions with `--load-extension=<dir>`, starting wi
 - `Libraries/LibWeb/Extensions/ExtensionContext.{h,cpp}`: the `chrome.*` JavaScript surface given to each context and
   the `nativeCall` bridge that sends API calls to the browser process over IPC.
 - `Libraries/LibWebView/Extensions.{h,cpp}`: loading, IDs, and access to extension files.
+- `Libraries/LibWebView/ExtensionUpdater.{h,cpp}`: Web Store downloads and update checks (see "Chrome Web Store
+  installs and updates").
 - `Libraries/LibWebView/ExtensionPackage.{h,cpp}`: reads `.crx` files and zip archives and unpacks them. Uses
   `LibCompress/Deflate.{h,cpp}` (raw deflate, CRC-32) and `LibCrypto/PK/PublicKey.{h,cpp}` (signature checks).
 - `Libraries/LibWebView/ExtensionHost.{h,cpp}` (about 1,400 lines): carries out every API call in the browser
@@ -133,6 +135,44 @@ needs a way to start the page (bug 1932263 lost notification clicks), which here
 
 Not done: `runtime.getBackgroundPage()` (not implemented at all), keeping a page with an attached inspector running,
 and WebSocket traffic keeping it (Chromium 116); a page that needs those can be kept running with a timeout of 0.
+
+#### Real extensions with idle backgrounds (headless, 2026-12-01)
+
+- **Bitwarden 2026.11** (against Vaultwarden 1.37.5): at the default 30 s its background never goes idle. While it
+  runs it calls `permissions.contains(nativeMessaging)` every 10 s (its desktop-app reconnect loop), and an API call
+  counts as activity here as in Chrome; it also keeps a notifications WebSocket. With 30 s: login (even after 90 s on
+  the password screen), unlock, vault list, context-menu autofill, ⌘⇧L autofill, passkey save and passkey sign-in
+  (signature checked by the page) all work.
+- With an artificial 3 s timeout Bitwarden breaks in ways Chrome would share if its worker stopped: the popup's
+  `session` storage port is opened once and never reopened (popup stuck on "Loading vault" until reopened); a
+  background restarted mid-login wipes `activeAccountId` while racing the popup's writes; content scripts treat a
+  closed port as the extension going away and tear down (Bitwarden re-injects them on start), so a context-menu click
+  or passkey request that itself wakes the background is lost. Not Ladybird bugs; don't test Bitwarden below ~15 s.
+- **Vimium 2.4.2** with a 3 s timeout: `j`/`G`/`gg`, `f` link hints (6/6 runs, also with a stop while hints are
+  shown) and the Vomnibar (`o`, suggestions from the background) all work after the background has stopped.
+
+### Chrome Web Store installs and updates
+
+- about:extensions → **Add from Web Store…** takes a `chromewebstore.google.com` link (or a bare ID), downloads the
+  `.crx` from Google's update server (`clients2.google.com/service/update2/crx?response=redirect…`), checks that it is
+  signed with the extension's own key, and installs it like Install from File…. Tried against the real store with
+  Vimium 2.4.2 and Bitwarden 2026.11.0 (33 MB).
+- `Libraries/LibWebView/ExtensionUpdater.{h,cpp}` checks every `.crx`-installed extension with an `update_url`, in
+  Chromium's update2 protocol (XML `gupdate` answers): 2 minutes after start if 5 hours have passed since the last
+  check (kept in `<profile data>/Extensions/update-check.json`), then every 5 hours, only while background networking
+  is allowed in settings. **Check for Updates** checks at once. `runtime.requestUpdateCheck` works too.
+- An update must be signed with the installed extension's key and be newer. If it asks for permissions Chromium warns
+  of, or host access (including content-script matches) not held, it waits on about:extensions for **Update and
+  Allow** (Chromium disables the extension instead; here the old version keeps running). Otherwise it installs at once
+  if the extension is turned off, has no background page, or its background page stopped while idle; else it waits in
+  `<profile data>/Extensions/Updates/<id>.crx`, `runtime.onUpdateAvailable` fires, and it installs when the background
+  stops while idle, when the extension reloads (`runtime.reload` or Reload), or when Ladybird next starts. Bitwarden's
+  background never goes idle, so its updates install on Reload or restart.
+- `--extension-web-store-url=<url>` (also a WebDriver option) points Web Store downloads and updates at another
+  server; `Tests/LibWebView/test-webdriver-extension-updates.py` uses a stand-in store with `.crx` files it signs
+  (`Extensions/tools/make_crx.py`). `TestExtensions.cpp` covers links, the update manifest, versions and permissions.
+- Not done: Chromium's batching of several extensions into one request, its update throttling for
+  `requestUpdateCheck`, differential (`puff`) updates, and updates of extensions installed from a `.zip`.
 
 ### What works
 
@@ -204,9 +244,10 @@ All fixed. `TODO.md` is the live checklist.
   `action.openPopup` opens the popup in the active tab and resolves before it has opened. The buttons are not shown
   in the sidebar layouts' collapsed rail.
 - Packed extensions install with Install from File…, but only CRX3 files (CRX2 is refused, as in current Chromium)
-  and zip archives without ZIP64, encryption or compression other than deflate. Packed extensions are never updated;
-  installing a newer file replaces the old one. There is no store, so Chromium's requirement of a Web Store
+  and zip archives without ZIP64, encryption or compression other than deflate. Chromium's requirement of a Web Store
   signature does not apply: any validly self-signed `.crx` installs.
+- Updates come only to `.crx` extensions whose manifest has an `update_url` (Web Store ones have it). A `.zip`
+  install, or a folder, is never updated; installing a newer file replaces the old one.
 - Only one window exists as far as extensions are concerned (window id 1).
 
 ### Housekeeping
@@ -338,10 +379,13 @@ extension's privileges. The three high-severity items below are fixed, and the f
     Chrome's unencrypted extension storage. The Hub opens its own connection to the history database, which adds
     another process that reads browsing history.
 
-11. **No store or update channel.** Extensions load from the command line, from a folder (Load Unpacked…) or from
-    a file (Install from File…). A `.crx` file's signature is checked, which proves only that it was not changed
-    after whoever holds its key signed it, and that its ID is theirs; it says nothing about whether to trust them.
-    A user can be talked into installing a malicious extension, as in Chromium's developer mode.
+11. **Installing and updating.** Extensions load from the command line, from a folder (Load Unpacked…), from a file
+    (Install from File…) or from the Chrome Web Store (Add from Web Store…). A `.crx` file's signature is checked,
+    which proves only that it was not changed after whoever holds its key signed it, and that its ID is theirs; it
+    says nothing about whether to trust them. A user can be talked into installing a malicious extension, as in
+    Chromium's developer mode. Updates are fetched over HTTPS from the manifest's `update_url` (a self-hosted one may
+    be plain HTTP, as in Chromium) and must carry the same key; Google's own Web Store signature is not checked, so
+    trust in a Web Store download rests on TLS to Google. Updates that ask for more wait for the user.
 
 12. **Stopping idle background pages.** A background page may tell the browser process which events start it again
     (`_background.setListening`). Only its own background view is listened to, and the most it can do is be started

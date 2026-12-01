@@ -55,7 +55,10 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
 - [x] Enable, disable, reload and remove extensions from `about:extensions`.
 - [x] Install an unpacked folder from the browser (Load Unpacked… on `about:extensions`).
 - [x] Install packed `.crx` / `.zip` files from the browser (Install from File… on `about:extensions`). CRX3 only;
-      signatures are checked, but there is no store or update channel.
+      signatures are checked.
+- [x] Install from the Chrome Web Store by link or ID (Add from Web Store… on `about:extensions`), and keep `.crx`
+      extensions with an `update_url` up to date: every 5 hours, Check for Updates, `runtime.requestUpdateCheck`,
+      `runtime.onUpdateAvailable`; updates that ask for more permissions wait for Update and Allow.
 - [x] A context menu on toolbar buttons: Options, Turn Off, Remove from Ladybird… (with a confirmation), Manage
       Extensions. Open about:extensions pages update when an extension changes elsewhere.
 - [x] An extensions menu (puzzle-piece button) listing every extension with a toolbar button, with pinning, as in
@@ -77,8 +80,13 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
 - [ ] Try Bitwarden in the Qt UI with real input: popup, inline autofill menu, context menu items, ⌘⇧L.
 - [x] Manifest V3 backgrounds (and MV2 event pages) stop after 30 s idle and start again for the events they listen
       for (`--extension-background-idle-timeout`). See `EXTENSIONS_STATUS.md`.
-- [ ] Try Bitwarden and Vimium with their backgrounds stopping while idle (unlocked vault after a stop, autofill and
-      the popup waking the background, Vimium's ports reconnecting).
+- [x] Timing tests for idle backgrounds in `test-webdriver-extensions.py`: the stop comes about 2 s after the last
+      activity with a 2 s timeout (measured 2.01–2.06 s), events and API calls reset it, `runtime.onSuspend` is capped
+      at 5 s (7.02–7.05 s), an event cancels a stop, MV2 persistent pages keep running, a timeout of 0 stops nothing.
+- [x] Tried Bitwarden 2026.11 and Vimium 2.4.2 headless with idle backgrounds (2026-12-01, see `EXTENSIONS_STATUS.md`
+      "Real extensions with idle backgrounds"). At the default 30 s, Bitwarden's background never goes idle (it calls
+      `permissions.contains` every 10 s, as in Chrome) and everything works. Vimium works after every stop.
+- [ ] WebSocket traffic keeping a background running (Chromium 116). Bitwarden doesn't need it, others might.
 - [x] Bitwarden passkeys: it saves a passkey and signs in with it (headless, against a local Vaultwarden). LibWeb now
       has `PublicKeyCredential` and the `Authenticator*Response` interfaces, which Bitwarden's results are built on;
       Ladybird itself still has no authenticator, so they exist only while an extension is loaded (`[OnlyWithExtensions]`),

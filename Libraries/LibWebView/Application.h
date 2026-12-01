@@ -131,6 +131,11 @@ public:
     void forget_extension_folder(StringView directory);
     // Installs a packed extension, a .crx or .zip file, by unpacking it into the profile and loading it from there.
     ErrorOr<void> install_extension_package(StringView path);
+    // Installs a downloaded update of a packed extension, which stays turned on or off as it was.
+    ErrorOr<void> install_extension_update(StringView id, StringView crx_path);
+    // An installed extension, whether turned on or off.
+    LoadedExtension const* installed_extension_with_id(StringView id) const;
+    ExtensionUpdater& extension_updater() { return *m_extension_updater; }
     // Asks the user for the folder of an unpacked extension to install, or for a packed one's file. Rejected if they
     // cancel, or without a UI.
     virtual NonnullRefPtr<Core::Promise<ByteString>> ask_user_for_extension_path(bool package) const;
@@ -756,6 +761,8 @@ private:
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     OwnPtr<UpdateChecker> m_update_checker;
 #endif
+    OwnPtr<ExtensionUpdater> m_extension_updater;
+    Optional<URL::URL> m_extension_web_store_url;
     struct PendingContentBlockerListUpdate {
         String identifier;
         String name;

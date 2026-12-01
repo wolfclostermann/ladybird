@@ -201,6 +201,32 @@
                 overflow-wrap: anywhere;
             }
 
+            #install-progress,
+            #update-status {
+                padding: 12px 20px;
+                overflow-wrap: anywhere;
+            }
+
+            .extension-update {
+                grid-column: 2 / span 2;
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .extension-update ul {
+                margin: 0;
+                padding-left: 20px;
+                width: 100%;
+            }
+
+            #web-store-link {
+                width: 100%;
+                box-sizing: border-box;
+                margin-top: 8px;
+            }
+
             .load-error-title {
                 color: var(--error);
                 font-weight: 600;
@@ -374,6 +400,8 @@
             <h1 id="page-title">Extensions</h1>
             <div class="header-actions" id="list-actions">
                 <button id="show-shortcuts" class="secondary-button">Keyboard Shortcuts</button>
+                <button id="check-updates" class="secondary-button">Check for Updates</button>
+                <button id="install-web-store" class="secondary-button">Add from Web Store…</button>
                 <button id="install-package" class="secondary-button">Install from File…</button>
                 <button id="load-unpacked" class="primary-button">Load Unpacked…</button>
             </div>
@@ -395,17 +423,34 @@
 
         <div id="list-view">
             <div id="install-failure" class="card hidden"></div>
+            <div id="install-progress" class="card hidden"></div>
+            <div id="update-status" class="card hidden"></div>
 
             <div id="errors-card" class="card hidden"></div>
 
             <div class="card">
                 <div id="extensions"></div>
                 <div id="empty" class="hidden">
-                    No extensions are installed. Choose Load Unpacked… to install an extension from its folder, or
-                    Install from File… to install a packed extension (a .crx or .zip file).
+                    No extensions are installed. Choose Add from Web Store… to install one from the Chrome Web Store,
+                    Install from File… to install a packed extension (a .crx or .zip file), or Load Unpacked… to install
+                    an extension from its folder.
                 </div>
             </div>
         </div>
+
+        <dialog id="web-store-dialog" closedby="any" aria-labelledby="web-store-dialog-title">
+            <form method="dialog">
+                <h2 id="web-store-dialog-title" class="dialog-title">Add from the Chrome Web Store</h2>
+                <p class="dialog-message">
+                    Paste the link of the extension's page on chromewebstore.google.com, or its ID.
+                    <input id="web-store-link" type="text" placeholder="https://chromewebstore.google.com/detail/…" autocomplete="off" spellcheck="false" />
+                </p>
+                <div class="dialog-footer">
+                    <button type="button" id="web-store-cancel" class="secondary-button">Cancel</button>
+                    <button value="install" class="primary-button">Install</button>
+                </div>
+            </form>
+        </dialog>
 
         <dialog id="remove-dialog" closedby="any" aria-labelledby="remove-dialog-title">
             <form method="dialog">
@@ -431,6 +476,10 @@
             const errorsCard = document.querySelector("#errors-card");
             const removeDialog = document.querySelector("#remove-dialog");
             const installFailure = document.querySelector("#install-failure");
+            const installProgress = document.querySelector("#install-progress");
+            const updateStatus = document.querySelector("#update-status");
+            const webStoreDialog = document.querySelector("#web-store-dialog");
+            const webStoreLink = document.querySelector("#web-store-link");
 
             const shortcutsElement = document.querySelector("#shortcuts");
             const shortcutsEmpty = document.querySelector("#shortcuts-empty");
@@ -453,6 +502,25 @@
             document.querySelector("#load-unpacked").addEventListener("click", () => {
                 installFailure.classList.add("hidden");
                 sendAction("loadUnpacked");
+            });
+
+            document.querySelector("#install-web-store").addEventListener("click", () => {
+                webStoreLink.value = "";
+                webStoreDialog.returnValue = "";
+                webStoreDialog.showModal();
+                webStoreLink.focus();
+            });
+
+            // NB: Install is the form's only submit button, so that Return in the field installs too. The click or key
+            //     press is what lets the browser install the extension.
+            webStoreDialog.querySelector("form").addEventListener("submit", () => {
+                installFailure.classList.add("hidden");
+                sendAction("installFromWebStore", webStoreLink.value);
+            });
+            document.querySelector("#web-store-cancel").addEventListener("click", () => webStoreDialog.close());
+
+            document.querySelector("#check-updates").addEventListener("click", () => {
+                sendAction("checkForUpdates");
             });
 
             document.querySelector("#install-package").addEventListener("click", () => {
@@ -603,10 +671,44 @@
                     actions,
                     element("div", "extension-description", extension.description)
                 );
+                if (extension.update) row.append(renderUpdate(extension));
                 if (failure && failure.id === extension.id)
                     row.append(element("div", "extension-failure", failure.error));
                 row.append(renderDetails(extension));
                 return row;
+            }
+
+            // An update that waits until the extension is idle, or until the user agrees to what it asks for.
+            function renderUpdate(extension) {
+                const { version, waitsUntilIdle, addedPermissions } = extension.update;
+                const notice = element("div", "extension-update");
+                if (waitsUntilIdle) {
+                    notice.append(
+                        element(
+                            "span",
+                            null,
+                            `Version ${version} is installed once the extension is idle, when it reloads, or when Ladybird restarts.`
+                        )
+                    );
+                    return notice;
+                }
+                notice.append(element("span", null, `Version ${version} asks for more permissions. It could also:`));
+                const list = element("ul");
+                for (const description of addedPermissions) list.append(element("li", null, description));
+                const approve = element("button", "secondary-button", "Update and Allow");
+                approve.addEventListener("click", () => sendAction("approveExtensionUpdate", extension.id));
+                notice.append(list, approve);
+                return notice;
+            }
+
+            function renderUpdateStatus(updateCheck) {
+                const checkButton = document.querySelector("#check-updates");
+                checkButton.disabled = updateCheck.checking;
+                let text = "";
+                if (updateCheck.checking) text = "Checking for updates…";
+                else if (updateCheck.summary) text = updateCheck.summary;
+                updateStatus.textContent = text;
+                updateStatus.classList.toggle("hidden", text === "");
             }
 
             // The keys a shortcut may use, by KeyboardEvent.code, with the names the browser gives them.
@@ -721,7 +823,17 @@
             }
 
             document.addEventListener("WebUIMessage", event => {
+                if (event.detail.name === "installStarted") {
+                    installProgress.textContent = `Downloading ${event.detail.data.directory}…`;
+                    installProgress.classList.remove("hidden");
+                    return;
+                }
+                if (event.detail.name === "installFinished") {
+                    installProgress.classList.add("hidden");
+                    return;
+                }
                 if (event.detail.name === "installFailed") {
+                    installProgress.classList.add("hidden");
                     const { directory, error } = event.detail.data;
                     installFailure.replaceChildren(
                         element("div", "load-error-title", "Could not install"),
@@ -741,7 +853,8 @@
                 }
                 if (event.detail.name !== "loadExtensions") return;
 
-                const { extensions, errors } = event.detail.data;
+                const { extensions, errors, updateCheck } = event.detail.data;
+                if (updateCheck) renderUpdateStatus(updateCheck);
                 const sorted = extensions.toSorted((a, b) => a.name.localeCompare(b.name));
 
                 // Drawing the list again keeps open the details that were.

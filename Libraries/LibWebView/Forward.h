@@ -68,6 +68,7 @@ class StorageJar;
 class TabDiscarder;
 class SystemProbeClient;
 class TraversableSessionHistory;
+class ExtensionUpdater;
 class UpdateChecker;
 class VideoDecoderServerControlClient;
 class ViewImplementation;

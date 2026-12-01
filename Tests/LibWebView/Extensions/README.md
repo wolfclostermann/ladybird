@@ -1,7 +1,7 @@
 # Extension test fixtures
 
 Extensions, pages and scripts used to try out WebExtensions support by hand and through WebDriver.
-`TestExtensions.cpp` and `Tests/LibWebView/test-webdriver-extensions.py` hold the automated tests; the rest is for
+`TestExtensions.cpp`, `Tests/LibWebView/test-webdriver-extensions.py` and `test-webdriver-extension-updates.py` hold the automated tests; the rest is for
 trying things by hand. The fixtures were made while building each feature and are kept so that the checks can be
 repeated.
 
@@ -59,8 +59,13 @@ repeated.
     and opens and closes a popup window with `windows.create`.
   - `idle-ext`: how a Manifest V3 background stops while idle and starts again. Its background logs each start and
     what it was told (`runtime.onSuspend`, `onInstalled`, alarms) to local storage, counts its starts in session
-    storage, and answers messages and ports with that count. `test-webdriver-extensions.py` runs it with
-    `--extension-background-idle-timeout=1`.
+    storage, and answers messages and ports with that count. Messages set how long its `runtime.onSuspend` listener
+    holds it (`{suspendHold: ms or "never"}`) and make it call an API every half second for a while (`{pollApi: ms}`).
+    `test-webdriver-extensions.py` runs it with idle timeouts of 1, 2 and 0 seconds.
+  - `upd-ext`: an extension with the Web Store's `update_url`, which `test-webdriver-extension-updates.py` packs at
+    several versions and serves from a stand-in store; it records `runtime.onInstalled` and `onUpdateAvailable`.
+  - `persistent-ext`, `event-page-ext`: a Manifest V2 background page, which keeps running, and an event page
+    (`"persistent": false`), which stops while idle.
   - `key-ext`, `log-ext`, `diag-ext`: synthetic key events, content script `console.log`, general diagnostics.
   - `broken-ext` (invalid JSON), `bad-ext` (unsupported manifest version), `nothing-ext` (a manifest and nothing
     else): load failures and the about:extensions layout.
@@ -80,6 +85,7 @@ repeated.
     real extension headlessly and reports the browser's log, scripts' results and screenshots, to find the APIs it
     trips over.
   - `optional_permissions.py <work dir>`: checks `chrome.permissions` headlessly and prints PASS/FAIL per check.
+  - `make_crx.py <folder> <key.pem> <out.crx>`: packs and signs a CRX3 file with `openssl`, printing the ID.
   - `fetch-vimium.sh [dir]`: clones Vimium at the commit that was tested (2.4.2).
   - `csp-server.py <root> <port>`: a static server that sends a strict CSP for `/csp-site/`.
   - `click.swift` (`swift tools/click.swift x y [right]`) and `press.applescript` (`osascript tools/press.applescript
@@ -94,7 +100,10 @@ repeated.
   a broken folder, folders installed with Load Unpacked… (and forgetting a missing one), an extension staying off after
   a restart, keyboard commands and changing their shortcuts on `about:extensions#shortcuts`, and the checks
   `chrome.notifications` makes, the MV3 APIs `mv3-ext` uses, and `idle-ext`'s background stopping while idle and
-  starting again for a message, a port and an alarm.
+  starting again for a message, a port and an alarm. With a timeout of 2 seconds it also times the stop (about 2 s
+  after the last activity, never sooner), checks that events and API calls start the idle time again, that
+  `runtime.onSuspend` holds it for 5 s at most and that an event meanwhile cancels the stop, and that a Manifest V2
+  background page keeps running while an event page stops; with 0, that nothing stops.
 - `TestLibWebView` has `TestExtensionContextMenus`, for which items a context menu shows and what a click does, and
   `TestExtensionBackgroundLifetimes`, for the idle timer and the events that start a background again.
 - The `tools/drive*.py` scripts are covered by it now, apart from what needs a UI: Options opening a tab, and Load

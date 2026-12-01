@@ -9,6 +9,7 @@
 #include <AK/JsonObject.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/ExtensionHost.h>
+#include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
@@ -65,6 +66,15 @@ void ExtensionsUI::register_interfaces()
     });
     register_interface("installPackage"sv, [this](auto const&) {
         install_extension(true);
+    });
+    register_interface("installFromWebStore"sv, [this](auto const& data) {
+        install_from_web_store(data);
+    });
+    register_interface("checkForUpdates"sv, [](auto const&) {
+        Application::the().extension_updater().check_for_updates(ExtensionUpdater::Trigger::User);
+    });
+    register_interface("approveExtensionUpdate"sv, [this](auto const& data) {
+        approve_extension_update(data);
     });
     register_interface("forgetExtensionFolder"sv, [this](auto const& data) {
         forget_extension_folder(data);
@@ -202,6 +212,20 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         serialized.set("backgroundInactive"sv, is_inactive);
     }
 
+    // An update that waits for the extension to go idle, or for the user to agree to what it asks for.
+    if (auto pending = Application::the().extension_updater().pending_update(extension.id); pending.has_value()) {
+        JsonObject update;
+        update.set("version"sv, pending->version);
+        update.set("waitsUntilIdle"sv, pending->waits_until_idle);
+        JsonArray added;
+        for (auto const& permission : pending->added_permissions.permissions)
+            added.must_append(describe_extension_permission(permission));
+        for (auto const& origin : pending->added_permissions.origins)
+            added.must_append(describe_extension_origin(origin));
+        update.set("addedPermissions"sv, move(added));
+        serialized.set("update"sv, move(update));
+    }
+
     serialized.set("hasOptionsPage"sv, options_page_path(extension).has_value());
     serialized.set("commands"sv, serialize_commands(extension, assigned));
     return serialized;
@@ -230,6 +254,14 @@ void ExtensionsUI::load_extensions()
     JsonObject message;
     message.set("extensions"sv, move(extensions));
     message.set("errors"sv, move(errors));
+
+    auto const& updater = Application::the().extension_updater();
+    JsonObject update_check;
+    update_check.set("checking"sv, updater.is_checking());
+    update_check.set("summary"sv, updater.last_check_summary());
+    if (auto last_check = updater.last_check(); last_check.has_value())
+        update_check.set("lastCheck"sv, last_check->milliseconds_since_epoch());
+    message.set("updateCheck"sv, move(update_check));
     async_send_message("loadExtensions"sv, move(message));
 }
 
@@ -313,6 +345,52 @@ void ExtensionsUI::install_extension(bool package)
         }
         self->load_extensions();
     });
+}
+
+void ExtensionsUI::install_from_web_store(JsonValue const& data)
+{
+    if (!data.is_string() || !has_client())
+        return;
+
+    // Only a click on the page installs an extension.
+    auto* page = client().page(page_id());
+    if (!page || !page->consume_transient_user_activation())
+        return;
+
+    auto link = data.as_string();
+    auto report = [weak_this = make_weak_ptr<ExtensionsUI>(), link](StringView name, Optional<String> error) {
+        auto self = weak_this.strong_ref();
+        if (!self)
+            return;
+        JsonObject message;
+        message.set("directory"sv, link);
+        if (error.has_value())
+            message.set("error"sv, *error);
+        self->async_send_message(name, move(message));
+        self->load_extensions();
+    };
+
+    auto id = extension_id_from_web_store_link(link);
+    if (!id.has_value()) {
+        report("installFailed"sv, "That is not a Chrome Web Store link or extension ID"_string);
+        return;
+    }
+    report("installStarted"sv, {});
+    Application::the().extension_updater().install_from_web_store(*id, [report = move(report)](ErrorOr<void> result) {
+        if (result.is_error())
+            report("installFailed"sv, MUST(String::formatted("{}", result.error())));
+        else
+            report("installFinished"sv, {});
+    });
+}
+
+void ExtensionsUI::approve_extension_update(JsonValue const& data)
+{
+    if (!data.is_string())
+        return;
+    if (auto result = Application::the().extension_updater().approve_update(data.as_string()); result.is_error())
+        report_failure("update"sv, data.as_string(), result.error());
+    load_extensions();
 }
 
 void ExtensionsUI::forget_extension_folder(JsonValue const& data)
