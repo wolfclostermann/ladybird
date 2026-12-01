@@ -44,10 +44,21 @@ document.getElementById("go").addEventListener("click", () => {
 });
 </script>"""
 
+# Frames whose first document, about:blank, Frames's content script calls from: one the content script creates at
+# document_start, one the parser inserts, one a page script creates, and a srcdoc frame, whose about:srcdoc calls too.
+FRAMES_PAGE = b"""<!doctype html><title>frames</title>
+<iframe name="parser" src="about:blank"></iframe>
+<iframe name="srcdoc" srcdoc="<p>srcdoc"></iframe>
+<script>
+const frame = document.createElement("iframe");
+frame.name = "script";
+document.body.append(frame);
+</script>"""
+
 
 class WebPageHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = CTRL_CLICKS_PAGE if self.path == "/ctrl-clicks" else WEB_PAGE
+        body = {"/ctrl-clicks": CTRL_CLICKS_PAGE, "/frames": FRAMES_PAGE}.get(self.path, WEB_PAGE)
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -1282,6 +1293,37 @@ def check_document_claims(session, web_page, log, trust_id):
     print("PASS: extension calls name their document, and the browser logs a claim of another")
 
 
+# A content script runs in a frame's first document before the frame has loaded anything, and may call the extension at
+# once, as Vimium's do. The renderer tells the browser of the frame before that, so the browser knows the frame each call
+# comes from and the document it shows.
+def check_calls_from_new_frames(session, web_page, log):
+    session.go(web_page + "frames")
+    expected_urls = {"content-script": "about:blank", "parser": "about:blank", "script": "about:blank", "srcdoc": "about:srcdoc"}
+    rows = session.wait_for(
+        """return [...document.querySelectorAll('iframe')].map(frame => {
+            const root = frame.contentDocument?.documentElement;
+            return [frame.name, root?.getAttribute('data-frames-at-once'), root?.getAttribute('data-frames-microtask')];
+        })""",
+        lambda rows: len(rows) == len(expected_urls) and all(row[1] and row[2] for row in rows),
+        "Frames's answers in every frame",
+    )
+    frame_ids = set()
+    for name, *results in rows:
+        for result in map(json.loads, results):
+            assert "error" not in result, f"A call from frame {name} failed: {result}"
+            assert result["url"] == expected_urls[name], f"Frame {name} showed {result['url']}"
+            answer = result["answer"]
+            assert answer["url"] == expected_urls[name], f"The browser took a call from frame {name} to come from {answer}"
+            assert answer["frameId"], f"The browser took a call from frame {name} to come from the top frame: {answer}"
+            frame_ids.add((name, answer["frameId"]))
+    assert len({frame_id for _, frame_id in frame_ids}) == len(expected_urls), f"Frames share an ID: {frame_ids}"
+
+    # No call came from a frame that the browser didn't know of.
+    text = Path(log).read_text(errors="replace")
+    assert "shows no document the page hosts" not in text, "A call came from a frame the browser didn't know of"
+    print("PASS: calls from the first document of a new frame come from a frame the browser knows")
+
+
 # A click gives the page one press, which opens one link in a new tab however many clicks its script dispatches. That
 # holds for WebDriver's clicks as it does for the user's.
 def check_synthetic_ctrl_clicks(session, web_page):
@@ -1353,6 +1395,7 @@ def main():
                 "persistent-ext",
                 "event-page-ext",
                 "trust-ext",
+                "frames-ext",
                 "war-ext",
                 "optional-ext",
             ):
@@ -1400,6 +1443,10 @@ def main():
                 check_document_claims(session, web_page, log, trust_id)
                 check_ipc_harness(session, web_page, other_site_page, log, trust_id)
                 check_same_document_urls(session, web_page, other_site_page, log, trust_id)
+
+            log = work / "frames.log"
+            with browser(webdriver_binary, work, ("frames-ext",), log=log) as session:
+                check_calls_from_new_frames(session, web_page, log)
 
             check_permissions_request_needs_ui_gesture(webdriver_binary, work)
 

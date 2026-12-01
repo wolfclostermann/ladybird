@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Frames",
+  "version": "1.0",
+  "description": "Calls the extension from the first document of every frame as soon as it can, as Vimium does.",
+  "background": { "service_worker": "bg.js" },
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/*"],
+    "js": ["cs.js"],
+    "run_at": "document_start",
+    "all_frames": true,
+    "match_about_blank": true
+  }]
+}
