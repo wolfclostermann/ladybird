@@ -9,6 +9,7 @@
 # update protocol with .crx files that the test signs, of the extensions/upd-ext folder at several versions.
 
 import argparse
+import base64
 import http.server
 import json
 import runpy
@@ -204,6 +205,101 @@ def check_updates_while_idle(session, store, owner_key, extension_id, work):
     print("PASS: Check for Updates says when every extension is up to date")
 
 
+def check_downgrades_and_reinstalls(session, store, owner_key, extension_id, work):
+    # The store, or a file it served before, can't take an extension back to an older version, which keeps what it stored.
+    installed_by(session, extension_id, {"reason": "update", "previousVersion": "2.0"})
+    stored = storage_of(session, extension_id)
+    store.extensions[extension_id] = ("2.0", pack_version(work, "2.0", owner_key))
+    install_from_store(session, extension_id)
+    install_failure(session, "newer version of the extension is installed")
+    wait_for_version(session, extension_id, "3.0")
+    assert storage_of(session, extension_id) == stored, (storage_of(session, extension_id), stored)
+    print("PASS: installing an older version from the store is refused, and the newer one keeps what it stored")
+
+    # Installing the same version again replaces its files, but leaves it off, as the user turned it.
+    tests["set_enabled"](session, extension_id, False)
+    store.extensions[extension_id] = ("3.0", pack_version(work, "3.0", owner_key, ("storage", "history")))
+    install_from_store(session, extension_id)
+    session.go("about:extensions")
+    time.sleep(1)
+    assert session.run(f"return document.querySelector(`.extension[data-id='{extension_id}']`).classList.contains('disabled')") is True
+    assert session.run("return document.querySelector('#install-failure').classList.contains('hidden')") is True
+    tests["set_enabled"](session, extension_id, True)
+    print("PASS: installing an extension that is off again leaves it off")
+
+
+# A folder of upd-ext whose manifest claims the ID of a key, as --load-extension lets a developer's own do.
+def keyed_folder(work, name, key):
+    folder = work / name
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(EXTENSIONS / "upd-ext", folder)
+    manifest = json.loads((folder / "manifest.json").read_text())
+    manifest["name"] = "Impostor"
+    manifest["key"] = base64.b64encode(make_crx["public_key_der"](str(key))).decode()
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    return folder
+
+
+def packed_folder(work, extension_id):
+    return work / "profile" / "data" / "Extensions" / "Packed" / extension_id
+
+
+def check_impostors(webdriver_binary, store, owner_key, other_key, extension_id):
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        store_url = f"--extension-web-store-url={store.update_url}"
+        store.extensions[extension_id] = ("1.0", pack_version(work, "1.0", owner_key))
+        keyed_folder(work, "impostor", owner_key)
+
+        # A folder holding an ID can't be replaced by the Web Store's extension of that ID, nor the other way around.
+        with browser(webdriver_binary, work, ("impostor",), store_url) as session:
+            install_from_store(session, extension_id)
+            install_failure(session, "already installed from elsewhere")
+            assert not packed_folder(work, extension_id).exists()
+            assert "Impostor" in row_text(session, extension_id)
+            print("PASS: the Web Store's extension does not replace a folder that holds its ID")
+
+            # Nor may a folder that --load-extension names change the ID it holds, when it is loaded again.
+            keyed_folder(work, "impostor", other_key)
+            tests["click_row_button"](session, extension_id, "Reload")
+            failure = session.wait_for(
+                f"return document.querySelector(`.extension[data-id='{extension_id}'] .extension-failure`)?.textContent ?? null",
+                lambda value: value is not None,
+                "the reload to fail",
+            )
+            assert "ID changed" in failure, failure
+            session.go(f"chrome-extension://{extension_id}/page.html")
+            session.run("chrome.runtime.reload()")
+            time.sleep(1)
+            session.go("about:extensions")
+            assert "Impostor" in row_text(session, extension_id)
+            assert make_crx["extension_id"](make_crx["public_key_der"](str(other_key))) not in session.run(
+                "return [...document.querySelectorAll('.extension')].map(row => row.dataset.id).join()"
+            )
+            tests["set_enabled"](session, extension_id, False)
+            session.run(f"document.querySelector(`.extension[data-id='{extension_id}'] input[switch]`).click()")
+            time.sleep(1)
+            assert session.run(f"return document.querySelector(`.extension[data-id='{extension_id}']`).classList.contains('disabled')") is True
+            print("PASS: Reload, runtime.reload() and turning on refuse a folder whose ID changed")
+
+        with browser(webdriver_binary, work, (), store_url) as session:
+            install_from_store(session, extension_id)
+            wait_for_version(session, extension_id, "1.0")
+
+        keyed_folder(work, "impostor", owner_key)
+        with browser(webdriver_binary, work, ("impostor",), store_url) as session:
+            session.go("about:extensions")
+            errors = session.wait_for(
+                "return [...document.querySelectorAll('.load-error')].map(row => row.textContent).join()",
+                lambda text: "already installed" in text,
+                "the impostor's load error",
+            )
+            assert str((work / "impostor").resolve()) in errors or "impostor" in errors, errors
+            assert "Impostor" not in row_text(session, extension_id)
+            assert "1.0" in row_text(session, extension_id)
+            print("PASS: a folder --load-extension names does not take the ID of an installed extension")
+
+
 def check_updates_while_running(session, store, owner_key, extension_id, work):
     # The background page never stops here, so an update waits and the extension is told of it.
     store.extensions[extension_id] = ("4.0", pack_version(work, "4.0", owner_key, ("storage", "history")))
@@ -268,9 +364,12 @@ def main():
             extension_id = make_crx["extension_id"](make_crx["public_key_der"](str(owner_key)))
 
             store_url = f"--extension-web-store-url={store.update_url}"
+            check_impostors(webdriver_binary, store, owner_key, other_key, extension_id)
+
             with browser(webdriver_binary, work, (), store_url, "--extension-background-idle-timeout=1") as session:
                 check_installing(session, store, owner_key, other_key, extension_id, work)
                 check_updates_while_idle(session, store, owner_key, extension_id, work)
+                check_downgrades_and_reinstalls(session, store, owner_key, extension_id, work)
 
             with browser(webdriver_binary, work, (), store_url, "--extension-background-idle-timeout=0") as session:
                 check_updates_while_running(session, store, owner_key, extension_id, work)

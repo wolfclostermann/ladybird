@@ -52,6 +52,7 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/DownloadStore.h>
 #include <LibWebView/ExtensionHost.h>
+#include <LibWebView/ExtensionInstaller.h>
 #include <LibWebView/ExtensionRecords.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/ExternalURLHandler.h>
@@ -131,8 +132,9 @@ public:
     ErrorOr<void> install_unpacked_extension(StringView directory);
     // Stops loading an extension from a folder that could not be loaded.
     void forget_extension_folder(StringView directory);
-    // Installs a packed extension, a .crx or .zip file, by unpacking it into the profile and loading it from there.
-    ErrorOr<void> install_extension_package(StringView path);
+    // Installs a packed extension, a .crx or .zip file, by unpacking it into the profile and loading it from there. It
+    // comes from a file, as its contents tell, unless it came from the Web Store.
+    ErrorOr<void> install_extension_package(StringView path, Optional<ExtensionLocation> source = {});
     // Installs a downloaded update of a packed extension, which stays turned on or off as it was.
     ErrorOr<void> install_extension_update(StringView id, StringView crx_path);
     // An installed extension, whether turned on or off.
@@ -625,6 +627,15 @@ private:
     ErrorOr<LoadedExtension> load_unrecorded_folder(ByteString const& directory);
     // Records the version an installed extension has now, as it was loaded again from its folder.
     void note_loaded_version(LoadedExtension const&);
+    // Decides, as decide_install() does, whether files may become the extension of their ID, against the extension that
+    // holds it: one that is loaded, or else one that is installed but did not load.
+    ErrorOr<InstallDecision> decide_extension_install(StagedExtension const&, InstallRequest) const;
+    // Loads an installed extension, or one --load-extension named, again from its folder, which must still hold it.
+    ErrorOr<LoadedExtension> load_installed_extension(StringView id, InstallRequest) const;
+    // Adds an extension that was installed afresh, and turns it on.
+    ErrorOr<void> add_installed_extension(LoadedExtension);
+    // Puts an extension loaded again from its folder in place of the one loaded before, which stays on or off.
+    ErrorOr<void> replace_installed_extension(LoadedExtension);
     void save_extensions_state();
     void give_extension_records_the_ids_of_their_folders();
     ByteString content_blocker_list_path(StringView identifier) const;
@@ -783,6 +794,8 @@ private:
     };
     Vector<ByteString> m_explicit_content_blocker_list_paths;
     Vector<ByteString> m_extension_paths;
+    // The extensions whose updates were installed as the browser started, which are loaded as updates.
+    Vector<String> m_extensions_updated_at_startup;
     Vector<LoadedExtension> m_extensions;
     Vector<LoadedExtension> m_disabled_extensions;
     Vector<ExtensionLoadError> m_extension_load_errors;

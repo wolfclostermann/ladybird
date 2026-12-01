@@ -438,7 +438,7 @@ static String new_zip_extension_id()
     return extension_id_for_public_key({ random_bytes, sizeof(random_bytes) });
 }
 
-ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView packages_directory)
+ErrorOr<StagedPackage> stage_extension_package(StringView package_path, StringView packages_directory)
 {
     auto real_package_path = TRY(FileSystem::real_path(package_path));
     auto file = TRY(Core::File::open(real_package_path, Core::File::OpenMode::Read));
@@ -461,32 +461,53 @@ ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView
     }
 
     TRY(Core::Directory::create(ByteString { packages_directory }, Core::Directory::CreateDirectories::Yes));
-    auto destination = LexicalPath::join(packages_directory, folder_name).string();
-    auto staging = LexicalPath::join(packages_directory, ByteString::formatted(".unpacking-{}", folder_name)).string();
-
-    auto remove_staging = [&] {
-        if (FileSystem::exists(staging))
-            (void)FileSystem::remove(staging, FileSystem::RecursionMode::Allowed);
+    auto packages = TRY(FileSystem::real_path(packages_directory));
+    StagedPackage staged {
+        .id = folder_name,
+        .location = crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile,
+        .staging_directory = LexicalPath::join(packages, ByteString::formatted(".unpacking-{}", folder_name)).string(),
+        .destination = LexicalPath::join(packages, folder_name).string(),
+        .package_sha256 = {},
     };
-    remove_staging();
+    staged.package_sha256 = TRY(ByteBuffer::copy(Crypto::Hash::digest(Crypto::Hash::HashKind::SHA256, contents).bytes()));
 
+    discard_staged_package(staged);
     auto unpack = [&]() -> ErrorOr<void> {
-        TRY(Core::System::mkdir(staging, 0755));
-        TRY(extract_zip(archive, staging));
-        TRY(set_key_of_manifest(staging, crx.has_value() ? Optional<ReadonlyBytes> { crx->public_key } : Optional<ReadonlyBytes> {}));
+        TRY(Core::System::mkdir(staged.staging_directory, 0755));
+        TRY(extract_zip(archive, staged.staging_directory));
+        TRY(set_key_of_manifest(staged.staging_directory, crx.has_value() ? Optional<ReadonlyBytes> { crx->public_key } : Optional<ReadonlyBytes> {}));
         // What was unpacked before is replaced only by files that load as an extension.
-        (void)TRY(load_unpacked_extension(staging, crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile, folder_name));
+        (void)TRY(load_unpacked_extension(staged.staging_directory, staged.location, staged.id));
         return {};
     };
     if (auto result = unpack(); result.is_error()) {
-        remove_staging();
+        discard_staged_package(staged);
         return result.release_error();
     }
+    return staged;
+}
 
-    if (FileSystem::exists(destination))
-        TRY(FileSystem::remove(destination, FileSystem::RecursionMode::Allowed));
-    TRY(Core::System::rename(staging, destination));
-    return TRY(FileSystem::real_path(destination));
+ErrorOr<ByteString> commit_staged_package(StagedPackage const& staged)
+{
+    if (FileSystem::exists(staged.destination))
+        TRY(FileSystem::remove(staged.destination, FileSystem::RecursionMode::Allowed));
+    TRY(Core::System::rename(staged.staging_directory, staged.destination));
+    return staged.destination;
+}
+
+void discard_staged_package(StagedPackage const& staged)
+{
+    if (FileSystem::exists(staged.staging_directory))
+        (void)FileSystem::remove(staged.staging_directory, FileSystem::RecursionMode::Allowed);
+}
+
+ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView packages_directory)
+{
+    auto staged = TRY(stage_extension_package(package_path, packages_directory));
+    auto committed = commit_staged_package(staged);
+    if (committed.is_error())
+        discard_staged_package(staged);
+    return committed;
 }
 
 }

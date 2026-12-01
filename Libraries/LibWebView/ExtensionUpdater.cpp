@@ -379,25 +379,29 @@ static ByteString check_state_path()
     return LexicalPath::join(extensions_data_path(), "update-check.json"sv).string();
 }
 
-void ExtensionUpdater::install_waiting_updates(StringView packages_directory, Function<bool(StringView id)> const& is_installed_package)
+Vector<String> ExtensionUpdater::install_waiting_updates(StringView packages_directory, Function<bool(StringView id)> const& is_installed_package)
 {
+    Vector<String> installed;
     auto directory = updates_path();
     if (!FileSystem::is_directory(directory))
-        return;
+        return installed;
 
     // Updates that asked for more permissions are dropped, as the next check downloads them again.
     (void)Core::Directory::for_each_entry(directory, Core::DirIterator::SkipParentAndBaseDir, [&](auto const& entry, auto const&) -> ErrorOr<IterationDecision> {
         auto path = LexicalPath::join(directory, entry.name).string();
         auto name = LexicalPath { entry.name };
         if (name.extension() == "crx"sv && is_installed_package(name.title()) && FileSystem::exists(LexicalPath::join(packages_directory, name.title()).string())) {
-            if (auto unpacked = unpack_extension_package(path, packages_directory); unpacked.is_error())
+            if (auto unpacked = unpack_extension_package(path, packages_directory); unpacked.is_error()) {
                 warnln("Unable to install the update of extension {}: {}", name.title(), unpacked.error());
-            else
+            } else {
                 dbgln("Installed the update that waited of extension {}", name.title());
+                installed.append(MUST(String::from_utf8(name.title())));
+            }
         }
         (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
         return IterationDecision::Continue;
     });
+    return installed;
 }
 
 ExtensionUpdater::ExtensionUpdater(Optional<URL::URL> web_store_update_url)
@@ -466,7 +470,7 @@ void ExtensionUpdater::install_from_web_store(String id, Function<void(ErrorOr<v
                 auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
                 TRY(file->write_until_depleted(contents));
             }
-            auto result = Application::the().install_extension_package(path);
+            auto result = Application::the().install_extension_package(path, ExtensionLocation::WebStore);
             (void)FileSystem::remove(path, FileSystem::RecursionMode::Disallowed);
             return result;
         };
