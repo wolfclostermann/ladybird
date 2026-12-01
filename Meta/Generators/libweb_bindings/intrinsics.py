@@ -251,6 +251,7 @@ def write_intrinsic_definitions_implementation(out: TextIO, interface_sets: Inte
 #include <LibWeb/HTML/SharedWorkerGlobalScope.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/WebAudio/AudioWorkletGlobalScope.h>
+#include <LibWeb/Extensions/ContentScripts.h>
 #include <LibWebCommon/Loader/NavigatorCompatibilityMode.h>
 """
     )
@@ -272,6 +273,7 @@ namespace Web::Bindings {
     write_experimental_switch(out, interface_sets.intrinsics)
     write_experimental_name_switch(out, interface_sets.intrinsics)
     write_navigator_compatibility_mode_switch(out, interface_sets.intrinsics)
+    write_only_with_extensions_switch(out, interface_sets.intrinsics)
     write_global_exposed_switch(out, "window", interface_sets.window_exposed)
     write_global_exposed_switch(out, "dedicated_worker", interface_sets.dedicated_worker_exposed)
     write_global_exposed_switch(out, "shared_worker", interface_sets.shared_worker_exposed)
@@ -312,6 +314,10 @@ bool is_exposed(InterfaceName name, JS::Realm const& realm)
 
     // AD-HOC: An interface only one engine has exists only while the navigator claims to be that engine.
     if (auto mode = navigator_compatibility_mode_of_interface(name); mode.has_value() && *mode != ResourceLoader::navigator_compatibility_mode())
+        return false;
+
+    // AD-HOC: An interface marked [OnlyWithExtensions] exists only while an extension is loaded.
+    if (is_only_with_extensions_interface(name) && !Extensions::has_extensions())
         return false;
 
     // FIXME: 3. If realm’s settings object’s cross-origin isolated capability is false, and construct is
@@ -377,6 +383,31 @@ def write_experimental_name_switch(out: TextIO, interfaces: List[Interface]) -> 
     out.write(
         """    default:
         return {};
+    }
+}
+
+"""
+    )
+
+
+def write_only_with_extensions_switch(out: TextIO, interfaces: List[Interface]) -> None:
+    # An interface that exists only while an extension is loaded, such as one that only a password manager that is an
+    # extension gives objects of, so that pages see the same interfaces as in a browser without extensions otherwise.
+    out.write(
+        """static constexpr bool is_only_with_extensions_interface(InterfaceName name)
+{
+    switch (name) {
+"""
+    )
+    for interface in interfaces:
+        if "OnlyWithExtensions" not in interface.extended_attributes:
+            continue
+        out.write(f"    case InterfaceName::{interface.name}:\n")
+
+    out.write(
+        """        return true;
+    default:
+        return false;
     }
 }
 
@@ -604,6 +635,7 @@ def write_exposed_interface_implementation(out: TextIO, class_name: str, exposed
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/WindowOrWorkerGlobalScope.h>
 #include <LibWeb/Loader/ResourceLoader.h>
+#include <LibWeb/Extensions/ContentScripts.h>
 #include <LibWebCommon/Loader/NavigatorCompatibilityMode.h>
 """
     )
@@ -678,6 +710,13 @@ def write_interface_global_accessor(out: TextIO, class_name: str, interface: Int
         )
         indentation += "    "
 
+    if "OnlyWithExtensions" in interface.extended_attributes:
+        out.write(
+            f"""{indentation}if (Extensions::has_extensions()) {{
+"""
+        )
+        indentation += "    "
+
     write_constructor_accessor(interface.namespaced_name, interface.namespaced_name)
 
     if class_name == "Window":
@@ -694,6 +733,13 @@ def write_interface_global_accessor(out: TextIO, class_name: str, interface: Int
     legacy_constructor = lookup_legacy_constructor(interface)
     if legacy_constructor is not None:
         write_constructor_accessor(legacy_constructor.name, legacy_constructor.name)
+
+    if "OnlyWithExtensions" in interface.extended_attributes:
+        indentation = indentation[:-4]
+        out.write(
+            f"""{indentation}}}
+"""
+        )
 
     if "NavigatorCompatibilityMode" in interface.extended_attributes:
         indentation = indentation[:-4]

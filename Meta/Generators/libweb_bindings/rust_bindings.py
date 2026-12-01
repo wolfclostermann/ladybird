@@ -99,6 +99,8 @@ SUPPORTED_INTERFACE_EXTENDED_ATTRIBUTES = {
     "LegacyNoInterfaceObject",
     "LegacyOverrideBuiltIns",
     "NavigatorCompatibilityMode",
+    # NB: The interface exists only while an extension is loaded (AD-HOC, see the intrinsics generator).
+    "OnlyWithExtensions",
     "SecureContext",
     # NB: The implementation implements structured_data::Serializable or structured_data::Transferable, whose steps
     #     crate::html::structured_serialize runs.

@@ -91,6 +91,12 @@ Goal: load unpacked Chrome extensions with `--load-extension=<dir>`, starting wi
   script injection and file requests.
 - `LibWebView/Application.*`, `WebContentPage.*`, `CanonicalNavigable.cpp`, `CanonicalTraversable.cpp`,
   `ViewImplementation.cpp`, `Services/Hub/*`, `UI/Qt/*`: lifecycle hooks, background views and tab order.
+- `LibWeb/WebAuthn/*.idl` and their Rust bindings: `PublicKeyCredential` and the `Authenticator*Response` interfaces,
+  which password managers such as Bitwarden build their passkey results on. Ladybird has no authenticator, so a page
+  that only checked for `PublicKeyCredential` would think it had passkeys: the interfaces are marked
+  `[OnlyWithExtensions]` (`Meta/Utils/webidl_parser.py`, `Meta/Generators/libweb_bindings/intrinsics.py`) and exist
+  only while an extension is loaded. A browser without extensions exposes the same interfaces as stock Ladybird. A
+  page keeps the interfaces it was created with if extensions are loaded or removed while it is open.
 
 Every hook returns early when no extension is loaded, so a browser started without `--load-extension` should behave
 as before.

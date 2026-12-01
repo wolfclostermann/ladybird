@@ -1,5 +1,5 @@
 // https://w3c.github.io/webauthn/#authenticatorresponse
-[SecureContext, Exposed=Window, ImplementedIn=Rust]
+[SecureContext, Exposed=Window, ImplementedIn=Rust, OnlyWithExtensions]
 interface AuthenticatorResponse {
     [SameObject] readonly attribute ArrayBuffer clientDataJSON;
 };

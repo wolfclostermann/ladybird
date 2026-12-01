@@ -77,7 +77,8 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
 - [ ] Try Bitwarden in the Qt UI with real input: popup, inline autofill menu, context menu items, ⌘⇧L.
 - [x] Bitwarden passkeys: it saves a passkey and signs in with it (headless, against a local Vaultwarden). LibWeb now
       has `PublicKeyCredential` and the `Authenticator*Response` interfaces, which Bitwarden's results are built on;
-      Ladybird itself still has no authenticator.
+      Ladybird itself still has no authenticator, so they exist only while an extension is loaded (`[OnlyWithExtensions]`),
+      and a browser without extensions shows pages the same interfaces as stock Ladybird.
 - [x] A test hook, `internals.activateExtensionContextMenuItem()`, lists the extension items of the last context menu
       and chooses one, so WebDriver tests reach the whole path.
 - [ ] `webRequest` events. Bitwarden reads sites' Permissions-Policy with `onHeadersReceived`, and does without it.

@@ -597,6 +597,7 @@ def check_notifications_api(session, notify_id, commands_id):
     assert session.run("return typeof chrome.notifications") == "undefined"
     print("PASS: chrome.notifications checks what it is asked, and needs its permission")
 
+
 # Runs in the MV3 probe's page, with the web page's URL, and reports what the APIs did.
 MV3_APIS = """
 const [webPage, done] = arguments;
@@ -691,7 +692,12 @@ def check_mv3_apis(session, web_page, mv3_id):
     assert results["contexts"] == "BACKGROUND,TAB", results
 
     # contextMenus.create gives the ID back at once, and errors as Chromium does.
-    assert results["menus"] == ["number", "named", "Cannot create item with duplicate id named", "Cannot find menu item with id nothing"], results
+    assert results["menus"] == [
+        "number",
+        "named",
+        "Cannot create item with duplicate id named",
+        "Cannot find menu item with id nothing",
+    ], results
 
     # The host permissions let the extension's pages read the web page without CORS.
     assert results["cors"] is True, results
@@ -802,6 +808,39 @@ def check_shortcuts_after_restart(session, commands_id):
     print("PASS: the shortcuts the user chose stay after a restart")
 
 
+# What a web page sees of the WebAuthn interfaces, which password managers that are extensions build their passkey
+# results on.
+WEBAUTHN_INTERFACES = """
+const done = arguments[0];
+(async () => {
+    const results = {};
+    for (const name of ["PublicKeyCredential", "AuthenticatorResponse", "AuthenticatorAttestationResponse", "AuthenticatorAssertionResponse"])
+        results[name] = name in window;
+    results.platformAuthenticator = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    const credential = { id: "abc", rawId: new ArrayBuffer(3), type: "public-key", response: { clientDataJSON: new ArrayBuffer(1) } };
+    Object.setPrototypeOf(credential.response, AuthenticatorAttestationResponse.prototype);
+    Object.setPrototypeOf(credential, PublicKeyCredential.prototype);
+    results.madeLikeBitwarden = credential instanceof PublicKeyCredential && credential instanceof Credential && credential.response instanceof AuthenticatorResponse;
+    return results;
+})().then(done, error => done(String(error)));
+"""
+
+
+def check_webauthn_interfaces(session, web_page):
+    # Without an extension, they aren't there at all (Tests/LibWeb/Text/input/WebAuthn/PublicKeyCredential-interfaces.html).
+    session.go(web_page)
+    results = session.run_async(WEBAUTHN_INTERFACES)
+    assert results == {
+        "PublicKeyCredential": True,
+        "AuthenticatorResponse": True,
+        "AuthenticatorAttestationResponse": True,
+        "AuthenticatorAssertionResponse": True,
+        "platformAuthenticator": False,
+        "madeLikeBitwarden": True,
+    }, results
+    print("PASS: web pages get the WebAuthn interfaces while an extension is loaded")
+
+
 @contextlib.contextmanager
 def browser(webdriver_binary, work, extensions=("mark-ext", "msg-ext"), *arguments):
     process, port = helpers["launch_webdriver"](
@@ -875,6 +914,7 @@ def main():
                 check_mv3_apis(session, web_page, mv3_id)
                 check_context_menu(session, web_page, mv3_id)
                 check_windows(session, web_page, mv3_id)
+                check_webauthn_interfaces(session, web_page)
 
             # Folders the user installed with Load Unpacked… are kept in the profile; one of them has since gone.
             installed = work / "installed-ext"

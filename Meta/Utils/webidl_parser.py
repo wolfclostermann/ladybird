@@ -60,6 +60,8 @@ ALLOWED_EXTENDED_ATTRIBUTES = frozenset(
         "NavigatorCompatibilityMode",
         "NeedsCallerRealm",
         "NewObject",
+        # The interface exists only while an extension is loaded.
+        "OnlyWithExtensions",
         "PutForwards",
         "RealmFreeConstructor",
         "Reflect",

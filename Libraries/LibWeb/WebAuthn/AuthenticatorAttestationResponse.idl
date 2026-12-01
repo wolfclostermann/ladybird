@@ -1,5 +1,5 @@
 // https://w3c.github.io/webauthn/#authenticatorattestationresponse
-[SecureContext, Exposed=Window, ImplementedIn=Rust]
+[SecureContext, Exposed=Window, ImplementedIn=Rust, OnlyWithExtensions]
 interface AuthenticatorAttestationResponse : AuthenticatorResponse {
     [SameObject] readonly attribute ArrayBuffer attestationObject;
     sequence<DOMString> getTransports();
