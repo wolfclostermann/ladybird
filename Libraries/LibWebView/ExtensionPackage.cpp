@@ -10,6 +10,7 @@
 #include <AK/JsonParser.h>
 #include <AK/LexicalPath.h>
 #include <AK/MemoryStream.h>
+#include <AK/Random.h>
 #include <AK/StringBuilder.h>
 #include <LibCompress/Deflate.h>
 #include <LibCore/Directory.h>
@@ -407,8 +408,9 @@ ErrorOr<void> extract_zip(ReadonlyBytes archive, StringView directory)
     return {};
 }
 
-// Writes the key into the unpacked manifest, as Chromium does, so that the folder loads with the packed extension's ID.
-static ErrorOr<void> write_key_into_manifest(StringView directory, ReadonlyBytes public_key)
+// Writes the key of a signed package into the unpacked manifest, as Chromium does, or takes the key a .zip archive's
+// manifest names out of it, which proves nothing there, so that runtime.getManifest() does not claim it either.
+static ErrorOr<void> set_key_of_manifest(StringView directory, Optional<ReadonlyBytes> public_key)
 {
     auto manifest_path = LexicalPath::join(directory, "manifest.json"sv).string();
     auto manifest_file = TRY(Core::File::open(manifest_path, Core::File::OpenMode::Read));
@@ -417,14 +419,26 @@ static ErrorOr<void> write_key_into_manifest(StringView directory, ReadonlyBytes
     if (!manifest.is_object())
         return Error::from_string_literal("manifest.json is not a JSON object");
 
-    manifest.as_object().set("key"sv, TRY(encode_base64(public_key)));
+    if (public_key.has_value())
+        manifest.as_object().set("key"sv, TRY(encode_base64(*public_key)));
+    else if (!manifest.as_object().remove("key"sv))
+        return {};
     auto serialized = manifest.serialized();
     auto output = TRY(Core::File::open(manifest_path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
     TRY(output->write_until_depleted(serialized.bytes()));
     return {};
 }
 
-ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView packages_directory)
+// A .zip archive proves nothing of who made it, so each one installed is a new extension, with an ID of its own that
+// nothing else can claim: not its path, which another archive can be saved at, nor a key in its manifest.
+static String new_zip_extension_id()
+{
+    u8 random_bytes[32];
+    fill_with_random({ random_bytes, sizeof(random_bytes) });
+    return extension_id_for_public_key({ random_bytes, sizeof(random_bytes) });
+}
+
+ErrorOr<StagedPackage> stage_extension_package(StringView package_path, StringView packages_directory)
 {
     auto real_package_path = TRY(FileSystem::real_path(package_path));
     auto file = TRY(Core::File::open(real_package_path, Core::File::OpenMode::Read));
@@ -441,41 +455,79 @@ ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView
         archive = crx->archive;
         folder_name = extension_id_for_public_key(crx->public_key);
     } else if (contents.bytes().starts_with("PK"sv.bytes())) {
-        // A zip archive has no key, so its folder's name, which the browser takes as its ID, derives from the
-        // archive's path, which installing the same archive again keeps.
-        folder_name = extension_id_for_public_key(real_package_path.bytes());
+        folder_name = new_zip_extension_id();
     } else {
         return Error::from_string_literal("Not a .crx or .zip file");
     }
 
     TRY(Core::Directory::create(ByteString { packages_directory }, Core::Directory::CreateDirectories::Yes));
-    auto destination = LexicalPath::join(packages_directory, folder_name).string();
-    auto staging = LexicalPath::join(packages_directory, ByteString::formatted(".unpacking-{}", folder_name)).string();
-
-    auto remove_staging = [&] {
-        if (FileSystem::exists(staging))
-            (void)FileSystem::remove(staging, FileSystem::RecursionMode::Allowed);
+    auto packages = TRY(FileSystem::real_path(packages_directory));
+    StagedPackage staged {
+        .id = folder_name,
+        .location = crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile,
+        // NB: Each install has a folder of its own, as another of the same extension may be staged while the user decides
+        //     whether to install one.
+        .staging_directory = LexicalPath::join(packages, ByteString::formatted(".unpacking-{}-{}", folder_name, new_zip_extension_id())).string(),
+        .destination = LexicalPath::join(packages, folder_name).string(),
+        .package_sha256 = {},
     };
-    remove_staging();
+    staged.package_sha256 = TRY(ByteBuffer::copy(Crypto::Hash::digest(Crypto::Hash::HashKind::SHA256, contents).bytes()));
 
+    discard_staged_package(staged);
     auto unpack = [&]() -> ErrorOr<void> {
-        TRY(Core::System::mkdir(staging, 0755));
-        TRY(extract_zip(archive, staging));
-        if (crx.has_value())
-            TRY(write_key_into_manifest(staging, crx->public_key));
+        TRY(Core::System::mkdir(staged.staging_directory, 0755));
+        TRY(extract_zip(archive, staged.staging_directory));
+        TRY(set_key_of_manifest(staged.staging_directory, crx.has_value() ? Optional<ReadonlyBytes> { crx->public_key } : Optional<ReadonlyBytes> {}));
         // What was unpacked before is replaced only by files that load as an extension.
-        (void)TRY(load_unpacked_extension(staging, {}, crx.has_value() ? ExtensionLocation::CrxFile : ExtensionLocation::ZipFile));
+        (void)TRY(load_unpacked_extension(staged.staging_directory, staged.location, staged.id));
         return {};
     };
     if (auto result = unpack(); result.is_error()) {
-        remove_staging();
+        discard_staged_package(staged);
         return result.release_error();
     }
+    return staged;
+}
 
-    if (FileSystem::exists(destination))
-        TRY(FileSystem::remove(destination, FileSystem::RecursionMode::Allowed));
-    TRY(Core::System::rename(staging, destination));
-    return TRY(FileSystem::real_path(destination));
+ErrorOr<ByteString> commit_staged_package(StagedPackage const& staged)
+{
+    if (!FileSystem::exists(staged.destination)) {
+        TRY(Core::System::rename(staged.staging_directory, staged.destination));
+        return staged.destination;
+    }
+
+    // NB: The installed folder is swapped with the new one at once, so that a crash or an error never leaves the
+    //     extension without its files, or with some of each; the old files are then in the staging folder, which is
+    //     removed. A file system that can't swap gets the old folder moved aside first, which a crash may leave there.
+    if (auto result = FileSystem::exchange(staged.staging_directory, staged.destination); result.is_error()) {
+        if (result.error().code() != ENOTSUP)
+            return result.release_error();
+        auto old_directory = ByteString::formatted("{}.old", staged.staging_directory);
+        TRY(Core::System::rename(staged.destination, old_directory));
+        if (auto renamed = Core::System::rename(staged.staging_directory, staged.destination); renamed.is_error()) {
+            (void)Core::System::rename(old_directory, staged.destination);
+            return renamed.release_error();
+        }
+        (void)FileSystem::remove(old_directory, FileSystem::RecursionMode::Allowed);
+        return staged.destination;
+    }
+    (void)FileSystem::remove(staged.staging_directory, FileSystem::RecursionMode::Allowed);
+    return staged.destination;
+}
+
+void discard_staged_package(StagedPackage const& staged)
+{
+    if (FileSystem::exists(staged.staging_directory))
+        (void)FileSystem::remove(staged.staging_directory, FileSystem::RecursionMode::Allowed);
+}
+
+ErrorOr<ByteString> unpack_extension_package(StringView package_path, StringView packages_directory)
+{
+    auto staged = TRY(stage_extension_package(package_path, packages_directory));
+    auto committed = commit_staged_package(staged);
+    if (committed.is_error())
+        discard_staged_package(staged);
+    return committed;
 }
 
 }

@@ -6,6 +6,7 @@ set(SOURCES
     CSS/PreferredColorScheme.cpp
     CSS/StyleSheetIdentifier.cpp
     CSS/SystemColor.cpp
+    Extensions/ContentSecurityPolicy.cpp
     Extensions/DocumentTarget.cpp
     Extensions/InjectionPolicy.cpp
     Extensions/MatchPattern.cpp
@@ -38,6 +39,7 @@ set(SOURCES
     HTML/PreparedNavigationDescriptor.cpp
     HTML/ReplicatedNavigableState.cpp
     HTML/SameDocumentNavigationEntry.cpp
+    HTML/SameDocumentURL.cpp
     HTML/SandboxingFlagSet.cpp
     HTML/Scripting/EnvironmentId.cpp
     HTML/Scripting/ScriptRegistryTypes.cpp

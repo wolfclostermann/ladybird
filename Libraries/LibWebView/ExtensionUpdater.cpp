@@ -9,6 +9,8 @@
 #include <AK/JsonObject.h>
 #include <AK/LexicalPath.h>
 #include <AK/QuickSort.h>
+#include <AK/Random.h>
+#include <AK/ScopeGuard.h>
 #include <LibCore/Directory.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
@@ -379,7 +381,7 @@ static ByteString check_state_path()
     return LexicalPath::join(extensions_data_path(), "update-check.json"sv).string();
 }
 
-void ExtensionUpdater::install_waiting_updates(StringView packages_directory, Function<bool(StringView id)> const& is_installed_package)
+void ExtensionUpdater::install_waiting_updates(Function<ErrorOr<void>(String const& id, ByteString const& path)> const& install)
 {
     auto directory = updates_path();
     if (!FileSystem::is_directory(directory))
@@ -389,11 +391,12 @@ void ExtensionUpdater::install_waiting_updates(StringView packages_directory, Fu
     (void)Core::Directory::for_each_entry(directory, Core::DirIterator::SkipParentAndBaseDir, [&](auto const& entry, auto const&) -> ErrorOr<IterationDecision> {
         auto path = LexicalPath::join(directory, entry.name).string();
         auto name = LexicalPath { entry.name };
-        if (name.extension() == "crx"sv && is_installed_package(name.title()) && FileSystem::exists(LexicalPath::join(packages_directory, name.title()).string())) {
-            if (auto unpacked = unpack_extension_package(path, packages_directory); unpacked.is_error())
-                warnln("Unable to install the update of extension {}: {}", name.title(), unpacked.error());
+        if (name.extension() == "crx"sv && is_valid_extension_id(name.title())) {
+            auto id = MUST(String::from_utf8(name.title()));
+            if (auto result = install(id, path); result.is_error())
+                warnln("Unable to install the update of extension {}: {}", id, result.error());
             else
-                dbgln("Installed the update that waited of extension {}", name.title());
+                dbgln("Installed the update that waited of extension {}", id);
         }
         (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
         return IterationDecision::Continue;
@@ -453,7 +456,7 @@ void ExtensionUpdater::install_from_web_store(String id, Function<void(ErrorOr<v
 {
     auto url = web_store_download_url(m_web_store_update_url.value_or(default_web_store_update_url()), id);
     (void)ExtensionDownload::start(url, maximum_extension_download_size, [id, on_complete = move(on_complete)](ErrorOr<ByteBuffer> download) mutable {
-        auto install = [&]() -> ErrorOr<void> {
+        auto save = [&]() -> ErrorOr<ByteString> {
             auto contents = TRY(move(download));
             // The file has to be the extension asked for, signed with its key.
             auto crx = TRY(read_crx(contents));
@@ -462,15 +465,18 @@ void ExtensionUpdater::install_from_web_store(String id, Function<void(ErrorOr<v
 
             TRY(Core::Directory::create(updates_path(), Core::Directory::CreateDirectories::Yes));
             auto path = LexicalPath::join(updates_path(), ByteString::formatted(".download-{}.crx", id)).string();
-            {
-                auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
-                TRY(file->write_until_depleted(contents));
-            }
-            auto result = Application::the().install_extension_package(path);
-            (void)FileSystem::remove(path, FileSystem::RecursionMode::Disallowed);
-            return result;
+            auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
+            TRY(file->write_until_depleted(contents));
+            return path;
         };
-        on_complete(install());
+        auto path = save();
+        if (path.is_error()) {
+            on_complete(path.release_error());
+            return;
+        }
+        // NB: The package is unpacked before this returns, so the file is not needed while the user decides.
+        Application::the().install_extension_package(path.value(), ExtensionLocation::WebStore, move(on_complete));
+        (void)FileSystem::remove(path.value(), FileSystem::RecursionMode::Disallowed);
     });
 }
 
@@ -590,6 +596,15 @@ void ExtensionUpdater::check_one(Candidate candidate)
 
         // A version that is no newer than the installed one is not an update.
         auto const& available = update.value();
+        // NB: A version that is not one could not be told from another, and would never be the version downloaded.
+        if (available.has_value() && !is_valid_extension_version(available->version)) {
+            warnln("The update manifest of extension {} names the version \"{}\", which is not one", candidate.id, available->version);
+            ++self.m_failed_count;
+            if (self.m_only_id.has_value())
+                self.report_single(CheckResult::Failed);
+            self.check_next();
+            return;
+        }
         if (!available.has_value() || compare_extension_versions(available->version, candidate.version) <= 0) {
             if (self.m_only_id.has_value())
                 self.report_single(CheckResult::NoUpdate);
@@ -636,33 +651,29 @@ void ExtensionUpdater::did_download_update(Candidate const& candidate, String co
             auto file = TRY(Core::File::open(download_path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
             TRY(file->write_until_depleted(contents));
         }
+        ScopeGuard remove_download = [&] { (void)FileSystem::remove(download_path, FileSystem::RecursionMode::Disallowed); };
 
-        // It is unpacked aside, to learn what it would be allowed to do, and must load as the version it claims to be.
+        // It is unpacked aside, to learn what it would be, and decided on as an update of what is installed: newer, and
+        // the version the update manifest said.
         auto staging_directory = LexicalPath::join(updates_path(), ".checking"sv).string();
-        auto unpacked = unpack_extension_package(download_path, staging_directory);
         ScopeGuard remove_staging = [&] { (void)FileSystem::remove(staging_directory, FileSystem::RecursionMode::Allowed); };
-        if (unpacked.is_error()) {
-            (void)FileSystem::remove(download_path, FileSystem::RecursionMode::Disallowed);
-            return unpacked.release_error();
-        }
-        auto update = load_unpacked_extension(unpacked.value(), {}, ExtensionLocation::CrxFile);
-        if (update.is_error() || update.value().id != candidate.id || compare_extension_versions(update.value().version, candidate.version) <= 0) {
-            (void)FileSystem::remove(download_path, FileSystem::RecursionMode::Disallowed);
-            return Error::from_string_literal("The update is not a newer version of the extension");
-        }
+        auto staged = TRY(stage_extension_package(download_path, staging_directory));
+        auto update = TRY(load_unpacked_extension(staged.staging_directory, installed->location, staged.id));
+        auto decision = TRY(application.decide_extension_install({ update, installed->location, installed->directory, version }, InstallRequest::Update));
 
-        auto added = permissions_added_by_update(*installed, update.value());
+        auto const& added = decision.needs_approval;
         if (!added.permissions.is_empty() || !added.origins.is_empty()) {
             TRY(FileSystem::move_file(approval_update_path(candidate.id), download_path, FileSystem::PreserveMode::Nothing));
-            dbgln("The update of extension {} to {} asks for more permissions, and waits for the user", candidate.id, update.value().version);
-            m_pending_updates.set(candidate.id, { update.value().version, false, move(added) });
+            dbgln("The update of extension {} to {} asks for more permissions, and waits for the user", candidate.id, update.version);
+            // NB: A newer download replaces one that waited for the user, whose approval then no longer installs anything.
+            m_pending_updates.set(candidate.id, { update.version, false, added, move(staged.package_sha256), new_approval_token() });
             ++m_waiting_count;
             return {};
         }
 
         TRY(FileSystem::move_file(waiting_update_path(candidate.id), download_path, FileSystem::PreserveMode::Nothing));
         (void)FileSystem::remove(approval_update_path(candidate.id), FileSystem::RecursionMode::Disallowed);
-        install_or_wait(candidate.id, update.value().version);
+        install_or_wait(candidate.id, update.version, move(staged.package_sha256));
         return {};
     };
 
@@ -672,7 +683,15 @@ void ExtensionUpdater::did_download_update(Candidate const& candidate, String co
     }
 }
 
-void ExtensionUpdater::install_or_wait(String const& id, String const& version)
+u64 ExtensionUpdater::new_approval_token()
+{
+    u64 token = 0;
+    while (token == 0)
+        token = get_random<u64>();
+    return token;
+}
+
+void ExtensionUpdater::install_or_wait(String const& id, String const& version, ByteBuffer sha256)
 {
     auto& application = Application::the();
     auto const* enabled = application.extension_with_id(id);
@@ -683,7 +702,7 @@ void ExtensionUpdater::install_or_wait(String const& id, String const& version)
     auto is_running = enabled && application.extension_background_view(id) && !application.extension_host().is_background_page_stopped(id);
     if (!is_running) {
         m_pending_updates.remove(id);
-        if (auto result = application.install_extension_update(id, waiting_update_path(id)); result.is_error()) {
+        if (auto result = application.install_extension_update(id, waiting_update_path(id), version, sha256); result.is_error()) {
             warnln("Unable to install the update of extension {}: {}", id, result.error());
             ++m_failed_count;
             return;
@@ -692,7 +711,7 @@ void ExtensionUpdater::install_or_wait(String const& id, String const& version)
         return;
     }
 
-    m_pending_updates.set(id, { version, true, {} });
+    m_pending_updates.set(id, { version, true, {}, move(sha256), 0 });
     ++m_waiting_count;
     JsonObject details;
     details.set("version"sv, version);
@@ -706,16 +725,20 @@ Optional<ExtensionUpdater::PendingUpdate const&> ExtensionUpdater::pending_updat
     return m_pending_updates.get(id);
 }
 
-ErrorOr<void> ExtensionUpdater::approve_update(StringView id)
+ErrorOr<void> ExtensionUpdater::approve_update(StringView id, u64 approval_token)
 {
     auto pending = m_pending_updates.get(id);
     if (!pending.has_value() || pending->waits_until_idle)
         return Error::from_string_literal("The extension has no update that waits for approval");
+    // NB: The user agreed to what one download asks for, which a later one may not take for itself.
+    if (approval_token == 0 || pending->approval_token != approval_token)
+        return Error::from_string_literal("The update that was approved is not the one that waits");
     auto version = pending->version;
+    auto sha256 = pending->sha256;
     auto key = MUST(String::from_utf8(id));
     TRY(FileSystem::move_file(waiting_update_path(id), approval_update_path(id), FileSystem::PreserveMode::Nothing));
     m_pending_updates.remove(key);
-    install_or_wait(key, version);
+    install_or_wait(key, version, move(sha256));
     ExtensionsUI::extensions_did_change();
     return {};
 }
@@ -726,11 +749,13 @@ void ExtensionUpdater::extension_became_idle(StringView id)
     if (!pending.has_value() || !pending->waits_until_idle)
         return;
     auto key = MUST(String::from_utf8(id));
+    auto version = pending->version;
+    auto sha256 = pending->sha256;
     m_pending_updates.remove(key);
     // NB: The background page is stopped while this runs, and the update reloads the extension, so it waits a moment.
-    Core::deferred_invoke([key] {
+    Core::deferred_invoke([key, version = move(version), sha256 = move(sha256)] {
         auto& application = Application::the();
-        if (auto result = application.install_extension_update(key, waiting_update_path(key)); result.is_error())
+        if (auto result = application.install_extension_update(key, waiting_update_path(key), version, sha256); result.is_error())
             warnln("Unable to install the update of extension {}: {}", key, result.error());
     });
 }
@@ -740,15 +765,11 @@ bool ExtensionUpdater::unpack_waiting_update(StringView id)
     auto pending = m_pending_updates.get(id);
     if (!pending.has_value() || !pending->waits_until_idle)
         return false;
+    auto version = pending->version;
+    auto sha256 = pending->sha256;
     m_pending_updates.remove(MUST(String::from_utf8(id)));
-    auto const* installed = Application::the().installed_extension_with_id(id);
-    if (!installed)
-        return false;
-    auto path = waiting_update_path(id);
-    auto unpacked = unpack_extension_package(path, LexicalPath { installed->directory }.parent().string());
-    (void)FileSystem::remove(path, FileSystem::RecursionMode::Disallowed);
-    if (unpacked.is_error()) {
-        warnln("Unable to install the update of extension {}: {}", id, unpacked.error());
+    if (auto result = Application::the().put_extension_update_in_place(id, waiting_update_path(id), version, sha256); result.is_error()) {
+        warnln("Unable to install the update of extension {}: {}", id, result.error());
         return false;
     }
     return true;

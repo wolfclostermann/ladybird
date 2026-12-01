@@ -17,6 +17,7 @@ set(TEST_SOURCES
     TestCSSDecodeBytes.cpp
     TestCSSIDSpeed.cpp
     TestCSSPropertyList.cpp
+    TestExtensionContentSecurityPolicy.cpp
     TestExtensionInjectionPolicy.cpp
     TestExtensionMatchPatterns.cpp
     TestExtensionResourcePaths.cpp

@@ -18,6 +18,8 @@
 #include <AK/Vector.h>
 #include <LibIPC/File.h>
 #include <LibURL/Forward.h>
+#include <LibWebCommon/Extensions/ContentSecurityPolicy.h>
+#include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/InjectionPolicy.h>
 #include <LibWebCommon/Extensions/ResourcePath.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
@@ -41,13 +43,14 @@ enum class ExtensionLocation : u8 {
     CommandLine,
 };
 WEBVIEW_API StringView extension_location_name(ExtensionLocation);
+// Where the user is told an extension came from.
+WEBVIEW_API StringView describe_extension_location(ExtensionLocation);
 WEBVIEW_API Optional<ExtensionLocation> extension_location_from_name(StringView);
 // Whether the browser unpacked the extension's files from a package.
 WEBVIEW_API bool is_package_location(ExtensionLocation);
 
 struct LoadedExtension {
-    // Like Chromium, an unpacked extension's ID derives from the manifest's "key" if it has one, else from the path of
-    // its directory, so it stays the same across runs.
+    // Its ID, which comes from where it is (see load_unpacked_extension()), so it stays the same across runs.
     String id;
     String name;
     String version;
@@ -73,6 +76,11 @@ struct LoadedExtension {
     Vector<String> granted_origins;
 
     ExtensionLocation location { ExtensionLocation::Unpacked };
+
+    // The Content Security Policies its manifest asks for, checked.
+    Web::Extensions::ManifestContentSecurityPolicy content_security_policy {};
+    // What was wrong with its manifest that did not keep it from loading, as Chromium warns of it.
+    Vector<String> load_warnings {};
 };
 
 // An extension that could not be loaded, and why.
@@ -101,8 +109,13 @@ WEBVIEW_API ErrorOr<JsonObject> content_script_for_web_content(LoadedExtension c
 // them but 0 itself starting with a 0. https://developer.chrome.com/docs/extensions/reference/manifest/version
 WEBVIEW_API bool is_valid_extension_version(StringView);
 
-// Loads the extension in a directory. Its ID is id_without_key, if given, when the manifest has no "key".
-WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, Optional<String> const& id_without_key = {}, ExtensionLocation = ExtensionLocation::Unpacked);
+// Whether a string is an extension ID: 32 letters from a to p.
+WEBVIEW_API bool is_valid_extension_id(StringView);
+
+// Loads the extension in a directory, which came from a location. The ID of a package the browser unpacked is the name
+// of its folder, or package_id while it is unpacked elsewhere first; that of a folder the user installed derives from
+// its path; and that of a folder --load-extension names from the manifest's "key", if it has one, else from its path.
+WEBVIEW_API ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory, ExtensionLocation = ExtensionLocation::Unpacked, Optional<String> const& package_id = {});
 
 // Picks the messages of an extension for the first of the user's languages, and puts them in place of the __MSG_name__
 // references of its manifest's name, description, toolbar button title and command descriptions.
@@ -165,7 +178,11 @@ WEBVIEW_API ExtensionPermissions optional_permissions_of(LoadedExtension const&)
 // What the user is told a permission or host permission gives an extension, much as Chromium words its warnings.
 // Like Chromium, the browser warns of only some permissions, and says nothing of others or of names it doesn't know.
 WEBVIEW_API Optional<String> describe_extension_permission(StringView permission);
+WEBVIEW_API String describe_extension_origin(Web::Extensions::MatchPattern const&);
+// As above, for the text of a pattern, which is described as it is if it does not parse.
 WEBVIEW_API String describe_extension_origin(StringView origin);
+// What the user is told the permissions and host permissions give an extension, each once, host permissions first.
+WEBVIEW_API Vector<String> describe_extension_permissions(ExtensionPermissions const&);
 
 // How long the text extensions give, which the browser shows, may be, in grapheme clusters. Names are as long as
 // Chromium's Web Store and Firefox let them be.

@@ -67,21 +67,35 @@ String strip_json_comments(StringView json)
 }
 
 // https://chromium.googlesource.com/chromium/src/+/main/components/crx_file/id_util.cc
-// An ID is the first 16 bytes of a SHA-256 digest, written with the letters a to p for the hex digits 0 to f. It is
-// the digest of the manifest's "key" (a developer's public key, in base64) if it has one, else of the directory's path,
-// unless the caller knows the ID another way.
-static ErrorOr<String> extension_id_for(JsonObject const& manifest, StringView directory, Optional<String> const& id_without_key)
+// An ID is the first 16 bytes of a SHA-256 digest, written with the letters a to p for the hex digits 0 to f.
+bool is_valid_extension_id(StringView id)
 {
-    if (auto key = manifest.get("key"sv); key.has_value()) {
-        if (!key->is_string())
-            return Error::from_string_literal("manifest.json has a \"key\" that is not a string");
-        auto public_key = decode_base64(key->as_string());
-        if (public_key.is_error() || public_key.value().is_empty())
-            return Error::from_string_literal("manifest.json has a \"key\" that is not valid base64");
-        return extension_id_for_public_key(public_key.value());
+    return id.length() == 32 && all_of(id, [](char c) { return c >= 'a' && c <= 'p'; });
+}
+
+// An extension's ID says who it is, so it comes only from something that proves it: for a package the browser unpacked,
+// the folder it unpacked it into, which it named after the ID the package's signature proved or gave it afresh; for a
+// folder the user installed, the folder's path. Only a folder that --load-extension names, as a developer does, takes
+// its ID from the manifest's "key" (a developer's public key, in base64), as in Chromium, which keeps an extension's ID
+// the same wherever its developer keeps its files.
+static ErrorOr<String> extension_id_for(JsonObject const& manifest, StringView directory, ExtensionLocation location, Optional<String> const& package_id)
+{
+    if (is_package_location(location)) {
+        auto id = package_id.has_value() ? *package_id : TRY(String::from_byte_string(LexicalPath::basename(directory)));
+        if (!is_valid_extension_id(id))
+            return Error::from_string_literal("The folder of a packed extension is not named after an extension ID");
+        return id;
     }
-    if (id_without_key.has_value())
-        return *id_without_key;
+    if (location == ExtensionLocation::CommandLine) {
+        if (auto key = manifest.get("key"sv); key.has_value()) {
+            if (!key->is_string())
+                return Error::from_string_literal("manifest.json has a \"key\" that is not a string");
+            auto public_key = decode_base64(key->as_string());
+            if (public_key.is_error() || public_key.value().is_empty())
+                return Error::from_string_literal("manifest.json has a \"key\" that is not valid base64");
+            return extension_id_for_public_key(public_key.value());
+        }
+    }
     return extension_id_for_public_key(directory.bytes());
 }
 
@@ -151,6 +165,23 @@ StringView extension_location_name(ExtensionLocation location)
         return "unpacked"sv;
     case ExtensionLocation::CommandLine:
         return "command-line"sv;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+StringView describe_extension_location(ExtensionLocation location)
+{
+    switch (location) {
+    case ExtensionLocation::WebStore:
+        return "From the Chrome Web Store"sv;
+    case ExtensionLocation::CrxFile:
+        return "Installed from a .crx file"sv;
+    case ExtensionLocation::ZipFile:
+        return "Installed from a .zip file"sv;
+    case ExtensionLocation::Unpacked:
+        return "Loaded unpacked from a folder"sv;
+    case ExtensionLocation::CommandLine:
+        return "Loaded from a folder on the command line"sv;
     }
     VERIFY_NOT_REACHED();
 }
@@ -231,7 +262,7 @@ bool is_valid_extension_version(StringView version)
     });
 }
 
-ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Optional<String> const& id_without_key, ExtensionLocation location)
+ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, ExtensionLocation location, Optional<String> const& package_id)
 {
     LoadedExtension extension;
     extension.directory = TRY(FileSystem::real_path(directory_path));
@@ -256,7 +287,17 @@ ErrorOr<LoadedExtension> load_unpacked_extension(StringView directory_path, Opti
         return Error::from_string_literal("manifest.json has no valid version");
     }
 
-    extension.id = TRY(extension_id_for(manifest, directory, id_without_key));
+    // NB: Like Chromium, an extension whose pages could run script from elsewhere, or inline script, does not load.
+    auto content_security_policy = Web::Extensions::manifest_content_security_policy(manifest, extension.load_warnings);
+    if (content_security_policy.is_error()) {
+        dbgln("Extension in {}: {}", directory, content_security_policy.error());
+        return Error::from_string_literal("manifest.json has a content_security_policy that lets the extension's pages run script from elsewhere, or inline script");
+    }
+    extension.content_security_policy = content_security_policy.release_value();
+    for (auto const& warning : extension.load_warnings)
+        warnln("Extension in {}: {}", directory, warning);
+
+    extension.id = TRY(extension_id_for(manifest, directory, location, package_id));
     extension.name = manifest.get_string("name"sv).value_or(extension.id);
     extension.version = version.release_value();
     extension.manifest = manifest;
@@ -695,17 +736,58 @@ Optional<String> describe_extension_permission(StringView permission)
     return {};
 }
 
+static constexpr StringView all_websites_description = "Read and change all your data on all websites"sv;
+
+// Like Chromium, which words a host permission by the hosts it reaches, whatever its path.
+String describe_extension_origin(Web::Extensions::MatchPattern const& pattern)
+{
+    auto const& schemes = pattern.schemes();
+    if (pattern.is_all_urls() || pattern.matches_all_hosts())
+        return MUST(String::from_utf8(all_websites_description));
+    if (all_of(schemes, [](auto const& scheme) { return scheme == "file"sv; }))
+        return "Read and change files on your computer"_string;
+    // NB: A pattern for any host of any scheme reaches every site of it, which the user is told as all websites.
+    if (!pattern.host().has_value())
+        return MUST(String::from_utf8(all_websites_description));
+
+    auto host = extension_display_text(*pattern.host(), maximum_extension_title_length);
+    if (pattern.matches_subdomains())
+        return MUST(String::formatted("Read and change your data on all {} sites", host));
+    if (pattern.port().has_value())
+        return MUST(String::formatted("Read and change your data on {}:{}", host, *pattern.port()));
+    return MUST(String::formatted("Read and change your data on {}", host));
+}
+
 String describe_extension_origin(StringView origin)
 {
-    if (origin == "<all_urls>"sv || origin == "*://*/*"sv || origin == "http://*/*"sv || origin == "https://*/*"sv)
-        return "Read and change all your data on all websites"_string;
-    auto host = origin;
-    if (auto separator = host.find("://"sv); separator.has_value())
-        host = host.substring_view(*separator + 3);
-    host = host.substring_view(0, host.find('/').value_or(host.length()));
-    if (host.starts_with("*."sv))
-        return MUST(String::formatted("Read and change your data on all {} sites", extension_display_text(host.substring_view(2), maximum_extension_title_length)));
-    return MUST(String::formatted("Read and change your data on {}", extension_display_text(host, maximum_extension_title_length)));
+    auto pattern = Web::Extensions::MatchPattern::parse(origin, Web::Extensions::MatchPatternKind::HostPermission);
+    if (!pattern.is_error())
+        return describe_extension_origin(pattern.value());
+    // NB: Only a grant recorded before patterns were checked can be one that does not parse, which matches nothing.
+    return MUST(String::formatted("Read and change your data on sites that match {}", extension_display_text(origin, maximum_extension_title_length)));
+}
+
+Vector<String> describe_extension_permissions(ExtensionPermissions const& permissions)
+{
+    Vector<String> descriptions;
+    auto describe = [&](String description) {
+        if (!descriptions.contains_slow(description))
+            descriptions.append(move(description));
+    };
+    // NB: Like Chromium, access to all websites says all there is to say of the hosts.
+    auto origins = Web::Extensions::MatchPatternSet::parse_valid(permissions.origins, Web::Extensions::MatchPatternKind::HostPermission);
+    if (any_of(origins.patterns(), [](auto const& pattern) { return describe_extension_origin(pattern) == all_websites_description; })) {
+        describe(MUST(String::from_utf8(all_websites_description)));
+    } else {
+        for (auto const& origin : permissions.origins)
+            describe(describe_extension_origin(origin));
+    }
+    // NB: Like Chromium, the user is told only of the permissions it warns of.
+    for (auto const& permission : permissions.permissions) {
+        if (auto description = describe_extension_permission(permission); description.has_value())
+            describe(description.release_value());
+    }
+    return descriptions;
 }
 
 static bool is_shown_as_space(u32 code_point)

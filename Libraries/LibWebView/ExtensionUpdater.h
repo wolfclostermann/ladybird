@@ -97,9 +97,9 @@ public:
 
     // The folder in the profile where downloaded updates wait to be installed.
     static ByteString updates_path();
-    // Installs the updates that waited until Ladybird started again, before any extension is loaded, of the extensions
-    // that is_installed_package says were installed from signed packages.
-    static void install_waiting_updates(StringView packages_directory, Function<bool(StringView id)> const& is_installed_package);
+    // Installs the updates that waited until Ladybird started again, before any extension is loaded, with install, which
+    // gets the ID each file says it updates and the file, and deletes them.
+    static void install_waiting_updates(Function<ErrorOr<void>(String const& id, ByteString const& path)> const& install);
 
     explicit ExtensionUpdater(Optional<URL::URL> web_store_update_url);
     ~ExtensionUpdater();
@@ -136,11 +136,17 @@ public:
         bool waits_until_idle { false };
         // It asks for more than the installed version, which the user has to agree to.
         ExtensionPermissions added_permissions;
+        // The SHA-256 digest of the file downloaded, which is the one installed.
+        ByteBuffer sha256;
+        // What approves the update that asks for more, and no other: every download that waits for the user gets a new
+        // one. 0 for one that does not wait for the user.
+        u64 approval_token { 0 };
     };
     Optional<PendingUpdate const&> pending_update(StringView id) const;
 
-    // Installs an update that asks for more permissions, as the user agreed to them.
-    ErrorOr<void> approve_update(StringView id);
+    // Installs an update that asks for more permissions, as the user agreed to them, if it is the one that waits, which
+    // its approval token names.
+    ErrorOr<void> approve_update(StringView id, u64 approval_token);
     // Installs the update that waited for the extension to go idle, if one did.
     void extension_became_idle(StringView id);
     // Unpacks the update that waited, if one did, so that loading the extension again loads the new version.
@@ -158,7 +164,8 @@ private:
     void finish_check();
     void check_one(Candidate);
     void did_download_update(Candidate const&, String const& version, ErrorOr<ByteBuffer>);
-    void install_or_wait(String const& id, String const& version);
+    void install_or_wait(String const& id, String const& version, ByteBuffer sha256);
+    static u64 new_approval_token();
     void report_single(CheckResult, Optional<String> version = {});
     void schedule_next_automatic_check();
     static ByteString waiting_update_path(StringView id);

@@ -87,12 +87,23 @@
                 overflow-wrap: anywhere;
             }
 
+            .extension-warning {
+                grid-column: 2 / span 2;
+                color: var(--secondary-text-color);
+                overflow-wrap: anywhere;
+            }
+
             .extension-description {
                 overflow-wrap: anywhere;
             }
 
             .extension-description:empty {
                 display: none;
+            }
+
+            .extension-source {
+                color: var(--secondary-text-color);
+                font-size: 0.9em;
             }
 
             details {
@@ -669,8 +680,10 @@
                     renderIcon(extension),
                     name,
                     actions,
-                    element("div", "extension-description", extension.description)
+                    element("div", "extension-description", extension.description),
+                    element("div", "extension-source", extension.source)
                 );
+                for (const warning of extension.warnings ?? []) row.append(element("div", "extension-warning", warning));
                 if (extension.update) row.append(renderUpdate(extension));
                 if (failure && failure.id === extension.id)
                     row.append(element("div", "extension-failure", failure.error));
@@ -696,7 +709,9 @@
                 const list = element("ul");
                 for (const description of addedPermissions) list.append(element("li", null, description));
                 const approve = element("button", "secondary-button", "Update and Allow");
-                approve.addEventListener("click", () => sendAction("approveExtensionUpdate", extension.id));
+                approve.addEventListener("click", () =>
+                    sendAction("approveExtensionUpdate", extension.id)
+                );
                 notice.append(list, approve);
                 return notice;
             }

@@ -12,6 +12,7 @@ set(TEST_SOURCES
     TestPermissionsPolicy.cpp
     TestProhibitsMixedSecurityContexts.cpp
     TestRemoteViolationDirective.cpp
+    TestSameDocumentURL.cpp
     TestSiteCompatibility.cpp
     TestStorageEndpoint.cpp
     TestStorageKey.cpp

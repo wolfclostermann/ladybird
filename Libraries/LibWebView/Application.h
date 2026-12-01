@@ -52,6 +52,7 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/DownloadStore.h>
 #include <LibWebView/ExtensionHost.h>
+#include <LibWebView/ExtensionInstaller.h>
 #include <LibWebView/ExtensionRecords.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/ExternalURLHandler.h>
@@ -126,15 +127,27 @@ public:
     ErrorOr<void> reload_extension(StringView id);
     // Tries again to load an extension that could not be loaded from a folder.
     ErrorOr<void> retry_extension_load(StringView directory);
-    // Installs the unpacked extension in a folder, which is loaded from then on, as Chromium's Load Unpacked does.
-    // Loading a folder that is already installed loads it afresh.
-    ErrorOr<void> install_unpacked_extension(StringView directory);
+    // Installs the unpacked extension in a folder, which is loaded from then on, as Chromium's Load Unpacked does, once
+    // the user agrees to. Loading a folder that is already installed loads it afresh, without asking.
+    void install_unpacked_extension(StringView directory, Function<void(ErrorOr<void>)> on_complete);
     // Stops loading an extension from a folder that could not be loaded.
     void forget_extension_folder(StringView directory);
-    // Installs a packed extension, a .crx or .zip file, by unpacking it into the profile and loading it from there.
-    ErrorOr<void> install_extension_package(StringView path);
-    // Installs a downloaded update of a packed extension, which stays turned on or off as it was.
-    ErrorOr<void> install_extension_update(StringView id, StringView crx_path);
+    // Installs a packed extension, a .crx or .zip file, by unpacking it into the profile and loading it from there, once
+    // the user agrees to, if it is new or would gain permissions. It comes from a file, as its contents tell, unless it
+    // came from the Web Store. The file may be deleted once this returns.
+    void install_extension_package(StringView path, Optional<ExtensionLocation> source, Function<void(ErrorOr<void>)> on_complete);
+    // Installs a downloaded update of a packed extension, which stays turned on or off as it was. It must be the file
+    // that was downloaded, and the version its update manifest said.
+    ErrorOr<void> install_extension_update(StringView id, StringView crx_path, String const& expected_version, ReadonlyBytes expected_sha256);
+    // Puts a downloaded update of a signed package in place of its files, if it is a newer version of the extension,
+    // and the version and file expected, if they are, and deletes the file.
+    ErrorOr<void> put_extension_update_in_place(StringView id, StringView crx_path, Optional<String> expected_version, Optional<ReadonlyBytes> expected_sha256);
+    // Asks the user whether to install the update of an extension that waits for them to agree to the permissions it
+    // would gain, and installs it if they do. Only the native prompt approves an update.
+    ErrorOr<void> confirm_extension_update(StringView id, Function<void(ErrorOr<void>)> on_complete);
+    // Decides, as decide_install() does, whether files may become the extension of their ID, against the extension that
+    // holds it: one that is loaded, or else one that is installed but did not load.
+    ErrorOr<InstallDecision> decide_extension_install(StagedExtension const&, InstallRequest) const;
     // An installed extension, whether turned on or off.
     LoadedExtension const* installed_extension_with_id(StringView id) const;
     ExtensionUpdater& extension_updater() { return *m_extension_updater; }
@@ -152,6 +165,11 @@ public:
     // Asks the user whether to grant an extension the permissions that the descriptions describe. False if they
     // decline, or without a UI.
     virtual NonnullRefPtr<Core::Promise<bool>> ask_user_to_grant_extension_permissions(String const& extension_name, Vector<String> const& descriptions) const;
+    // Asks the user, as above, unless tests answer for them.
+    NonnullRefPtr<Core::Promise<bool>> confirm_extension_permissions(String const& extension_name, Vector<String> const& descriptions) const;
+    // Asks the user whether to install an extension, telling them what it may do. False if they decline, or without a
+    // UI.
+    virtual NonnullRefPtr<Core::Promise<bool>> ask_user_to_confirm_extension_install(ExtensionInstallPrompt const&) const;
     // Whether a folder was named by --load-extension, which loads it every time Ladybird starts with the option.
     bool is_extension_folder_from_command_line(ByteString const& directory) const;
     // Whether a folder is where a packed extension was unpacked into the profile, which removing it deletes.
@@ -625,7 +643,18 @@ private:
     ErrorOr<LoadedExtension> load_unrecorded_folder(ByteString const& directory);
     // Records the version an installed extension has now, as it was loaded again from its folder.
     void note_loaded_version(LoadedExtension const&);
+    // Loads an installed extension, or one --load-extension named, again from its folder, which must still hold it.
+    ErrorOr<LoadedExtension> load_installed_extension(StringView id, InstallRequest) const;
+    ErrorOr<void> check_no_install_awaits_confirmation(StringView id) const;
+    // Asks the user, or takes the answer tests gave, whether to install the files decided on.
+    void start_confirming_extension_install(LoadedExtension const&, ExtensionLocation, InstallDecision const&, Function<void(bool)> on_answer);
+    void start_confirming_extension_install(ExtensionInstallPrompt, Function<void(bool)> on_answer);
+    // Adds an extension that was installed afresh, and turns it on.
+    ErrorOr<void> add_installed_extension(LoadedExtension);
+    // Puts an extension loaded again from its folder in place of the one loaded before, which stays on or off.
+    ErrorOr<void> replace_installed_extension(LoadedExtension);
     void save_extensions_state();
+    void give_extension_records_the_ids_of_their_folders();
     ByteString content_blocker_list_path(StringView identifier) const;
     ErrorOr<void> save_content_blocker_list(ByteString const& path, ReadonlyBytes);
     enum class ContentBlockerListUpdateTrigger {
@@ -772,6 +801,17 @@ private:
 #endif
     OwnPtr<ExtensionUpdater> m_extension_updater;
     Optional<URL::URL> m_extension_web_store_url;
+    // The answer to give for the user when an extension is to be installed or asks for permissions, which only tests may
+    // give. Holding leaves the prompt open, as a user who has yet to answer does.
+    enum class ExtensionPromptAnswerForTests : u8 {
+        Accept,
+        Decline,
+        Hold,
+    };
+    Optional<ExtensionPromptAnswerForTests> m_extension_prompt_answer_for_tests;
+    // The answer tests give, if they give one.
+    Optional<NonnullRefPtr<Core::Promise<bool>>> extension_prompt_answer_for_tests() const;
+    HashTable<String> m_extension_installs_awaiting_confirmation;
     struct PendingContentBlockerListUpdate {
         String identifier;
         String name;

@@ -155,6 +155,9 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
     serialized.set("version"sv, extension.version);
     serialized.set("description"sv, extension_display_text(manifest.get_string("description"sv).value_or({}), maximum_extension_description_length));
     serialized.set("directory"sv, String::from_utf8_with_replacement_character(extension.directory));
+    // Where it came from, which tells the user who put its files where they are, and who updates them.
+    serialized.set("location"sv, extension_location_name(extension.location));
+    serialized.set("source"sv, describe_extension_location(extension.location));
     serialized.set("fromCommandLine"sv, Application::the().is_extension_folder_from_command_line(extension.directory));
     serialized.set("packed"sv, Application::the().is_unpacked_extension_package(extension.directory));
     serialized.set("manifestVersion"sv, manifest.get_integer<i64>("manifest_version"sv).value_or(0));
@@ -218,6 +221,11 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         serialized.set("backgroundRunning"sv, !is_inactive && Application::the().extension_background_view(extension.id) != nullptr);
         serialized.set("backgroundInactive"sv, is_inactive);
     }
+
+    JsonArray warnings;
+    for (auto const& warning : extension.load_warnings)
+        warnings.must_append(extension_display_text(warning, maximum_extension_title_length));
+    serialized.set("warnings"sv, move(warnings));
 
     // An update that waits for the extension to go idle, or for the user to agree to what it asks for.
     if (auto pending = Application::the().extension_updater().pending_update(extension.id); pending.has_value()) {
@@ -342,17 +350,22 @@ void ExtensionsUI::install_extension(bool package)
         return;
 
     Application::the().ask_user_for_extension_path(package)->when_resolved([weak_this = make_weak_ptr<ExtensionsUI>(), package](ByteString const& path) {
-        auto result = package ? Application::the().install_extension_package(path) : Application::the().install_unpacked_extension(path);
-        auto self = weak_this.strong_ref();
-        if (!self)
-            return;
-        if (result.is_error()) {
-            JsonObject message;
-            message.set("directory"sv, String::from_utf8_with_replacement_character(path));
-            message.set("error"sv, MUST(String::formatted("{}", result.error())));
-            self->async_send_message("installFailed"sv, move(message));
-        }
-        self->load_extensions();
+        auto on_complete = [weak_this, path](ErrorOr<void> result) {
+            auto self = weak_this.strong_ref();
+            if (!self)
+                return;
+            if (result.is_error()) {
+                JsonObject message;
+                message.set("directory"sv, String::from_utf8_with_replacement_character(path));
+                message.set("error"sv, MUST(String::formatted("{}", result.error())));
+                self->async_send_message("installFailed"sv, move(message));
+            }
+            self->load_extensions();
+        };
+        if (package)
+            Application::the().install_extension_package(path, {}, move(on_complete));
+        else
+            Application::the().install_unpacked_extension(path, move(on_complete));
     });
 }
 
@@ -393,13 +406,26 @@ void ExtensionsUI::install_from_web_store(JsonValue const& data)
     });
 }
 
+// NB: The page only asks for the native prompt, which alone approves the update, so a page made to run script here can
+//     at most show the prompt, and only after a click on it.
 void ExtensionsUI::approve_extension_update(JsonValue const& data)
 {
-    if (!data.is_string())
+    if (!data.is_string() || !has_client())
         return;
-    if (auto result = Application::the().extension_updater().approve_update(data.as_string()); result.is_error())
+    auto* page = client().page(page_id());
+    if (!page || !page->consume_transient_user_activation())
+        return;
+
+    auto result = Application::the().confirm_extension_update(data.as_string(), [weak_this = make_weak_ptr<ExtensionsUI>(), id = data.as_string()](ErrorOr<void> result) {
+        auto self = weak_this.strong_ref();
+        if (!self)
+            return;
+        if (result.is_error())
+            self->report_failure("update"sv, id, result.error());
+        self->load_extensions();
+    });
+    if (result.is_error())
         report_failure("update"sv, data.as_string(), result.error());
-    load_extensions();
 }
 
 void ExtensionsUI::forget_extension_folder(JsonValue const& data)

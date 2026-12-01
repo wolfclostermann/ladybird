@@ -54,6 +54,7 @@
 #include <LibWebView/CrashReport.h>
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/CrashReportStore.h>
+#include <LibWebView/ExtensionInstaller.h>
 #include <LibWebView/ExtensionPackage.h>
 #include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/Extensions.h>
@@ -374,6 +375,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     Vector<ByteString> extension_paths;
     Optional<u32> extension_background_idle_timeout_in_seconds;
     Optional<URL::URL> extension_web_store_url;
+    Optional<ExtensionPromptAnswerForTests> extension_prompt_answer_for_tests;
     Optional<StringView> resource_substitution_map_path;
     bool enable_autoplay = false;
     bool expose_experimental_interfaces = false;
@@ -536,6 +538,22 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
             return extension_web_store_url.has_value();
         },
     });
+    args_parser.add_option(Core::ArgsParser::Option {
+        .argument_mode = Core::ArgsParser::OptionArgumentMode::Required,
+        .help_string = "Answer for the user whenever an extension is to be installed or asks for permissions, or never answer (only with --test-mode, or under WebDriver)",
+        .long_name = "extension-prompt-answer-for-tests",
+        .value_name = "accept|decline|hold",
+        .accept_value = [&](StringView value) {
+            if (value == "accept"sv)
+                extension_prompt_answer_for_tests = ExtensionPromptAnswerForTests::Accept;
+            else if (value == "decline"sv)
+                extension_prompt_answer_for_tests = ExtensionPromptAnswerForTests::Decline;
+            else if (value == "hold"sv)
+                extension_prompt_answer_for_tests = ExtensionPromptAnswerForTests::Hold;
+            return extension_prompt_answer_for_tests.has_value();
+        },
+        .hide_mode = Core::ArgsParser::OptionHideMode::CommandLineAndMarkdown,
+    });
     args_parser.add_option(enable_autoplay, "Enable multimedia autoplay", "enable-autoplay");
     args_parser.add_option(expose_experimental_interfaces, "Expose experimental IDL interfaces", "expose-experimental-interfaces");
     args_parser.add_option(expose_internals_object, "Expose internals object", "expose-internals-object");
@@ -629,6 +647,11 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     if (extension_background_idle_timeout_in_seconds.has_value())
         m_extension_host.set_background_idle_timeout(AK::Duration::from_seconds(*extension_background_idle_timeout_in_seconds));
     m_extension_web_store_url = move(extension_web_store_url);
+    // NB: An answer given on the command line would install extensions the user was never asked about, so only a browser
+    //     run for tests takes one.
+    if (extension_prompt_answer_for_tests.has_value() && !enable_test_mode && !webdriver_browser_endpoint.has_value())
+        return Error::from_string_literal("--extension-prompt-answer-for-tests requires --test-mode or WebDriver");
+    m_extension_prompt_answer_for_tests = extension_prompt_answer_for_tests;
 
     m_browser_options = {
         .urls = {},
@@ -764,12 +787,8 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
 
     // NB: An update that waited is installed only over a signed package that was installed, so the records come first.
     load_extensions_state();
-    ExtensionUpdater::install_waiting_updates(extension_packages_path(), [&](StringView id) {
-        auto record = m_extensions_state.extensions.get(id);
-        if (!record.has_value() || !record->install.has_value())
-            return false;
-        auto location = record->install->location;
-        return location == ExtensionLocation::WebStore || location == ExtensionLocation::CrxFile;
+    ExtensionUpdater::install_waiting_updates([&](String const& id, ByteString const& path) {
+        return put_extension_update_in_place(id, path, {}, {});
     });
     load_extensions();
     m_extension_updater = make<ExtensionUpdater>(move(m_extension_web_store_url));
@@ -965,15 +984,13 @@ bool Application::is_unpacked_extension_package(ByteString const& directory) con
 
 ErrorOr<LoadedExtension> Application::load_extension_from(StringView path, Optional<ExtensionLocation> location) const
 {
-    // A packed extension's folder is named after its ID. A .crx file's manifest has the key that gives that ID; a .zip
-    // archive's has none, so the folder's name is taken as the ID.
+    // A packed extension's folder is named after its ID.
     auto directory = TRY(FileSystem::real_path(path));
-    Optional<String> id_without_key;
     auto is_package = is_unpacked_extension_package(directory);
-    if (is_package)
-        id_without_key = MUST(String::from_byte_string(LexicalPath::basename(directory)));
+    if (location.has_value() && is_package_location(*location) != is_package)
+        return Error::from_string_literal("The folder is not where extensions of its kind are");
     // NB: Until its files tell where it came from, only whether the browser unpacked them matters.
-    auto extension = TRY(load_unpacked_extension(directory, id_without_key, location.value_or(is_package ? ExtensionLocation::ZipFile : ExtensionLocation::Unpacked)));
+    auto extension = TRY(load_unpacked_extension(directory, location.value_or(is_package ? ExtensionLocation::ZipFile : ExtensionLocation::Unpacked)));
     extension.location = location.has_value() ? *location : infer_extension_location(extension, extension_packages_path());
     localize_extension(extension, settings().languages());
 
@@ -1046,6 +1063,26 @@ NonnullRefPtr<Core::Promise<bool>> Application::ask_user_to_grant_extension_perm
     return Core::Promise<bool>::resolved(false);
 }
 
+NonnullRefPtr<Core::Promise<bool>> Application::confirm_extension_permissions(String const& extension_name, Vector<String> const& descriptions) const
+{
+    return extension_prompt_answer_for_tests().value_or_lazy_evaluated([&] { return ask_user_to_grant_extension_permissions(extension_name, descriptions); });
+}
+
+Optional<NonnullRefPtr<Core::Promise<bool>>> Application::extension_prompt_answer_for_tests() const
+{
+    if (!m_extension_prompt_answer_for_tests.has_value())
+        return {};
+    switch (*m_extension_prompt_answer_for_tests) {
+    case ExtensionPromptAnswerForTests::Accept:
+        return Core::Promise<bool>::resolved(true);
+    case ExtensionPromptAnswerForTests::Decline:
+        return Core::Promise<bool>::resolved(false);
+    case ExtensionPromptAnswerForTests::Hold:
+        return Core::Promise<bool>::construct();
+    }
+    VERIFY_NOT_REACHED();
+}
+
 void Application::load_extensions_state()
 {
     m_extensions_state = {};
@@ -1057,6 +1094,7 @@ void Application::load_extensions_state()
     }
     if (!is_first_extensions_state_format(state.value())) {
         m_extensions_state = ExtensionsState::from_json(state.value());
+        give_extension_records_the_ids_of_their_folders();
         return;
     }
 
@@ -1079,16 +1117,32 @@ void Application::load_extensions_state()
     save_extensions_state();
 }
 
+void Application::give_extension_records_the_ids_of_their_folders()
+{
+    // NB: An extension's ID came from its manifest's key, if it had one, until it came from where its folder is. What it
+    //     stored under the ID it had is left where it is, as nothing can tell whether that ID was its own.
+    auto moves = m_extensions_state.give_records_the_ids_of_their_folders();
+    for (auto const& [from, to] : moves) {
+        auto storage = LexicalPath::join(profile().paths().data, "Extensions"sv, from).string();
+        if (FileSystem::exists(storage))
+            warnln("Extension {} now has the ID {}, which its folder gives it. What it stored is left in {}", from, to, storage);
+        else
+            warnln("Extension {} now has the ID {}, which its folder gives it", from, to);
+    }
+    if (!moves.is_empty())
+        save_extensions_state();
+}
+
 ErrorOr<LoadedExtension> Application::load_unrecorded_folder(ByteString const& directory)
 {
     auto extension = TRY(load_extension_from(directory));
 
     // One folder holds an installed extension, which another may not take over.
-    auto& record = m_extensions_state.record_for(extension.id);
-    if (record.install.has_value() && record.install->directory != extension.directory) {
-        dbgln("Extension {} in {} is installed from {} already", extension.id, extension.directory, record.install->directory);
-        return Error::from_string_literal("An extension with this ID is already installed from another folder");
+    if (auto decision = decide_extension_install({ extension, extension.location, extension.directory, {} }, InstallRequest::Install); decision.is_error()) {
+        dbgln("Extension {} in {} may not be installed: {}", extension.id, extension.directory, decision.error());
+        return decision.release_error();
     }
+    auto& record = m_extensions_state.record_for(extension.id);
     record.install = ExtensionInstall { .location = extension.location, .directory = extension.directory, .version = extension.version };
     m_extensions_state.unpacked_failures.remove_all_matching([&](ByteString const& path) { return path == directory; });
     save_extensions_state();
@@ -1102,6 +1156,51 @@ void Application::note_loaded_version(LoadedExtension const& extension)
         return;
     record->install->version = extension.version;
     save_extensions_state();
+}
+
+ErrorOr<InstallDecision> Application::decide_extension_install(StagedExtension const& staged, InstallRequest request) const
+{
+    auto const& id = staged.extension.id;
+    if (auto const* loaded = installed_extension_with_id(id))
+        return decide_install(InstalledExtension { loaded->location, loaded->directory, *loaded }, staged, request);
+
+    // NB: An installed extension that did not load holds its ID all the same, at the version it was installed at.
+    if (auto record = m_extensions_state.extensions.get(id); record.has_value() && record->install.has_value()) {
+        LoadedExtension recorded;
+        recorded.id = id;
+        recorded.version = record->install->version;
+        recorded.directory = record->install->directory;
+        recorded.location = record->install->location;
+        return decide_install(InstalledExtension { record->install->location, record->install->directory, recorded }, staged, request);
+    }
+    return decide_install({}, staged, request);
+}
+
+ErrorOr<LoadedExtension> Application::load_installed_extension(StringView id, InstallRequest request) const
+{
+    ByteString directory;
+    ExtensionLocation location;
+    if (auto const* loaded = installed_extension_with_id(id)) {
+        directory = loaded->directory;
+        location = loaded->location;
+    } else if (auto record = m_extensions_state.extensions.get(id); record.has_value() && record->install.has_value()) {
+        directory = record->install->directory;
+        location = record->install->location;
+    } else {
+        return Error::from_string_literal("No such extension");
+    }
+
+    // The folder must hold the extension still, at the version it had, unless an update was put in its place.
+    auto extension = TRY(load_extension_from(directory, location));
+    if (extension.id != id) {
+        dbgln("The folder {} of extension {} holds extension {} now", directory, id, extension.id);
+        return Error::from_string_literal("The extension's ID changed. Remove it, and load it again");
+    }
+    if (auto decision = decide_extension_install({ extension, location, extension.directory, {} }, request); decision.is_error()) {
+        dbgln("Extension {} in {} did not load again: {}", id, directory, decision.error());
+        return decision.release_error();
+    }
+    return extension;
 }
 
 void Application::load_extensions()
@@ -1130,13 +1229,21 @@ void Application::load_extensions()
         m_extensions.append(move(extension));
     };
 
-    // The folders --load-extension names come first, as they did before any was installed.
+    // The folders --load-extension names come first, as they did before any was installed, unless an installed
+    // extension holds the ID one of them claims.
     for (auto const& path : m_extension_paths) {
         auto extension = load_extension_from(path, ExtensionLocation::CommandLine);
-        if (extension.is_error())
+        if (extension.is_error()) {
             did_not_load(path, extension.release_error());
-        else
-            add(extension.release_value());
+            continue;
+        }
+        auto decision = decide_extension_install({ extension.value(), ExtensionLocation::CommandLine, extension.value().directory, {} }, InstallRequest::Install);
+        if (decision.is_error()) {
+            dbgln("Extension {} in {} is not loaded: {}", extension.value().id, extension.value().directory, decision.error());
+            did_not_load(path, decision.release_error());
+            continue;
+        }
+        add(extension.release_value());
     }
 
     // Then the installed extensions, each from the folder its record names.
@@ -1144,14 +1251,9 @@ void Application::load_extensions()
     for (auto& [id, record] : m_extensions_state.extensions) {
         if (!record.install.has_value())
             continue;
-        auto extension = load_extension_from(record.install->directory, record.install->location);
+        auto extension = load_installed_extension(id, InstallRequest::Reload);
         if (extension.is_error()) {
             did_not_load(record.install->directory, extension.release_error());
-            continue;
-        }
-        if (extension.value().id != id) {
-            dbgln("The folder {} of extension {} holds extension {} now", record.install->directory, id, extension.value().id);
-            did_not_load(record.install->directory, Error::from_string_literal("The folder holds another extension now"));
             continue;
         }
         if (record.install->version != extension.value().version) {
@@ -1196,8 +1298,9 @@ ErrorOr<void> Application::set_extension_enabled(StringView id, bool enabled)
         if (!index.has_value())
             return find_in(m_extensions).has_value() ? ErrorOr<void> {} : Error::from_string_literal("No such extension");
 
-        // Its files may have changed while it was off, so it is loaded afresh, as Chromium does.
-        auto reloaded = load_extension_from(m_disabled_extensions[*index].directory, m_disabled_extensions[*index].location);
+        // Its files may have changed while it was off, so it is loaded afresh, as Chromium does, but they must still be
+        // its own.
+        auto reloaded = load_installed_extension(id, InstallRequest::Reload);
         if (reloaded.is_error())
             return reloaded.release_error();
 
@@ -1239,30 +1342,148 @@ bool Application::is_extension_folder_from_command_line(ByteString const& direct
     return any_of(m_extension_paths, [&](ByteString const& path) { return names_folder(path, directory); });
 }
 
-ErrorOr<void> Application::install_unpacked_extension(StringView directory)
+// Whether the permissions an install asks for now are among those the user was shown.
+static bool asks_for_no_more_than(ExtensionPermissions const& asked, ExtensionPermissions const& shown)
 {
-    auto extension = TRY(load_extension_from(directory));
+    return all_of(asked.permissions, [&](String const& permission) { return shown.permissions.contains_slow(permission); })
+        && all_of(asked.origins, [&](String const& origin) { return shown.origins.contains_slow(origin); });
+}
 
-    // NB: The folder an extension was installed from stays its folder, though another holding it is loaded now.
+// Whether the user is asked before files are installed. Like Chromium, the browser asks before it installs an extension
+// afresh, and before another version of one gains permissions the user would be warned of. It never asks when an
+// extension is loaded again, nor of a folder --load-extension names, which are the developer's own.
+static bool install_needs_confirmation(InstallDecision const& decision, ExtensionLocation location)
+{
+    if (location == ExtensionLocation::CommandLine)
+        return false;
+    switch (decision.kind) {
+    case InstallKind::Fresh:
+        return true;
+    case InstallKind::Update:
+    case InstallKind::Reinstall:
+        return !decision.needs_approval.permissions.is_empty() || !decision.needs_approval.origins.is_empty();
+    case InstallKind::DeveloperReload:
+    case InstallKind::Reload:
+        return false;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+// NB: The user is asked about one install of an extension at a time, so that what they agree to is what is installed.
+ErrorOr<void> Application::check_no_install_awaits_confirmation(StringView id) const
+{
+    if (m_extension_installs_awaiting_confirmation.contains(id))
+        return Error::from_string_literal("This extension is waiting for you to allow it to be installed");
+    return {};
+}
+
+void Application::start_confirming_extension_install(LoadedExtension const& extension, ExtensionLocation location, InstallDecision const& decision, Function<void(bool)> on_answer)
+{
+    ExtensionInstallPrompt prompt {
+        .name = extension_display_text(extension.name, maximum_extension_name_length, extension.id),
+        .id = extension.id,
+        .version = extension.version,
+        .installed_version = {},
+        .source = MUST(String::from_utf8(describe_extension_location(location))),
+        .warnings = describe_extension_permissions(decision.needs_approval),
+    };
+    if (decision.kind != InstallKind::Fresh) {
+        if (auto const* installed = installed_extension_with_id(extension.id))
+            prompt.installed_version = installed->version;
+    }
+    start_confirming_extension_install(move(prompt), move(on_answer));
+}
+
+void Application::start_confirming_extension_install(ExtensionInstallPrompt prompt, Function<void(bool)> on_answer)
+{
+    VERIFY(!m_extension_installs_awaiting_confirmation.contains(prompt.id));
+    m_extension_installs_awaiting_confirmation.set(prompt.id);
+    auto answer = extension_prompt_answer_for_tests().value_or_lazy_evaluated([&] { return ask_user_to_confirm_extension_install(prompt); });
+    answer->when_resolved([this, id = prompt.id, on_answer = move(on_answer)](bool accepted) mutable {
+        m_extension_installs_awaiting_confirmation.remove(id);
+        on_answer(accepted);
+    });
+}
+
+ErrorOr<void> Application::confirm_extension_update(StringView id, Function<void(ErrorOr<void>)> on_complete)
+{
+    auto const* installed = installed_extension_with_id(id);
+    auto pending = m_extension_updater->pending_update(id);
+    if (!installed || !pending.has_value() || pending->waits_until_idle || pending->approval_token == 0)
+        return Error::from_string_literal("The extension has no update that waits for approval");
+    TRY(check_no_install_awaits_confirmation(id));
+
+    // NB: The user agrees to the download they are told of, which the token stands for; a later download of the
+    //     extension takes the place of this one with a token of its own, which this answer does not approve.
+    ExtensionInstallPrompt prompt {
+        .name = extension_display_text(installed->name, maximum_extension_name_length, installed->id),
+        .id = installed->id,
+        .version = pending->version,
+        .installed_version = installed->version,
+        .source = MUST(String::from_utf8(describe_extension_location(installed->location))),
+        .warnings = describe_extension_permissions(pending->added_permissions),
+    };
+    start_confirming_extension_install(move(prompt), [id = installed->id, approval_token = pending->approval_token, on_complete = move(on_complete)](bool accepted) mutable {
+        if (!accepted) {
+            on_complete({});
+            return;
+        }
+        on_complete(Application::the().extension_updater().approve_update(id, approval_token));
+    });
+    return {};
+}
+
+NonnullRefPtr<Core::Promise<bool>> Application::ask_user_to_confirm_extension_install(ExtensionInstallPrompt const&) const
+{
+    return Core::Promise<bool>::resolved(false);
+}
+
+void Application::install_unpacked_extension(StringView directory, Function<void(ErrorOr<void>)> on_complete)
+{
+    auto prepare = [&]() -> ErrorOr<Optional<InstallDecision>> {
+        auto extension = TRY(load_extension_from(directory, ExtensionLocation::Unpacked));
+        auto decision = TRY(decide_extension_install({ extension, ExtensionLocation::Unpacked, extension.directory, {} }, InstallRequest::Install));
+        m_extensions_state.unpacked_failures.remove_all_matching([&](ByteString const& path) { return names_folder(path, extension.directory); });
+        m_extension_load_errors.remove_all_matching([&](ExtensionLoadError const& error) { return names_folder(error.directory, extension.directory); });
+
+        // Loading a folder that is installed already loads it afresh, but leaves it on or off as it was.
+        if (!install_needs_confirmation(decision, ExtensionLocation::Unpacked)) {
+            TRY(replace_installed_extension(move(extension)));
+            return Optional<InstallDecision> {};
+        }
+
+        TRY(check_no_install_awaits_confirmation(extension.id));
+        auto shown = decision.needs_approval;
+        start_confirming_extension_install(extension, ExtensionLocation::Unpacked, decision, [this, directory = extension.directory, shown = move(shown), on_complete = move(on_complete)](bool accepted) mutable {
+            if (!accepted) {
+                on_complete(Error::from_string_literal("You did not allow the extension to be installed"));
+                return;
+            }
+            // NB: The folder's files may have changed while the user decided, so they are loaded again, and installed
+            //     only if they are still new and ask for no more than the user was told of.
+            auto install = [&]() -> ErrorOr<void> {
+                auto extension = TRY(load_extension_from(directory, ExtensionLocation::Unpacked));
+                auto decision = TRY(decide_extension_install({ extension, ExtensionLocation::Unpacked, extension.directory, {} }, InstallRequest::Install));
+                if (decision.kind != InstallKind::Fresh || !asks_for_no_more_than(decision.needs_approval, shown))
+                    return Error::from_string_literal("The extension changed while you decided whether to install it");
+                return add_installed_extension(move(extension));
+            };
+            on_complete(install());
+        });
+        return decision;
+    };
+
+    auto prepared = prepare();
+    if (prepared.is_error())
+        on_complete(prepared.release_error());
+    else if (!prepared.value().has_value())
+        on_complete({});
+}
+
+ErrorOr<void> Application::add_installed_extension(LoadedExtension extension)
+{
     auto& record = m_extensions_state.record_for(extension.id);
-    if (!record.install.has_value())
-        record.install = ExtensionInstall { .location = extension.location, .directory = extension.directory, .version = extension.version };
-    else if (record.install->directory == extension.directory)
-        record.install->version = extension.version;
-    m_extensions_state.unpacked_failures.remove_all_matching([&](ByteString const& path) { return names_folder(path, extension.directory); });
-    m_extension_load_errors.remove_all_matching([&](ExtensionLoadError const& error) { return names_folder(error.directory, extension.directory); });
-
-    // Loading an extension that is there already loads it afresh, and turns it on, as the user asked for it.
-    auto is_it = [&](LoadedExtension const& loaded) { return loaded.id == extension.id; };
-    if (any_of(m_extensions, is_it)) {
-        save_extensions_state();
-        return reload_extension(extension.id);
-    }
-    if (any_of(m_disabled_extensions, is_it)) {
-        save_extensions_state();
-        return set_extension_enabled(extension.id, true);
-    }
-
+    record.install = ExtensionInstall { .location = extension.location, .directory = extension.directory, .version = extension.version };
     record.settings.enabled = true;
     save_extensions_state();
 
@@ -1272,37 +1493,149 @@ ErrorOr<void> Application::install_unpacked_extension(StringView directory)
     return start_extension_background_page(m_extensions.last());
 }
 
-ErrorOr<void> Application::install_extension_package(StringView path)
+ErrorOr<void> Application::replace_installed_extension(LoadedExtension extension)
 {
-    // The unpacked files are installed like a folder the user picked, so they are loaded from then on.
-    auto directory = TRY(unpack_extension_package(path, extension_packages_path()));
-    dbgln("Unpacked extension package {} into {}", path, directory);
-    return install_unpacked_extension(directory);
+    note_loaded_version(extension);
+    auto is_it = [&](LoadedExtension const& loaded) { return loaded.id == extension.id; };
+
+    // NB: An extension the user turned off stays off, as in Chromium, with the new files ready for when it is on again.
+    if (auto index = m_disabled_extensions.find_first_index_if(is_it); index.has_value()) {
+        m_disabled_extensions[*index] = move(extension);
+        extensions_did_change();
+        return {};
+    }
+    auto index = m_extensions.find_first_index_if(is_it);
+    if (!index.has_value()) {
+        // An installed extension that did not load before does now, on or off as the user left it.
+        m_extension_load_errors.remove_all_matching([&](ExtensionLoadError const& error) { return error.directory == extension.directory; });
+        if (auto record = m_extensions_state.extensions.get(extension.id); record.has_value() && !record->settings.enabled) {
+            m_disabled_extensions.append(move(extension));
+            extensions_did_change();
+            return {};
+        }
+        m_extensions.append(move(extension));
+        extensions_did_change();
+        return start_extension_background_page(m_extensions.last());
+    }
+
+    unload_extension(m_extensions[*index].id);
+    m_extensions[*index] = move(extension);
+    extensions_did_change();
+    dbgln("Reloaded extension {} {} ({})", m_extensions[*index].name, m_extensions[*index].version, m_extensions[*index].id);
+    return start_extension_background_page(m_extensions[*index]);
 }
 
-ErrorOr<void> Application::install_extension_update(StringView id, StringView crx_path)
+void Application::install_extension_package(StringView path, Optional<ExtensionLocation> source, Function<void(ErrorOr<void>)> on_complete)
 {
-    auto const* installed = installed_extension_with_id(id);
-    if (!installed || !is_unpacked_extension_package(installed->directory))
-        return Error::from_string_literal("No such packed extension");
-
-    // The new files replace the old only once they load as an extension.
-    auto unpacked = unpack_extension_package(crx_path, extension_packages_path());
-    (void)FileSystem::remove(crx_path, FileSystem::RecursionMode::Disallowed);
-    TRY(unpacked);
-
-    if (extension_with_id(id))
-        return reload_extension(id);
-
-    auto index = m_disabled_extensions.find_first_index_if([&](LoadedExtension const& extension) { return extension.id == id; });
-    if (index.has_value()) {
-        if (auto reloaded = load_extension_from(m_disabled_extensions[*index].directory, m_disabled_extensions[*index].location); !reloaded.is_error()) {
-            note_loaded_version(reloaded.value());
-            m_disabled_extensions[*index] = reloaded.release_value();
-        }
+    // The package is unpacked into a staging folder, which is kept until the install is done or refused.
+    auto staged_or_error = stage_extension_package(path, extension_packages_path());
+    if (staged_or_error.is_error()) {
+        on_complete(staged_or_error.release_error());
+        return;
     }
-    extensions_did_change();
+    auto staged = staged_or_error.release_value();
+
+    // A file the user picked is from a file, whatever it says of itself. Only the Web Store sends its own.
+    auto location = source.value_or(staged.location);
+    if (location == ExtensionLocation::WebStore && staged.location != ExtensionLocation::CrxFile) {
+        discard_staged_package(staged);
+        on_complete(Error::from_string_literal("The Web Store sent a file that is not a signed package"));
+        return;
+    }
+
+    // The unpacked files are installed only as decided, before they take the place of anything installed.
+    auto commit = [this, location](StagedPackage const& staged, InstallKind kind) -> ErrorOr<void> {
+        auto directory = TRY(commit_staged_package(staged));
+        dbgln("Unpacked extension package into {}", directory);
+        // NB: A package installed again replaces the folder it was installed in, so the files are loaded from there.
+        auto installed = TRY(load_extension_from(directory, location));
+        if (kind != InstallKind::Fresh)
+            return replace_installed_extension(move(installed));
+        return add_installed_extension(move(installed));
+    };
+
+    auto prepare = [&]() -> ErrorOr<bool> {
+        auto extension = TRY(load_unpacked_extension(staged.staging_directory, location, staged.id));
+        auto decision = TRY(decide_extension_install({ extension, location, staged.destination, {} }, InstallRequest::Install));
+        if (!install_needs_confirmation(decision, location)) {
+            TRY(commit(staged, decision.kind));
+            return false;
+        }
+
+        TRY(check_no_install_awaits_confirmation(extension.id));
+        start_confirming_extension_install(extension, location, decision, [staged, location, decision, commit = move(commit), on_complete = move(on_complete)](bool accepted) mutable {
+            ScopeGuard discard_staging = [&] { discard_staged_package(staged); };
+            if (!accepted) {
+                on_complete(Error::from_string_literal("You did not allow the extension to be installed"));
+                return;
+            }
+            // NB: What is installed may have changed while the user decided, so the install is decided again, and goes
+            //     ahead only as what the user agreed to.
+            auto install = [&]() -> ErrorOr<void> {
+                auto extension = TRY(load_unpacked_extension(staged.staging_directory, location, staged.id));
+                auto now = TRY(Application::the().decide_extension_install({ extension, location, staged.destination, {} }, InstallRequest::Install));
+                if (now.kind != decision.kind || !asks_for_no_more_than(now.needs_approval, decision.needs_approval))
+                    return Error::from_string_literal("The installed extension changed while you decided whether to install it");
+                return commit(staged, now.kind);
+            };
+            on_complete(install());
+        });
+        return true;
+    };
+
+    auto awaiting_user = prepare();
+    if (awaiting_user.is_error() || !awaiting_user.value())
+        discard_staged_package(staged);
+    if (awaiting_user.is_error())
+        on_complete(awaiting_user.release_error());
+    else if (!awaiting_user.value())
+        on_complete({});
+}
+
+ErrorOr<void> Application::put_extension_update_in_place(StringView id, StringView crx_path, Optional<String> expected_version, Optional<ReadonlyBytes> expected_sha256)
+{
+    ScopeGuard remove_file = [&] { (void)FileSystem::remove(crx_path, FileSystem::RecursionMode::Disallowed); };
+
+    ByteString directory;
+    ExtensionLocation location;
+    if (auto const* loaded = installed_extension_with_id(id)) {
+        directory = loaded->directory;
+        location = loaded->location;
+    } else if (auto record = m_extensions_state.extensions.get(id); record.has_value() && record->install.has_value()) {
+        directory = record->install->directory;
+        location = record->install->location;
+    } else {
+        return Error::from_string_literal("No such extension");
+    }
+    if (location != ExtensionLocation::WebStore && location != ExtensionLocation::CrxFile)
+        return Error::from_string_literal("Only signed packages are updated");
+
+    // The update is the file that was downloaded, of the extension it is for, and decided on as an update of what is
+    // installed before it takes its place.
+    auto staged = TRY(stage_extension_package(crx_path, extension_packages_path()));
+    ScopeGuard discard_staging = [&] { discard_staged_package(staged); };
+    if (staged.id != id)
+        return Error::from_string_literal("The update is a different extension");
+    if (expected_sha256.has_value() && staged.package_sha256.bytes() != *expected_sha256)
+        return Error::from_string_literal("The update is not the file that was downloaded");
+    auto update = TRY(load_unpacked_extension(staged.staging_directory, location, staged.id));
+    TRY(decide_extension_install({ update, location, staged.destination, move(expected_version) }, InstallRequest::Update));
+    TRY(commit_staged_package(staged));
+
+    if (auto record = m_extensions_state.extensions.get(id); record.has_value() && record->install.has_value()) {
+        record->install->version = update.version;
+        save_extensions_state();
+    }
+    dbgln("Put version {} of extension {} in place", update.version, id);
     return {};
+}
+
+ErrorOr<void> Application::install_extension_update(StringView id, StringView crx_path, String const& expected_version, ReadonlyBytes expected_sha256)
+{
+    if (!installed_extension_with_id(id))
+        return Error::from_string_literal("No such extension");
+    TRY(put_extension_update_in_place(id, crx_path, expected_version, expected_sha256));
+    return replace_installed_extension(TRY(load_installed_extension(id, InstallRequest::Update)));
 }
 
 LoadedExtension const* Application::installed_extension_with_id(StringView id) const
@@ -1384,18 +1717,10 @@ ErrorOr<void> Application::reload_extension(StringView id)
         return Error::from_string_literal("No such extension");
 
     // An update that waited for the extension to stop running is installed now, as in Chromium.
-    if (m_extension_updater)
-        m_extension_updater->unpack_waiting_update(id);
+    auto updated = m_extension_updater && m_extension_updater->unpack_waiting_update(id);
 
     // If it no longer loads, the version that runs keeps running, and the user is told why.
-    auto reloaded = TRY(load_extension_from(m_extensions[*index].directory, m_extensions[*index].location));
-    note_loaded_version(reloaded);
-
-    unload_extension(m_extensions[*index].id);
-    m_extensions[*index] = move(reloaded);
-    extensions_did_change();
-    dbgln("Reloaded extension {} {} ({})", m_extensions[*index].name, m_extensions[*index].version, m_extensions[*index].id);
-    return start_extension_background_page(m_extensions[*index]);
+    return replace_installed_extension(TRY(load_installed_extension(id, updated ? InstallRequest::Update : InstallRequest::Reload)));
 }
 
 ErrorOr<void> Application::retry_extension_load(StringView directory)
@@ -1407,14 +1732,15 @@ ErrorOr<void> Application::retry_extension_load(StringView directory)
     auto folder = ByteString { directory };
     auto extension = [&]() -> ErrorOr<LoadedExtension> {
         // A folder that --load-extension names is loaded only while it does, and one installed by its record.
-        if (m_extension_paths.contains_slow(folder))
-            return load_extension_from(folder, ExtensionLocation::CommandLine);
+        if (m_extension_paths.contains_slow(folder)) {
+            auto loaded = TRY(load_extension_from(folder, ExtensionLocation::CommandLine));
+            TRY(decide_extension_install({ loaded, ExtensionLocation::CommandLine, loaded.directory, {} }, InstallRequest::Install));
+            return loaded;
+        }
         auto id = m_extensions_state.id_installed_from(folder);
         if (!id.has_value())
             return load_unrecorded_folder(folder);
-        auto loaded = TRY(load_extension_from(folder, m_extensions_state.extensions.get(*id)->install->location));
-        if (loaded.id != *id)
-            return Error::from_string_literal("The folder holds another extension now");
+        auto loaded = TRY(load_installed_extension(*id, InstallRequest::Reload));
         note_loaded_version(loaded);
         return loaded;
     }();

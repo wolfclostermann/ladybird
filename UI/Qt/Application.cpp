@@ -2599,8 +2599,68 @@ void Application::ask_user_to_grant_extension_permissions(u64 request_id, String
 
     QObject::connect(dialog, &QMessageBox::finished, [request_id, dialog = QPointer { dialog }, allow = QPointer { allow }](auto) {
         bool granted = dialog && allow && dialog->clickedButton() == allow;
+        if (dialog)
+            dialog->setProperty("answered", true);
         if (auto* hub = HubConnection::the_if_connected())
             hub->async_answer_extension_permissions(request_id, granted);
+    });
+    // NB: A dialog that goes with its window was never answered, which declines, so that the extension may ask again.
+    QObject::connect(dialog, &QObject::destroyed, [request_id](QObject* object) {
+        if (object->property("answered").toBool())
+            return;
+        if (auto* hub = HubConnection::the_if_connected())
+            hub->async_answer_extension_permissions(request_id, false);
+    });
+
+    dialog->open();
+}
+
+// Like Chromium's and Firefox's install prompts, which say where the extension comes from and what it may do. The text is
+// all plain, as the name is the extension's own, and Install is turned on only after a moment, so that a click or key
+// press meant for something else, as the dialog opens, does not install it.
+void Application::ask_user_to_confirm_extension_install(u64 request_id, String const& name, String const& id, String const& version, Optional<String> const& installed_version, String const& source, Vector<String> const& warnings) const
+{
+    static constexpr int install_button_delay_in_milliseconds = 1000;
+
+    auto* dialog = new QMessageBox(m_active_window);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setIcon(QMessageBox::Question);
+    dialog->setTextFormat(Qt::PlainText);
+    dialog->setWindowTitle(installed_version.has_value() ? "Update extension" : "Add extension");
+    dialog->setText(qstring_from_ak_string(installed_version.has_value()
+            ? MUST(String::formatted("Update \u201C{}\u201D from version {} to {}?", name, *installed_version, version))
+            : MUST(String::formatted("Add \u201C{}\u201D {}?", name, version))));
+
+    StringBuilder details;
+    details.appendff("{}\nID: {}", source, id);
+    if (!warnings.is_empty()) {
+        details.append(installed_version.has_value() ? "\n\nIt would also be able to:"sv : "\n\nIt can:"sv);
+        for (auto const& warning : warnings)
+            details.appendff("\n\u2022 {}", warning);
+    }
+    dialog->setInformativeText(qstring_from_ak_string(details.to_string_without_validation()));
+
+    auto* install = dialog->addButton(installed_version.has_value() ? "Update" : "Add extension", QMessageBox::AcceptRole);
+    // Cancelling is the default, so that a stray Return installs nothing.
+    dialog->setDefaultButton(dialog->addButton(QMessageBox::Cancel));
+    install->setEnabled(false);
+    QTimer::singleShot(install_button_delay_in_milliseconds, install, [install = QPointer { install }] {
+        if (install)
+            install->setEnabled(true);
+    });
+
+    QObject::connect(dialog, &QMessageBox::finished, [request_id, dialog = QPointer { dialog }, install = QPointer { install }](auto) {
+        bool accepted = dialog && install && dialog->clickedButton() == install;
+        if (dialog)
+            dialog->setProperty("answered", true);
+        if (auto* hub = HubConnection::the_if_connected())
+            hub->async_answer_extension_install(request_id, accepted);
+    });
+    QObject::connect(dialog, &QObject::destroyed, [request_id](QObject* object) {
+        if (object->property("answered").toBool())
+            return;
+        if (auto* hub = HubConnection::the_if_connected())
+            hub->async_answer_extension_install(request_id, false);
     });
 
     dialog->open();

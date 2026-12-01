@@ -419,6 +419,11 @@ void HubConnection::app_ask_user_to_grant_extension_permissions(u64 request_id, 
     Application::the().ask_user_to_grant_extension_permissions(request_id, extension_name, descriptions);
 }
 
+void HubConnection::app_ask_user_to_confirm_extension_install(u64 request_id, String name, String id, String version, Optional<String> installed_version, String source, Vector<String> warnings)
+{
+    Application::the().ask_user_to_confirm_extension_install(request_id, name, id, version, installed_version, source, warnings);
+}
+
 void HubConnection::download_added(Hub::DownloadState download)
 {
     RemoteDownloads::the().did_add(download);

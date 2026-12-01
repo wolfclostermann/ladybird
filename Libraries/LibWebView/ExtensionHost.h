@@ -21,6 +21,7 @@
 #include <LibURL/Forward.h>
 #include <LibURL/Origin.h>
 #include <LibWebCommon/Forward.h>
+#include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/ExtensionBackgroundLifetimes.h>
 #include <LibWebView/Forward.h>
@@ -162,6 +163,8 @@ private:
         String type;
         u64 frame_id { 0 };
         String url;
+        // The document the renderer says made the call, which the UI process finds only among those the page hosts.
+        Optional<Web::HTML::CrossProcessId> document_id;
     };
 
     void call(WebContentPage&, LoadedExtension const&, Context const&, StringView api, JsonArray const& arguments, Completion);
@@ -207,7 +210,7 @@ private:
     void history_call(StringView function, JsonArray const& arguments, Completion);
     void search_query(WebContentPage&, LoadedExtension const&, JsonArray const& arguments, Completion);
     void bookmarks_call(StringView function, JsonArray const& arguments, Completion);
-    void permissions_call(LoadedExtension const&, StringView function, JsonArray const& arguments, Completion);
+    void permissions_call(WebContentPage&, LoadedExtension const&, Context const&, StringView function, JsonArray const& arguments, Completion);
     CallResult notifications_call(LoadedExtension const&, StringView function, JsonArray const& arguments);
     void show_notification(LoadedExtension const&, String const& notification_id, JsonObject options, Optional<u64> replaces);
     CallResult open_action_popup(LoadedExtension const&, JsonValue const& options);
@@ -276,6 +279,10 @@ private:
     // The tabs that the activeTab permission lets each extension at, by extension ID and then view ID, with the origin
     // each tab showed when the user invoked the extension.
     HashMap<String, HashMap<u64, URL::Origin>> m_active_tab_grants;
+    // The extensions whose permissions.request waits for the user, each by the number of its prompt, as Chromium lets an
+    // extension ask one thing at a time.
+    HashMap<String, u64> m_pending_permission_prompts;
+    u64 m_next_permission_prompt { 0 };
 
     // The tabs that extensions were told of, which they are told are gone once they are.
     HashTable<u64> m_announced_tabs;

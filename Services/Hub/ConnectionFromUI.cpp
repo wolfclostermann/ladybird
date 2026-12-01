@@ -250,6 +250,11 @@ void ConnectionFromUI::answer_extension_permissions(u64 request_id, bool granted
     Application::the().did_answer_extension_permissions(request_id, granted);
 }
 
+void ConnectionFromUI::answer_extension_install(u64 request_id, bool accepted)
+{
+    Application::the().did_answer_extension_install(request_id, accepted);
+}
+
 static DownloadState state_of_download(WebView::FileDownloader::Download const& download)
 {
     DownloadState state;
