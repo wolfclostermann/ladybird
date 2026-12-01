@@ -1292,6 +1292,13 @@ def check_document_claims(session, web_page, log, trust_id):
     wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names no document in frame 0" in text, "the log of a call naming no document")
     print("PASS: extension calls name their document, and the browser logs a claim of another")
 
+    # A content script's call from a frame the browser doesn't know is refused, even one that claims to show the first
+    # document of a new frame, which the browser hears of before scripts run in it.
+    for url in ("about:blank", "about:srcdoc"):
+        result = call(frameId=2**40 + 7, url=url)
+        assert result.startswith("error") and "frame of the content script is gone" in result, f"{url}: {result}"
+    print("PASS: a content script's call from a frame the browser doesn't know is refused")
+
 
 # A content script runs in a frame's first document before the frame has loaded anything, and may call the extension at
 # once, as Vimium's do. The renderer tells the browser of the frame before that, so the browser knows the frame each call
