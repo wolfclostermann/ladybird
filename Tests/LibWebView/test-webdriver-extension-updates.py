@@ -122,6 +122,11 @@ def install_failure(session, expected):
     )
 
 
+# A click on the button, as the user's, which opens the prompt that approves an update only after one.
+def click_update_and_allow(session, extension_id):
+    session.click(f".extension[data-id='{extension_id}'] .extension-update button")
+
+
 def row_text(session, extension_id):
     return session.run(f"return document.querySelector(`.extension[data-id='{extension_id}']`)?.textContent ?? ''")
 
@@ -214,13 +219,17 @@ def check_updates_while_idle(session, store, owner_key, extension_id, work):
     assert "Read and change your browsing history" in text, text
     assert session.run(f"return document.querySelector(`.extension[data-id='{extension_id}'] .extension-version`).textContent") == "2.0"
 
-    # Only the approval of the download that waits installs it, and only that file.
-    session.run("sendAction('approveExtensionUpdate', { id: arguments[0], approvalToken: '1' })", extension_id)
+    # Only the user approves an update, in the native prompt, which a script on about:extensions can't open without a
+    # click on the page: here, once the activation of the click on Check for Updates has run out.
+    time.sleep(6)
+    session.run("sendAction('approveExtensionUpdate', arguments[0])", extension_id)
     time.sleep(1)
     assert version_shown(session, extension_id) == "2.0"
+
+    # And the approval installs only the download it was given for.
     waiting = updates_folder(work) / f"{extension_id}.crx.needs-approval"
     waiting.write_bytes(pack_version(work, "3.0", owner_key, ("storage", "history", "tabs")))
-    tests["click_row_button"](session, extension_id, "Update and Allow")
+    click_update_and_allow(session, extension_id)
     time.sleep(1)
     assert version_shown(session, extension_id) == "2.0"
     print("PASS: an approval installs only the download it was given for")
@@ -231,7 +240,7 @@ def check_updates_while_idle(session, store, owner_key, extension_id, work):
         lambda text: "asks for more permissions" in text,
         "the update that asks for more permissions, again",
     )
-    tests["click_row_button"](session, extension_id, "Update and Allow")
+    click_update_and_allow(session, extension_id)
     wait_for_version(session, extension_id, "3.0")
     print("PASS: an update that asks for more permissions installs once the user allows it")
 
@@ -376,6 +385,19 @@ def check_install_prompt(webdriver_binary, store, owner_key, extension_id):
             install_failure(session, "did not allow the extension to be installed")
             assert version_shown(session, extension_id) == "1.0"
             print("PASS: installing an extension again asks only if it would gain permissions")
+
+            # An update that would gain it waits for the user, and is not installed if they decline in the prompt.
+            session.click("#check-updates")
+            session.wait_for(
+                f"return document.querySelector(`.extension[data-id='{extension_id}'] .extension-update`)?.textContent ?? ''",
+                lambda text: "asks for more permissions" in text,
+                "the update that asks for more permissions",
+            )
+            click_update_and_allow(session, extension_id)
+            time.sleep(1)
+            assert version_shown(session, extension_id) == "1.0"
+            assert "asks for more permissions" in row_text(session, extension_id)
+            print("PASS: an update the user declines in the prompt is not installed")
 
 
 def check_prompt_answer_needs_tests(work):

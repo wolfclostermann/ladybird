@@ -142,6 +142,9 @@ public:
     // Puts a downloaded update of a signed package in place of its files, if it is a newer version of the extension,
     // and the version and file expected, if they are, and deletes the file.
     ErrorOr<void> put_extension_update_in_place(StringView id, StringView crx_path, Optional<String> expected_version, Optional<ReadonlyBytes> expected_sha256);
+    // Asks the user whether to install the update of an extension that waits for them to agree to the permissions it
+    // would gain, and installs it if they do. Only the native prompt approves an update.
+    ErrorOr<void> confirm_extension_update(StringView id, Function<void(ErrorOr<void>)> on_complete);
     // Decides, as decide_install() does, whether files may become the extension of their ID, against the extension that
     // holds it: one that is loaded, or else one that is installed but did not load.
     ErrorOr<InstallDecision> decide_extension_install(StagedExtension const&, InstallRequest) const;
@@ -643,6 +646,7 @@ private:
     ErrorOr<void> check_no_install_awaits_confirmation(StringView id) const;
     // Asks the user, or takes the answer tests gave, whether to install the files decided on.
     void start_confirming_extension_install(LoadedExtension const&, ExtensionLocation, InstallDecision const&, Function<void(bool)> on_answer);
+    void start_confirming_extension_install(ExtensionInstallPrompt, Function<void(bool)> on_answer);
     // Adds an extension that was installed afresh, and turns it on.
     ErrorOr<void> add_installed_extension(LoadedExtension);
     // Puts an extension loaded again from its folder in place of the one loaded before, which stays on or off.

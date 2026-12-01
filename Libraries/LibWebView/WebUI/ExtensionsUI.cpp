@@ -229,9 +229,6 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
         JsonObject update;
         update.set("version"sv, pending->version);
         update.set("waitsUntilIdle"sv, pending->waits_until_idle);
-        // NB: As a string, which a JavaScript number could not hold exactly.
-        if (pending->approval_token != 0)
-            update.set("approvalToken"sv, String::number(pending->approval_token));
         JsonArray added;
         for (auto const& permission : pending->added_permissions.permissions) {
             if (auto description = describe_extension_permission(permission); description.has_value())
@@ -406,20 +403,26 @@ void ExtensionsUI::install_from_web_store(JsonValue const& data)
     });
 }
 
+// NB: The page only asks for the native prompt, which alone approves the update, so a page made to run script here can
+//     at most show the prompt, and only after a click on it.
 void ExtensionsUI::approve_extension_update(JsonValue const& data)
 {
-    if (!data.is_object())
+    if (!data.is_string() || !has_client())
         return;
-    auto id = data.as_object().get_string("id"sv);
-    auto token = data.as_object().get_string("approvalToken"sv);
-    if (!id.has_value() || !token.has_value())
+    auto* page = client().page(page_id());
+    if (!page || !page->consume_transient_user_activation())
         return;
-    auto approval_token = token->to_number<u64>();
-    if (!approval_token.has_value())
-        return;
-    if (auto result = Application::the().extension_updater().approve_update(*id, *approval_token); result.is_error())
-        report_failure("update"sv, *id, result.error());
-    load_extensions();
+
+    auto result = Application::the().confirm_extension_update(data.as_string(), [weak_this = make_weak_ptr<ExtensionsUI>(), id = data.as_string()](ErrorOr<void> result) {
+        auto self = weak_this.strong_ref();
+        if (!self)
+            return;
+        if (result.is_error())
+            self->report_failure("update"sv, id, result.error());
+        self->load_extensions();
+    });
+    if (result.is_error())
+        report_failure("update"sv, data.as_string(), result.error());
 }
 
 void ExtensionsUI::forget_extension_folder(JsonValue const& data)

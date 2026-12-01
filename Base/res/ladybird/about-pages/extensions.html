@@ -704,7 +704,7 @@
                 for (const description of addedPermissions) list.append(element("li", null, description));
                 const approve = element("button", "secondary-button", "Update and Allow");
                 approve.addEventListener("click", () =>
-                    sendAction("approveExtensionUpdate", { id: extension.id, approvalToken: extension.update.approvalToken })
+                    sendAction("approveExtensionUpdate", extension.id)
                 );
                 notice.append(list, approve);
                 return notice;

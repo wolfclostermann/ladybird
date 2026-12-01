@@ -1357,7 +1357,6 @@ ErrorOr<void> Application::check_no_install_awaits_confirmation(StringView id) c
 
 void Application::start_confirming_extension_install(LoadedExtension const& extension, ExtensionLocation location, InstallDecision const& decision, Function<void(bool)> on_answer)
 {
-    VERIFY(!m_extension_installs_awaiting_confirmation.contains(extension.id));
     ExtensionInstallPrompt prompt {
         .name = extension_display_text(extension.name, maximum_extension_name_length, extension.id),
         .id = extension.id,
@@ -1370,15 +1369,48 @@ void Application::start_confirming_extension_install(LoadedExtension const& exte
         if (auto const* installed = installed_extension_with_id(extension.id))
             prompt.installed_version = installed->version;
     }
+    start_confirming_extension_install(move(prompt), move(on_answer));
+}
 
-    m_extension_installs_awaiting_confirmation.set(extension.id);
+void Application::start_confirming_extension_install(ExtensionInstallPrompt prompt, Function<void(bool)> on_answer)
+{
+    VERIFY(!m_extension_installs_awaiting_confirmation.contains(prompt.id));
+    m_extension_installs_awaiting_confirmation.set(prompt.id);
     auto answer = m_extension_prompt_answer_for_tests.has_value()
         ? Core::Promise<bool>::resolved(bool { *m_extension_prompt_answer_for_tests })
         : ask_user_to_confirm_extension_install(prompt);
-    answer->when_resolved([this, id = extension.id, on_answer = move(on_answer)](bool accepted) mutable {
+    answer->when_resolved([this, id = prompt.id, on_answer = move(on_answer)](bool accepted) mutable {
         m_extension_installs_awaiting_confirmation.remove(id);
         on_answer(accepted);
     });
+}
+
+ErrorOr<void> Application::confirm_extension_update(StringView id, Function<void(ErrorOr<void>)> on_complete)
+{
+    auto const* installed = installed_extension_with_id(id);
+    auto pending = m_extension_updater->pending_update(id);
+    if (!installed || !pending.has_value() || pending->waits_until_idle || pending->approval_token == 0)
+        return Error::from_string_literal("The extension has no update that waits for approval");
+    TRY(check_no_install_awaits_confirmation(id));
+
+    // NB: The user agrees to the download they are told of, which the token stands for; a later download of the
+    //     extension takes the place of this one with a token of its own, which this answer does not approve.
+    ExtensionInstallPrompt prompt {
+        .name = extension_display_text(installed->name, maximum_extension_name_length, installed->id),
+        .id = installed->id,
+        .version = pending->version,
+        .installed_version = installed->version,
+        .source = MUST(String::from_utf8(describe_extension_location(installed->location))),
+        .warnings = describe_extension_permissions(pending->added_permissions),
+    };
+    start_confirming_extension_install(move(prompt), [id = installed->id, approval_token = pending->approval_token, on_complete = move(on_complete)](bool accepted) mutable {
+        if (!accepted) {
+            on_complete({});
+            return;
+        }
+        on_complete(Application::the().extension_updater().approve_update(id, approval_token));
+    });
+    return {};
 }
 
 NonnullRefPtr<Core::Promise<bool>> Application::ask_user_to_confirm_extension_install(ExtensionInstallPrompt const&) const
