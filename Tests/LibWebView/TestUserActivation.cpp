@@ -18,6 +18,8 @@
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/Utilities.h>
+#include <LibWebView/WebContentClient.h>
+#include <LibWebView/WebContentPage.h>
 
 namespace {
 
@@ -226,4 +228,49 @@ TEST_CASE(user_activation)
     press_gamepad_button(gamepad_page.client(), gamepad);
     VERIFY(gamepad_page.has_transient_user_activation());
     outln("a gamepad user gesture for a document allowed to use gamepads again gives activation");
+}
+
+// Opening a popup uses up the activation of the press that let the page open it, in the UI process as in the renderer.
+// A compromised renderer that skips its own consumption still gets one popup per press.
+
+TEST_CASE(a_press_lets_a_renderer_open_one_popup)
+{
+    Test::HeadlessTestEnvironment environment { "TestUserActivation"sv };
+
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    VERIFY(app->blocks_pop_ups());
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto view = WebView::HeadlessWebView::create(TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string())), { 800, 600 });
+
+    size_t loads_finished = 0;
+    view->on_load_finish = [&](auto const&) { ++loads_finished; };
+    Core::EventLoop::current().spin_until([&]() { return loads_finished >= 1; });
+
+    size_t popups_opened = 0;
+    view->on_new_web_view = [&](auto, auto, auto&) {
+        ++popups_opened;
+        return String {};
+    };
+
+    view->load_html("<!DOCTYPE html><button onclick=\"document.title = 'Clicked'\" style=\"position:fixed;left:0;top:0;width:800px;height:600px\">Click</button>"sv);
+    Core::EventLoop::current().spin_until([&]() { return loads_finished >= 2; });
+
+    bool clicked = false;
+    view->on_title_change = [&](auto const&) { clicked = true; };
+    click(*view, { 400, 300 }, Web::UIEvents::MouseButton::Primary);
+    Core::EventLoop::current().spin_until([&]() { return clicked; });
+    view_count_after_a_while();
+    VERIFY(view->page().has_transient_user_activation());
+
+    // The renderer asks for two popups for the one press, without consuming the activation in between.
+    auto request_popup = [&] {
+        auto& page = view->page();
+        (void)static_cast<WebContentClientStub&>(page.client()).did_request_new_web_view(page.id(), Web::HTML::ActivateTab::Yes, {}, view->traversable().id(), {}, false, {});
+    };
+    request_popup();
+    request_popup();
+    EXPECT_EQ(popups_opened, 1u);
+    EXPECT(!view->page().has_transient_user_activation());
+    outln("a press lets a renderer open one popup");
 }
