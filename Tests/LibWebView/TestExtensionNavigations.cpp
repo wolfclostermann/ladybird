@@ -186,15 +186,16 @@ TEST_CASE(sandboxed_pages_of_an_extension_load_its_files)
         "sandbox": {"pages": ["sandboxed.html"]}
     })"sv));
     // NB: The frames report whether their script ran. One that never runs leaves the page to say so once it gives up.
+    //     The page's script is a file of its own, as an extension page's Content-Security-Policy refuses inline script.
     TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "page.html"sv).string(), R"(<!DOCTYPE html><title>waiting</title>
-        <script>
-            const results = {};
-            const report = () => { if (Object.keys(results).length === 2) document.title = `${results.listed} ${results.unlisted}`; };
-            onmessage = event => { results[event.data] = "ran"; report(); };
-            setTimeout(() => { results.listed ??= "refused"; results.unlisted ??= "refused"; report(); }, 3000);
-        </script>
+        <script src="page.js"></script>
         <iframe sandbox="allow-scripts" src="sandboxed.html"></iframe>
         <iframe sandbox="allow-scripts" src="unlisted.html"></iframe>)"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "page.js"sv).string(), R"(
+        const results = {};
+        const report = () => { if (Object.keys(results).length === 2) document.title = `${results.listed} ${results.unlisted}`; };
+        onmessage = event => { results[event.data] = "ran"; report(); };
+        setTimeout(() => { results.listed ??= "refused"; results.unlisted ??= "refused"; report(); }, 3000);)"sv));
     TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "sandboxed.html"sv).string(), R"(<!DOCTYPE html><script src="listed.js"></script>)"sv));
     TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "unlisted.html"sv).string(), R"(<!DOCTYPE html><script src="unlisted.js"></script>)"sv));
     TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "listed.js"sv).string(), R"(parent.postMessage("listed", "*");)"sv));

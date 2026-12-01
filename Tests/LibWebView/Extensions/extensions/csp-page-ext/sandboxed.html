@@ -1,0 +1,6 @@
+<!DOCTYPE html>
+<script>
+    // A sandboxed page may run inline script, but has an opaque origin and none of the extension's APIs.
+    window.sandboxed = { inlineRan: true, origin: self.origin, runtime: typeof chrome === "undefined" ? "undefined" : typeof chrome.runtime };
+</script>
+<script src="sandboxed.js"></script>

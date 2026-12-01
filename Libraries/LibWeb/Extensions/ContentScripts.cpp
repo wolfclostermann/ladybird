@@ -313,11 +313,16 @@ static Extension const* extension_with_id(StringView id)
     return nullptr;
 }
 
-// The pages of an extension, such as its background page, get the extension APIs in their own realm.
+// The pages of an extension, such as its background page, get the extension APIs in their own realm, as long as they have
+// the extension's origin. The pages its manifest lists as sandboxed have an opaque origin, and get none, as in Chromium.
+// https://developer.chrome.com/docs/extensions/reference/manifest/sandbox
 static void set_up_extension_page(DOM::Document& document)
 {
     auto const& url = document.url();
     if (url.scheme() != "chrome-extension"sv)
+        return;
+    auto const& origin = document.origin();
+    if (origin.is_opaque() || origin.scheme() != "chrome-extension"sv || origin.host().serialize() != url.serialized_host())
         return;
     auto const* extension = extension_with_id(url.serialized_host());
     if (!extension || document.extension_context(extension->id))

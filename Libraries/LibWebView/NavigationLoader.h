@@ -76,7 +76,7 @@ public:
 
     void refuse_made_up_privileged_urls(WebContentClient const& population_worker, Web::HTML::NavigationPopulationResult&) const;
     void did_finish_navigation_params_creation(Web::HTML::NavigationPopulationResult);
-    void acquire_response_body(WebContentClient const& population_worker, Function<void(bool)> completion_steps);
+    void acquire_response_body(WebContentClient const& population_worker, CanonicalNavigable const&, Function<void(bool)> completion_steps);
     void obtain_the_response_policies(CanonicalNavigable const&);
     void check_the_responses_adherence_to_its_embedder_policy(CanonicalNavigable const&);
     // Moves the response to the document host's RequestServer for its top-level site, if different.
@@ -138,7 +138,8 @@ private:
     void read_local_file_for_response();
     Optional<LocalFileRoot> root_of_local_file(ByteString const& canonical_path) const;
     void did_read_local_file_for_response(ErrorOr<LocalFile>);
-    void read_privileged_document_for_response();
+    void read_privileged_document_for_response(WebContentClient const& population_worker, CanonicalNavigable const&);
+    void apply_content_security_policies_of_extension_page(HTTP::HeaderList&);
 
     void determine_the_origin_of_the_response();
     bool reported_urls_match_the_response_url(URL::URL const&) const;

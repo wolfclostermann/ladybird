@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "CSP page",
+  "version": "1.0",
+  "description": "Pages that try what an extension's Content Security Policy forbids them: inline script, event handler attributes, eval, script from elsewhere and WebAssembly.",
+  "sandbox": { "pages": ["sandboxed.html"] }
+}

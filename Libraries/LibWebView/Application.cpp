@@ -1323,6 +1323,24 @@ bool Application::extension_may_see_session(StringView id, IsPrivate is_private)
     return is_private == IsPrivate::No || is_extension_allowed_in_private(id);
 }
 
+// https://developer.chrome.com/docs/extensions/reference/manifest/incognito
+bool Application::may_load_extension_document(URL::URL const& url, IsPrivate is_private, IsTopLevel is_top_level) const
+{
+    VERIFY(url.scheme() == "chrome-extension"sv);
+    if (is_private == IsPrivate::No)
+        return true;
+    if (is_top_level == IsTopLevel::Yes)
+        return false;
+    return extension_may_see_session(url.serialized_host(), is_private);
+}
+
+bool Application::extension_may_open_in_session(StringView id, URL::URL const& url, IsPrivate is_private) const
+{
+    if (!extension_may_see_session(id, is_private))
+        return false;
+    return url.scheme() != "chrome-extension"sv || may_load_extension_document(url, is_private, IsTopLevel::Yes);
+}
+
 ErrorOr<void> Application::set_extension_allowed_in_private(StringView id, bool allowed)
 {
     auto const* extension = installed_extension_with_id(id);
@@ -2013,8 +2031,7 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
     //     that creates its document, so no other process need read it. See NavigationLoader.
     // Private browsing shows nothing of an extension the user didn't allow there, not even the files it makes
     // accessible to the web, as in Firefox, so a page can't tell from them which extensions the user has.
-    // FIXME: A navigation of a private tab to an extension's file is read by NavigationLoader, which doesn't check
-    //        this yet. That belongs with keeping extension pages out of private tabs.
+    // NB: NavigationLoader checks the same for a navigation to an extension's file. See may_load_extension_document().
     if (auto const* extension = extension_with_id(url.serialized_host()); extension && !extension_may_see_session(extension->id, page.client().is_private()))
         return Error::from_errno(EACCES);
 

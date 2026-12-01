@@ -301,7 +301,7 @@ public:
         m_loader->did_finish_navigation_params_creation(move(result));
 
         Optional<bool> acquired;
-        m_loader->acquire_response_body(m_view.page().client(), [&](bool succeeded) { acquired = succeeded; });
+        m_loader->acquire_response_body(m_view.page().client(), m_view.traversable(), [&](bool succeeded) { acquired = succeeded; });
         Core::EventLoop::current().spin_until([&] { return acquired.has_value(); });
         if (!*acquired)
             return false;
@@ -320,7 +320,7 @@ public:
         m_loader->did_finish_navigation_params_creation(move(result));
 
         Optional<bool> acquired;
-        m_loader->acquire_response_body(m_view.page().client(), [&](bool succeeded) { acquired = succeeded; });
+        m_loader->acquire_response_body(m_view.page().client(), m_view.traversable(), [&](bool succeeded) { acquired = succeeded; });
         Core::EventLoop::current().spin_until([&] { return acquired.has_value(); });
         return *acquired;
     }
@@ -644,7 +644,7 @@ TEST_CASE(ui_process_reads_the_local_file_of_a_navigation)
         loader->did_finish_navigation_params_creation(move(result));
 
         Optional<bool> acquired;
-        loader->acquire_response_body(view->page().client(), [&](bool succeeded) { acquired = succeeded; });
+        loader->acquire_response_body(view->page().client(), view->traversable(), [&](bool succeeded) { acquired = succeeded; });
         Core::EventLoop::current().spin_until([&] { return acquired.has_value(); });
         EXPECT(*acquired);
         return loader->take_result().navigation_params;
@@ -696,7 +696,7 @@ TEST_CASE(ui_process_reads_the_pages_of_the_browser)
         loader->did_finish_navigation_params_creation(move(result));
 
         Optional<bool> acquired;
-        loader->acquire_response_body(view->page().client(), [&](bool succeeded) { acquired = succeeded; });
+        loader->acquire_response_body(view->page().client(), view->traversable(), [&](bool succeeded) { acquired = succeeded; });
         Core::EventLoop::current().spin_until([&] { return acquired.has_value(); });
         if (!*acquired)
             return {};

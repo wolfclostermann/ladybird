@@ -13,6 +13,7 @@
 #include <LibCore/File.h>
 #include <LibCore/Socket.h>
 #include <LibCore/TCPServer.h>
+#include <LibCore/Timer.h>
 #include <LibGfx/SystemTheme.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
@@ -170,4 +171,79 @@ TEST_CASE(extensions_stay_out_of_private_browsing_until_allowed)
     EXPECT(app->set_extension_allowed_in_private(never_id, true).is_error());
     EXPECT(!app->is_extension_allowed_in_private(never_id));
     EXPECT(app->set_extension_allowed_in_private("abcdefghijklmnopabcdefghijklmnop"sv, true).is_error());
+}
+
+// Private browsing shows no extension's page as a page of its own, not even one of an extension the user allowed
+// there, as an extension's pages belong to the regular session, as in Chromium. A page there may frame the pages an
+// extension makes accessible to the web only once the user allows the extension there.
+TEST_CASE(extension_pages_stay_out_of_private_browsing)
+{
+    Test::HeadlessTestEnvironment environment { "TestExtensionPrivateBrowsing"sv };
+
+    auto directory = TRY_OR_FAIL(make_extension(environment.directory(), "pages-ext"sv, R"({"manifest_version": 3, "name": "Pages", "version": "1",
+        "web_accessible_resources": [{"resources": ["frame.html", "frame.js"], "matches": ["<all_urls>"]}]})"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(directory, "page.html"sv).string(), "<!DOCTYPE html><title>extension page</title>"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(directory, "frame.html"sv).string(), "<!DOCTYPE html><script src=\"frame.js\"></script>"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(directory, "frame.js"sv).string(), "parent.postMessage(\"frame loaded\", \"*\");"sv));
+
+    auto profile_directory = LexicalPath::join(environment.directory(), "profile"sv).string();
+    auto profile_path = ByteString::formatted("--profile-path={}", profile_directory);
+    auto load_pages = ByteString::formatted("--load-extension={}", directory);
+    StringView arguments[] = { profile_path.view(), load_pages.view() };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>(arguments));
+    VERIFY(app->extensions().size() == 1);
+    auto id = app->extensions().first().id;
+    auto page_url = URL::Parser::basic_parse(ByteString::formatted("chrome-extension://{}/page.html", id)).release_value();
+
+    PageServer server { ByteString::formatted(R"~~~(<!DOCTYPE html><script>
+let loaded = false;
+addEventListener("message", event => {{ loaded = event.data === "frame loaded"; }});
+</script><iframe src="chrome-extension://{}/frame.html" onload="setTimeout(() => document.title = loaded ? 'frame loaded' : 'frame refused', 200)"></iframe>)~~~",
+        id) };
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+    auto title_of = [&](URL::URL const& url, WebView::IsPrivate is_private) {
+        auto view = WebView::HeadlessWebView::create(theme, { 800, 600 }, is_private);
+        Optional<String> title;
+        bool finished = false;
+        view->on_title_change = [&](auto const& new_title) {
+            auto text = new_title.to_utf8_but_should_be_ported_to_utf16();
+            if (text.is_one_of("extension page"sv, "frame loaded"sv, "frame refused"sv))
+                title = move(text);
+        };
+        // NB: A page that isn't shown has no title of its own, so a little while after its load finishes, it won't.
+        bool waited = false;
+        auto timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(500), [&] { waited = true; });
+        view->on_load_finish = [&](URL::URL const&) {
+            if (!finished)
+                timer->start();
+            finished = true;
+        };
+        view->load_from_browser_ui(url);
+        Core::EventLoop::current().spin_until([&] { return title.has_value() || waited; });
+        return title.value_or("not shown"_string);
+    };
+
+    EXPECT(app->may_load_extension_document(page_url, WebView::IsPrivate::No, WebView::Application::IsTopLevel::Yes));
+    EXPECT(!app->may_load_extension_document(page_url, WebView::IsPrivate::Yes, WebView::Application::IsTopLevel::Yes));
+    EXPECT(!app->may_load_extension_document(page_url, WebView::IsPrivate::Yes, WebView::Application::IsTopLevel::No));
+    EXPECT(app->extension_may_open_in_session(id, page_url, WebView::IsPrivate::No));
+    EXPECT(!app->extension_may_open_in_session(id, page_url, WebView::IsPrivate::Yes));
+    EXPECT(!app->extension_may_open_in_session(id, server.url(), WebView::IsPrivate::Yes));
+
+    EXPECT_EQ(title_of(page_url, WebView::IsPrivate::No), "extension page"sv);
+    EXPECT_EQ(title_of(server.url(), WebView::IsPrivate::No), "frame loaded"sv);
+    EXPECT_EQ(title_of(page_url, WebView::IsPrivate::Yes), "not shown"sv);
+    EXPECT_EQ(title_of(server.url(), WebView::IsPrivate::Yes), "frame refused"sv);
+
+    // Allowed there, the extension may be framed and may open web pages in private browsing, but its pages still
+    // don't show as pages of their own.
+    TRY_OR_FAIL(app->set_extension_allowed_in_private(id, true));
+    EXPECT(!app->may_load_extension_document(page_url, WebView::IsPrivate::Yes, WebView::Application::IsTopLevel::Yes));
+    EXPECT(app->may_load_extension_document(page_url, WebView::IsPrivate::Yes, WebView::Application::IsTopLevel::No));
+    EXPECT(!app->extension_may_open_in_session(id, page_url, WebView::IsPrivate::Yes));
+    EXPECT(app->extension_may_open_in_session(id, server.url(), WebView::IsPrivate::Yes));
+    EXPECT_EQ(title_of(page_url, WebView::IsPrivate::Yes), "not shown"sv);
+    EXPECT_EQ(title_of(server.url(), WebView::IsPrivate::Yes), "frame loaded"sv);
 }

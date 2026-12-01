@@ -1565,3 +1565,32 @@ TEST_CASE(extensions_open_only_urls_that_run_none_of_their_script_in_a_tab)
     EXPECT_EQ(navigation.url().serialize(), "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/page.html"sv);
     EXPECT_EQ(navigation.initiator().id, extension.id);
 }
+
+// An extension's pages are served with the policy its manifest asks for, or Chromium's default, and with the floor that
+// no manifest can loosen. The pages it lists as sandboxed get the sandbox policy instead, sandboxed last.
+TEST_CASE(extension_files_are_served_with_their_content_security_policies)
+{
+    ExtensionDirectory directory;
+    directory.write_file("ext/manifest.json"sv, R"({ "manifest_version": 3, "name": "CSP", "version": "1",
+        "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
+        "sandbox": { "pages": ["sandboxed/*.html"] } })"sv);
+    auto extension = MUST(WebView::load_unpacked_extension(directory.directory()));
+    EXPECT_EQ(WebView::content_security_policies_for(extension, resource("page.html"sv)),
+        (Vector<String> { "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"_string, MUST(String::from_utf8(Web::Extensions::manifest_v3_content_security_policy_floor)) }));
+    EXPECT_EQ(WebView::content_security_policies_for(extension, resource("sandboxed/menu.html"sv)),
+        (Vector<String> { MUST(String::from_utf8(Web::Extensions::default_sandboxed_page_content_security_policy)), MUST(String::from_utf8(Web::Extensions::sandboxed_page_content_security_policy_floor)) }));
+
+    directory.write_file("ext/manifest.json"sv, R"({ "manifest_version": 3, "name": "CSP", "version": "1",
+        "content_security_policy": { "sandbox": "sandbox allow-scripts; script-src 'self'" },
+        "sandbox": { "pages": ["menu.html"] } })"sv);
+    extension = MUST(WebView::load_unpacked_extension(directory.directory()));
+    EXPECT_EQ(WebView::content_security_policies_for(extension, resource("page.html"sv)),
+        (Vector<String> { MUST(String::from_utf8(Web::Extensions::default_manifest_v3_content_security_policy)), MUST(String::from_utf8(Web::Extensions::manifest_v3_content_security_policy_floor)) }));
+    EXPECT_EQ(WebView::content_security_policies_for(extension, resource("menu.html"sv)),
+        (Vector<String> { "sandbox allow-scripts; script-src 'self'"_string, MUST(String::from_utf8(Web::Extensions::sandboxed_page_content_security_policy_floor)) }));
+
+    directory.write_file("ext/manifest.json"sv, R"({ "manifest_version": 2, "name": "CSP", "version": "1" })"sv);
+    extension = MUST(WebView::load_unpacked_extension(directory.directory()));
+    EXPECT_EQ(WebView::content_security_policies_for(extension, resource("page.html"sv)),
+        (Vector<String> { MUST(String::from_utf8(Web::Extensions::default_manifest_v2_content_security_policy)), MUST(String::from_utf8(Web::Extensions::manifest_v2_content_security_policy_floor)) }));
+}

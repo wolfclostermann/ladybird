@@ -906,6 +906,21 @@ bool is_web_accessible(LoadedExtension const& extension, Web::Extensions::Resour
     return Web::Extensions::is_web_accessible_resource(extension.manifest, path, requesting_origin);
 }
 
+Vector<String> content_security_policies_for(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path)
+{
+    auto const& policy = extension.content_security_policy;
+    if (is_sandboxed_page(extension, path)) {
+        auto sandbox = policy.sandbox.value_or(MUST(String::from_utf8(Web::Extensions::default_sandboxed_page_content_security_policy)));
+        return { move(sandbox), MUST(String::from_utf8(Web::Extensions::sandboxed_page_content_security_policy_floor)) };
+    }
+    auto is_manifest_v2 = extension.manifest.get_integer<i64>("manifest_version"sv) == 2;
+    auto floor = is_manifest_v2 ? Web::Extensions::manifest_v2_content_security_policy_floor : Web::Extensions::manifest_v3_content_security_policy_floor;
+    auto extension_pages = policy.extension_pages;
+    if (extension_pages.is_empty())
+        extension_pages = MUST(String::from_utf8(is_manifest_v2 ? Web::Extensions::default_manifest_v2_content_security_policy : Web::Extensions::default_manifest_v3_content_security_policy));
+    return { move(extension_pages), MUST(String::from_utf8(floor)) };
+}
+
 bool is_sandboxed_page(LoadedExtension const& extension, Web::Extensions::ResourcePath const& path)
 {
     auto sandbox = extension.manifest.get_object("sandbox"sv);
