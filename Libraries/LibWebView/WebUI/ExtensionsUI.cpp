@@ -106,7 +106,10 @@ static Optional<String> icon_data_url(LoadedExtension const& extension)
     if (!path.has_value())
         return {};
 
-    auto contents = read_extension_file(extension, *path);
+    auto resource_path = Web::Extensions::ResourcePath::from_manifest_string(*path);
+    if (!resource_path.has_value())
+        return {};
+    auto contents = read_extension_resource(extension, *resource_path);
     if (contents.is_error())
         return {};
 

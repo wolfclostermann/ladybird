@@ -2236,7 +2236,7 @@ static ExtensionHost::CallResult registered_content_scripts_call(LoadedExtension
         if (declaration.js.is_empty() && declaration.css.is_empty())
             return error(MUST(String::formatted("Script with ID '{}' must specify at least one 'css' or 'js' file", *id)));
 
-        auto serialized = content_script_for_web_content(extension.directory, declaration);
+        auto serialized = content_script_for_web_content(extension, declaration);
         if (serialized.is_error())
             return error(MUST(String::formatted("Could not load a file of the script with ID '{}': {}", *id, serialized.error())));
 
@@ -2376,7 +2376,9 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
             for (auto const& file : files->values()) {
                 if (!file.is_string())
                     continue;
-                auto source = read_extension_text_file(extension, file.as_string());
+                ErrorOr<String> source = Error::from_errno(ENOENT);
+                if (auto path = Web::Extensions::ResourcePath::from_manifest_string(file.as_string()); path.has_value())
+                    source = read_extension_text_resource(extension, *path);
                 if (source.is_error()) {
                     complete(error(MUST(String::formatted("Could not load file: '{}'.", file.as_string()))));
                     return;
@@ -2408,7 +2410,9 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
             for (auto const& file : files->values()) {
                 if (!file.is_string())
                     continue;
-                auto source = read_extension_text_file(extension, file.as_string());
+                ErrorOr<String> source = Error::from_errno(ENOENT);
+                if (auto path = Web::Extensions::ResourcePath::from_manifest_string(file.as_string()); path.has_value())
+                    source = read_extension_text_resource(extension, *path);
                 if (source.is_error()) {
                     complete(error(MUST(String::formatted("Could not load file: '{}'.", file.as_string()))));
                     return;

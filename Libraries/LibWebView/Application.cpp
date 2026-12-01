@@ -961,9 +961,12 @@ ErrorOr<LoadedExtension> Application::load_extension_from(StringView path) const
     // archive's has none, so the folder's name is taken as the ID.
     auto directory = TRY(FileSystem::real_path(path));
     Optional<String> id_without_key;
-    if (is_unpacked_extension_package(directory))
+    auto files = ExtensionFiles::UserFolder;
+    if (is_unpacked_extension_package(directory)) {
         id_without_key = MUST(String::from_byte_string(LexicalPath::basename(directory)));
-    auto extension = TRY(load_unpacked_extension(directory, id_without_key));
+        files = ExtensionFiles::Package;
+    }
+    auto extension = TRY(load_unpacked_extension(directory, id_without_key, files));
     localize_extension(extension, settings().languages());
 
     // It keeps the optional permissions the user granted it, of those its manifest still asks for.
@@ -1599,9 +1602,14 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
 {
     if (url.scheme() != "chrome-extension"sv)
         return Error::from_errno(EINVAL);
+    // NB: A page learns no more from asking about an extension that is not there, or a path that names no file of one,
+    //     than from asking for a file it may not read.
     auto const* extension = extension_with_id(url.serialized_host());
     if (!extension)
-        return Error::from_errno(ENOENT);
+        return Error::from_errno(EACCES);
+    auto path = Web::Extensions::ResourcePath::from_url_path(url.serialize_path());
+    if (!path.has_value())
+        return Error::from_errno(EACCES);
 
     // A process that hosted the extension's own documents, such as its background page or a frame of it in a tab, may
     // read any of its files. Site isolation gives those documents processes of their own. Others may read only the
@@ -1624,20 +1632,18 @@ ErrorOr<IPC::File> Application::open_extension_file_for_page(WebContentPage cons
     if (claimed_requesting_origin.has_value() && page.client().may_make_requests_for_origin(*claimed_requesting_origin))
         requesting_origin = claimed_requesting_origin;
 
-    auto path = URL::percent_decode(url.serialize_path());
-    auto relative_path = path.view().trim("/"sv, TrimMode::Left);
-    if (relative_path.trim("/"sv, TrimMode::Right) == favicon_path)
-        return open_favicon_for_extension(*extension, url, relative_path, requester, requesting_origin);
+    if (path->string().trim("/"sv, TrimMode::Right) == favicon_path)
+        return open_favicon_for_extension(*extension, url, *path, requester, requesting_origin);
 
-    return open_extension_file(*extension, url.serialize_path(), requester, requesting_origin);
+    return open_extension_resource(*extension, *path, requester, requesting_origin);
 }
 
 // https://developer.chrome.com/docs/extensions/how-to/ui/favicons
-ErrorOr<IPC::File> Application::open_favicon_for_extension(LoadedExtension const& extension, URL::URL const& url, StringView relative_path, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
+ErrorOr<IPC::File> Application::open_favicon_for_extension(LoadedExtension const& extension, URL::URL const& url, Web::Extensions::ResourcePath const& path, ExtensionFileRequester requester, Optional<URL::Origin> const& requesting_origin)
 {
     if (!extension_has_permission(extension, "favicon"sv))
         return Error::from_errno(EACCES);
-    if (requester == ExtensionFileRequester::WebPage && !is_web_accessible(extension, relative_path, requesting_origin))
+    if (requester == ExtensionFileRequester::WebPage && !is_web_accessible(extension, path, requesting_origin))
         return Error::from_errno(EACCES);
 
     // The query is form-encoded, as URLSearchParams writes it. The favicon is scaled down to the size, in pixels, which

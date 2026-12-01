@@ -7,7 +7,6 @@
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
 #include <AK/JsonParser.h>
-#include <AK/LexicalPath.h>
 #include <AK/StringBuilder.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibGC/Heap.h>
@@ -70,9 +69,11 @@ bool request_bypasses_content_security_policy(Fetch::Infrastructure::Request con
     else if (auto const& client = request.client_snapshot())
         requesting_origin = client->origin;
 
-    // NB: As the UI process does, the path is resolved once decoded, for the dot segments of "sub/..%2fpage.html".
-    auto path = LexicalPath::canonicalized_path(ByteString::formatted("/{}", URL::percent_decode(url.serialize_path())));
-    return is_web_accessible_resource(extension->manifest, path.view().trim("/"sv, TrimMode::Left), requesting_origin);
+    // NB: A path that names no file of an extension is refused by the UI process anyway, and the page's policy applies.
+    auto path = ResourcePath::from_url_path(url.serialize_path());
+    if (!path.has_value())
+        return false;
+    return is_web_accessible_resource(extension->manifest, *path, requesting_origin);
 }
 
 static Extension const* extension_with_id(StringView id);

@@ -44,13 +44,18 @@ static Optional<URL::Origin> origin_of(StringView url)
     return URL::Parser::basic_parse(url)->origin();
 }
 
+static Web::Extensions::ResourcePath resource(StringView path)
+{
+    return Web::Extensions::ResourcePath::from_manifest_string(path).release_value();
+}
+
 TEST_CASE(manifest_v2_resources_are_accessible_to_every_page)
 {
     auto extension = extension_with_manifest(R"({ "manifest_version": 2, "web_accessible_resources": ["images/*.png", "/page.html"] })"sv);
 
-    EXPECT(WebView::is_web_accessible(extension, "images/icon.png"sv, origin_of("https://example.com/"sv)));
-    EXPECT(WebView::is_web_accessible(extension, "page.html"sv, {}));
-    EXPECT(!WebView::is_web_accessible(extension, "secret.html"sv, origin_of("https://example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("images/icon.png"sv), origin_of("https://example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("page.html"sv), {}));
+    EXPECT(!WebView::is_web_accessible(extension, resource("secret.html"sv), origin_of("https://example.com/"sv)));
 }
 
 TEST_CASE(manifest_v3_resources_are_accessible_to_the_sites_they_match)
@@ -60,15 +65,15 @@ TEST_CASE(manifest_v3_resources_are_accessible_to_the_sites_they_match)
         { "resources": ["everywhere.css"], "matches": ["<all_urls>"] }
     ] })"sv);
 
-    EXPECT(WebView::is_web_accessible(extension, "frame.html"sv, origin_of("https://www.example.com/page"sv)));
-    EXPECT(WebView::is_web_accessible(extension, "frame.html"sv, origin_of("https://example.com/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "frame.html"sv, origin_of("https://example.org/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "frame.html"sv, origin_of("http://www.example.com/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "frame.html"sv, {}));
+    EXPECT(WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("https://www.example.com/page"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("https://example.com/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("https://example.org/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("frame.html"sv), origin_of("http://www.example.com/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("frame.html"sv), {}));
 
-    EXPECT(WebView::is_web_accessible(extension, "everywhere.css"sv, origin_of("http://127.0.0.1:8000/"sv)));
-    EXPECT(!WebView::is_web_accessible(extension, "everywhere.css"sv, URL::Origin::create_opaque()));
-    EXPECT(!WebView::is_web_accessible(extension, "secret.html"sv, origin_of("https://www.example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("everywhere.css"sv), origin_of("http://127.0.0.1:8000/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("everywhere.css"sv), URL::Origin::create_opaque()));
+    EXPECT(!WebView::is_web_accessible(extension, resource("secret.html"sv), origin_of("https://www.example.com/"sv)));
 }
 
 TEST_CASE(manifest_v3_resources_are_accessible_to_the_extensions_they_name)
@@ -82,11 +87,11 @@ TEST_CASE(manifest_v3_resources_are_accessible_to_the_extensions_they_name)
     auto named = origin_of("chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/"sv);
     auto other = origin_of("chrome-extension://cccccccccccccccccccccccccccccccc/"sv);
 
-    EXPECT(WebView::is_web_accessible(extension, "for-one.js"sv, named));
-    EXPECT(!WebView::is_web_accessible(extension, "for-one.js"sv, other));
-    EXPECT(WebView::is_web_accessible(extension, "for-all.js"sv, other));
-    EXPECT(!WebView::is_web_accessible(extension, "for-pages.js"sv, other));
-    EXPECT(!WebView::is_web_accessible(extension, "for-all.js"sv, origin_of("https://example.com/"sv)));
+    EXPECT(WebView::is_web_accessible(extension, resource("for-one.js"sv), named));
+    EXPECT(!WebView::is_web_accessible(extension, resource("for-one.js"sv), other));
+    EXPECT(WebView::is_web_accessible(extension, resource("for-all.js"sv), other));
+    EXPECT(!WebView::is_web_accessible(extension, resource("for-pages.js"sv), other));
+    EXPECT(!WebView::is_web_accessible(extension, resource("for-all.js"sv), origin_of("https://example.com/"sv)));
 }
 
 namespace {
@@ -127,9 +132,21 @@ private:
 
 }
 
+// Opens the file a chrome-extension: URL with the path names, as the browser does for a page of https://example.com.
+static ErrorOr<IPC::File> open_url_path(WebView::LoadedExtension const& extension, StringView url_path, WebView::ExtensionFileRequester requester)
+{
+    auto url = URL::Parser::basic_parse(ByteString::formatted("chrome-extension://{}{}", extension.id, url_path));
+    if (!url.has_value())
+        return Error::from_errno(EACCES);
+    auto path = Web::Extensions::ResourcePath::from_url_path(url->serialize_path());
+    if (!path.has_value())
+        return Error::from_errno(EACCES);
+    return WebView::open_extension_resource(extension, *path, requester, origin_of("https://example.com/"sv));
+}
+
 static ByteString read_file_of(WebView::LoadedExtension const& extension, StringView url_path, WebView::ExtensionFileRequester requester = WebView::ExtensionFileRequester::ExtensionPage)
 {
-    auto file = WebView::open_extension_file(extension, url_path, requester, origin_of("https://example.com/"sv));
+    auto file = open_url_path(extension, url_path, requester);
     if (file.is_error())
         return {};
     auto stream = MUST(Core::File::adopt_fd(file.value().take_fd(), Core::File::OpenMode::Read));
@@ -139,7 +156,7 @@ static ByteString read_file_of(WebView::LoadedExtension const& extension, String
 
 static void expect_refused(WebView::LoadedExtension const& extension, StringView url_path, WebView::ExtensionFileRequester requester = WebView::ExtensionFileRequester::ExtensionPage)
 {
-    if (!WebView::open_extension_file(extension, url_path, requester, origin_of("https://example.com/"sv)).is_error())
+    if (!open_url_path(extension, url_path, requester).is_error())
         FAIL(ByteString::formatted("{} was opened", url_path));
 }
 
@@ -222,7 +239,130 @@ TEST_CASE(web_pages_read_only_web_accessible_files)
     expect_refused(extension, "/sub/%2e%2e/page.html"sv, WebView::ExtensionFileRequester::WebPage);
     expect_refused(extension, "/sub/..%2fpage.html"sv, WebView::ExtensionFileRequester::WebPage);
     expect_refused(extension, "/sub%2f..%2fpage.html"sv, WebView::ExtensionFileRequester::WebPage);
-    EXPECT_EQ(read_file_of(extension, "/page.html/..%2fsub/script.js"sv, WebView::ExtensionFileRequester::WebPage), "script"sv);
+    // An encoded '/' names no file, even where it would lead to one that is web accessible.
+    expect_refused(extension, "/page.html/..%2fsub/script.js"sv, WebView::ExtensionFileRequester::WebPage);
+}
+
+// A NUL, '/' or '\' that a path spells with percent-encoding would let what checks the path and what opens the file
+// disagree about which file it is: "hidden.txt%00.js" is web accessible as a .js file, but was opened as hidden.txt.
+TEST_CASE(encoded_nuls_and_separators_do_not_reach_web_accessible_files)
+{
+    ExtensionDirectory directory;
+    directory.write_file("ext/hidden.txt"sv, "hidden"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["*.js"], "matches": ["<all_urls>"] }
+    ] })"sv);
+
+    EXPECT_EQ(read_file_of(extension, "/sub/script.js"sv, WebView::ExtensionFileRequester::WebPage), "script"sv);
+    for (auto path : { "/hidden.txt%00.js"sv, "/hidden.txt%00/x.js"sv, "/sub%2fscript.js"sv, "/sub%2Fscript.js"sv, "/sub%5cscript.js"sv, "/hidden.txt%0a.js"sv })
+        expect_refused(extension, path, WebView::ExtensionFileRequester::WebPage);
+}
+
+// A web page learns nothing from why it may not read a file: whether it is there, private, or named by a malformed path.
+TEST_CASE(web_pages_get_the_same_error_for_missing_and_private_files)
+{
+    ExtensionDirectory directory;
+    directory.write_file("ext/hidden.txt"sv, "hidden"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["*.js"], "matches": ["<all_urls>"] }
+    ] })"sv);
+
+    for (auto path : { "/hidden.txt"sv, "/missing.txt"sv, "/missing.js"sv, "/hidden.txt%00.js"sv, "/missing.txt%00.js"sv, "/..%2fsecret.txt"sv }) {
+        auto file = open_url_path(extension, path, WebView::ExtensionFileRequester::WebPage);
+        EXPECT(file.is_error());
+        if (file.is_error()) {
+            EXPECT(file.error().is_errno());
+            EXPECT_EQ(file.error().code(), EACCES);
+        }
+    }
+}
+
+// The browser keeps what it knows of the extension in _metadata, which no page may read, in any case.
+TEST_CASE(the_metadata_folder_is_not_a_file_of_the_extension)
+{
+    ExtensionDirectory directory;
+    MUST(Core::System::mkdir(directory.join("ext/_metadata"sv), 0700));
+    directory.write_file("ext/_metadata/verified_contents.json"sv, "{}"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 2, "web_accessible_resources": ["*"] })"sv);
+
+    for (auto path : { "/_metadata/verified_contents.json"sv, "/_METADATA/verified_contents.json"sv, "/_Metadata/verified_contents.json"sv }) {
+        expect_refused(extension, path);
+        expect_refused(extension, path, WebView::ExtensionFileRequester::WebPage);
+    }
+}
+
+// On a file system that ignores case, a path may name a file whose name on disk is spelled otherwise. A web page may
+// read it only if its name on disk is web accessible too.
+TEST_CASE(web_accessible_files_are_matched_by_their_names_on_disk)
+{
+    ExtensionDirectory directory;
+    directory.write_file("ext/Hidden.txt"sv, "hidden"sv);
+    auto extension = directory.extension(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["hidden.txt", "HIDDEN.TXT"], "matches": ["<all_urls>"] }
+    ] })"sv);
+
+    expect_refused(extension, "/hidden.txt"sv, WebView::ExtensionFileRequester::WebPage);
+    expect_refused(extension, "/HIDDEN.TXT"sv, WebView::ExtensionFileRequester::WebPage);
+    EXPECT_EQ(read_file_of(extension, "/Hidden.txt"sv), "hidden"sv);
+}
+
+// The browser unpacks a package's files with one name each. Another name of one would be a hard link from elsewhere.
+TEST_CASE(files_of_packages_with_other_names_are_refused)
+{
+    ExtensionDirectory directory;
+    MUST(Core::System::link(directory.join("secret.txt"sv), directory.join("ext/linked.txt"sv)));
+    auto extension = directory.extension(R"({ "manifest_version": 2, "web_accessible_resources": ["*"] })"sv);
+
+    EXPECT_EQ(read_file_of(extension, "/linked.txt"sv), "secret"sv);
+
+    extension.files = WebView::ExtensionFiles::Package;
+    EXPECT_EQ(read_file_of(extension, "/page.html"sv), "page"sv);
+    EXPECT_EQ(read_file_of(extension, "/page.html"sv, WebView::ExtensionFileRequester::WebPage), "page"sv);
+    expect_refused(extension, "/linked.txt"sv);
+    expect_refused(extension, "/linked.txt"sv, WebView::ExtensionFileRequester::WebPage);
+    EXPECT(WebView::read_extension_resource(extension, resource("linked.txt"sv)).is_error());
+}
+
+// The files a manifest names are read through the same opener as those pages ask for: a link may not lead out of the
+// extension's directory, and a path with a NUL names no file.
+TEST_CASE(manifest_files_may_not_be_links_out_of_the_extension)
+{
+    ExtensionDirectory directory;
+    directory.write_file("secret.json"sv, R"({ "secret": { "message": "secret" } })"sv);
+    directory.write_file("ext/messages.json"sv, R"({ "name": { "message": "name" } })"sv);
+    MUST(Core::System::mkdir(directory.join("ext/_locales"sv), 0700));
+    MUST(Core::System::mkdir(directory.join("ext/_locales/en"sv), 0700));
+    MUST(Core::System::mkdir(directory.join("ext/_locales/de"sv), 0700));
+
+    auto write_manifest = [&](StringView js) {
+        directory.write_file("ext/manifest.json"sv, ByteString::formatted(R"({{ "manifest_version": 3, "name": "__MSG_name__", "version": "1",
+            "default_locale": "en", "content_scripts": [{{ "matches": ["<all_urls>"], "js": [{}] }}] }})", js));
+    };
+
+    // A link inside the directory is followed.
+    MUST(Core::System::symlink(directory.join("ext/sub/script.js"sv), directory.join("ext/inside.js"sv)));
+    MUST(Core::System::symlink(directory.join("ext/messages.json"sv), directory.join("ext/_locales/en/messages.json"sv)));
+    write_manifest(R"("inside.js")"sv);
+    auto extension = MUST(WebView::load_unpacked_extension(directory.directory()));
+    WebView::localize_extension(extension, Vector { "en"_string });
+    EXPECT_EQ(extension.content_scripts.serialized().contains("script"sv), true);
+    EXPECT_EQ(extension.name, "name"sv);
+
+    // One that leads out of it is not.
+    MUST(Core::System::symlink(directory.join("secret.txt"sv), directory.join("ext/content.js"sv)));
+    write_manifest(R"("content.js")"sv);
+    EXPECT(WebView::load_unpacked_extension(directory.directory()).is_error());
+
+    MUST(Core::System::symlink(directory.join("secret.json"sv), directory.join("ext/_locales/de/messages.json"sv)));
+    write_manifest(R"("sub/script.js")"sv);
+    extension = MUST(WebView::load_unpacked_extension(directory.directory()));
+    WebView::localize_extension(extension, Vector { "de"_string });
+    EXPECT(!extension.messages_json.contains("secret"sv));
+
+    for (auto js : { R"("sub/script.js\u0000.txt")"sv, R"("../secret.txt")"sv, R"("./sub/script.js")"sv, R"("sub//script.js")"sv, R"("sub\\script.js")"sv }) {
+        write_manifest(js);
+        EXPECT(WebView::load_unpacked_extension(directory.directory()).is_error());
+    }
 }
 
 // A CRX3 file Chromium packed (--pack-extension) from a folder whose only file is this manifest.json:
