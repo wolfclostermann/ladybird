@@ -1,17 +1,22 @@
 # Ladybird
 
-## Ladybird with Extension Support
-
-<!-- PLACEHOLDER: replace this section with the final introduction. -->
+## Unofficial Ladybird with Extension Support
 
 > [!NOTE]
-> This is a fork of Ladybird that adds support for Chrome extensions. This introduction is a placeholder and will be
-> replaced with a fuller explanation.
+> This is an unofficial fork of the Ladybird browser. No endorsement or permission, formal or informal, has been given or sought from the official maintainers.
+>
+> Use with caution and don't bug the official maintainers about any issues you may have. They are not affiliated with this fork.
 
-_Placeholder: what this fork is, why it exists, and what works today (for example Vimium and Bitwarden)._
+_Ladybird is shaping up to be a fantastic browser and I've found it to be surprisingly usable, even on complex sites that often exhibit issues in less-mainstream browsers. However, to be truly useful for me, a browser has to support extensions, at the very least for a password manager._
 
-Upstream Ladybird doesn't support extensions yet. It plans to, and tracks the work in
-[Support web extensions (#16223)](https://github.com/LadybirdBrowser/ladybird/issues/16223).
+_The Ladybird maintainers are [planning extension support](https://github.com/LadybirdBrowser/ladybird/issues/16223), but work is in the early planning stage. To the best of my knowledge, implementation hasn't yet started._
+
+_As such, I fired up Claude and set about adding extension support. Where possible, I have left the core codebase alone. The implementation is based on how Chrome implements extensions, and is intended to be fully compatible where possible without compromising security or substantially changing the core code._
+
+_It has **only** been tested with Bitwarden and Vimium, which are the two extensions I require. Other extensions may have issues and adblockers will not work at all._
+
+> [!CAUTION]
+> This work has been carried out by a well-intentioned idiot with no prior browser development experience, using Claude Opus 5.5. Every effort has been made to maintain the security of the original codebase but USE AT YOUR OWN RISK!
 
 See the [extension documentation](Documentation/Extensions/README.md) for the
 [user guide](Documentation/Extensions/UserGuide.md), [how it works](Documentation/Extensions/HowItWorks.md),
