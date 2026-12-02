@@ -8,6 +8,7 @@
 #pragma once
 
 #include <LibWeb/Bindings/History.h>
+#include <LibWeb/Bindings/WorldSafeValue.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
@@ -33,13 +34,13 @@ public:
     WebIDL::ExceptionOr<u64> length() const;
     WebIDL::ExceptionOr<Bindings::ScrollRestoration> scroll_restoration() const;
     WebIDL::ExceptionOr<void> set_scroll_restoration(Bindings::ScrollRestoration);
-    WebIDL::ExceptionOr<JS::Value> state() const;
-    JS::Value const& state_value() const { return m_state; }
+    WebIDL::ExceptionOr<JS::Value> state(JS::Realm&) const;
+    Bindings::WorldSafeValue const& state_value() const { return m_state; }
 
     u64 m_index { 0 };
     u64 m_length { 0 };
 
-    void set_state(JS::Value s) { m_state = s; }
+    void set_state(JS::Value);
 
 private:
     explicit History(DOM::Document&);
@@ -50,7 +51,7 @@ private:
     WebIDL::ExceptionOr<void> shared_history_push_replace_state(JS::Realm&, JS::Value data, Optional<Utf16String> const& url, HistoryHandlingBehavior);
 
     GC::Ref<DOM::Document> m_document;
-    JS::Value m_state { JS::js_null() };
+    Bindings::WorldSafeValue m_state;
 };
 
 bool can_have_its_url_rewritten(DOM::Document const& document, URL::URL const& target_url);

@@ -28,6 +28,7 @@ GC::Ref<History> History::create(DOM::Document& document)
 
 History::History(DOM::Document& document)
     : m_document(document)
+    , m_state(JS::VM::the(), JS::js_null())
 {
 }
 
@@ -37,7 +38,7 @@ void History::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_document);
-    visitor.visit(m_state);
+    m_state.visit_edges(visitor);
 }
 
 // https://html.spec.whatwg.org/multipage/history.html#dom-history-pushstate
@@ -66,14 +67,20 @@ WebIDL::ExceptionOr<u64> History::length() const
 }
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-state
-WebIDL::ExceptionOr<JS::Value> History::state() const
+WebIDL::ExceptionOr<JS::Value> History::state(JS::Realm& realm) const
 {
     // 1. If this's relevant global object's associated Document is not fully active, then throw a "SecurityError" DOMException.
     if (!m_document->is_fully_active())
         return WebIDL::SecurityError::create("Cannot perform state on a document that isn't fully active."_utf16);
 
     // 2. Return this's state.
-    return m_state;
+    // NB: As script of the realm may see it, since the page and its isolated worlds share this object.
+    return m_state.get(realm);
+}
+
+void History::set_state(JS::Value state)
+{
+    m_state = Bindings::WorldSafeValue(JS::VM::the(), state);
 }
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#delta-traverse
