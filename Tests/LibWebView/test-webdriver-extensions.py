@@ -1316,28 +1316,86 @@ def check_document_claims(session, web_page, log, trust_id):
     session.go(web_page)
     session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
 
-    def call(**context):
-        return send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.get", arguments='["value"]', context=context)
+    def call(api="storage.local.get", arguments='["value"]', **context):
+        return send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api=api, arguments=arguments, context=context)
 
     # A call names the document that made it, which the UI process knows by the same ID.
     assert not call().startswith("error")
-    assert "names no document" not in Path(log).read_text(errors="replace")
-    assert " names document " not in Path(log).read_text(errors="replace")
 
-    # FIXME: For now, a claim of another document is only logged; the call goes on.
+    # A call from a document the frame no longer shows can be a race, so it is refused, and the renderer kept.
     forged = "0000000000000001" + "0000000000000001"
-    assert not call(documentId=forged).startswith("error")
-    wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names document 1:1 in frame 0, whose active document is" in text, "the log of a forged document")
-    assert not call(documentId=None).startswith("error")
-    wait_until(lambda: Path(log).read_text(errors="replace"), lambda text: "names no document in frame 0" in text, "the log of a call naming no document")
-    print("PASS: extension calls name their document, and the browser logs a claim of another")
+    for document_id in (forged, None):
+        result = call(documentId=document_id)
+        assert result.startswith("error") and "document of the context is gone" in result, f"{document_id}: {result}"
+    print("PASS: a call from a document the frame no longer shows is refused")
 
     # A content script's call from a frame the browser doesn't know is refused, even one that claims to show the first
     # document of a new frame, which the browser hears of before scripts run in it.
     for url in ("about:blank", "about:srcdoc"):
         result = call(frameId=2**40 + 7, url=url)
-        assert result.startswith("error") and "frame of the content script is gone" in result, f"{url}: {result}"
+        assert result.startswith("error") and "frame of the context is gone" in result, f"{url}: {result}"
     print("PASS: a content script's call from a frame the browser doesn't know is refused")
+
+    # The extension is told the URL of the document as the browser knows it, which follows the page's own
+    # same-document navigations, and not the URL the renderer claims.
+    session.run("history.pushState(null, '', '/pushed?query#fragment')")
+    pushed_url = session.run("return location.href")
+    assert pushed_url.endswith("/pushed?query#fragment"), pushed_url
+    answer = call(api="runtime.sendMessage", arguments='["where"]', url="https://forged.example/")
+    assert not (isinstance(answer, str) and answer.startswith("error")), answer
+    answer = json.loads(answer) if isinstance(answer, str) else answer
+    assert answer["url"] == pushed_url and answer["frameId"] == 0, answer
+    # A page that routes by its URL may call at once after it changes it, before the browser hears of the change, so a
+    # URL of the document's origin, which it could have changed to, is believed.
+    routed_url = pushed_url.split("#")[0] + "#/routed"
+    answer = call(api="runtime.sendMessage", arguments='["where"]', url=routed_url)
+    answer = json.loads(answer) if isinstance(answer, str) else answer
+    assert answer["url"] == routed_url, answer
+    assert "did_call_extension_api rejected" not in Path(log).read_text(errors="replace"), "A renderer was killed for an honest call"
+    print("PASS: the extension is told the URL of the caller's document, which follows pushState, and no URL of another origin")
+
+    # A frame whose document isn't the extension's runs no extension page, which only a renderer that lies claims.
+    # NB: The renderer dies while it runs the script, so the command fails.
+    helpers["request"](session.port, "POST", f"/session/{session.id}/execute/async", {
+        "script": SEND_EXTENSION_IPC,
+        "args": ["did_call_extension_api", {"extension_id": trust_id, "api": "storage.local.get", "arguments": '["value"]', "context": {"contextType": "extension_page"}}],
+    })
+    expect_kill(log, "did_call_extension_api")
+    print("PASS: the browser kills a renderer that claims an extension page in a web page's frame")
+
+
+# Injects a function into the other tab of a web page on localhost, from a page of the extension, and answers "ok" or
+# "error <message>".
+INJECT_INTO_LOCALHOST_TAB = """
+const done = arguments[0];
+chrome.tabs.query({}).then(tabs => {
+    const tab = tabs.find(tab => tab.url?.startsWith("http://localhost"));
+    return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => 1 });
+}).then(() => done("ok"), error => done("error " + error.message));
+"""
+
+
+# A script that an extension injects into a document's isolated world is a content script of the extension, which may
+# call it from that document, and from no document the frame shows after it.
+def check_injected_scripts_stay_with_their_document(session, other_site_page, trust_id):
+    def call():
+        return send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="storage.local.get", arguments='["value"]')
+
+    tab = session.request("GET", "/window")
+    session.go(other_site_page + "injected")
+    assert call().startswith("error"), "A page with no content script of the extension called it"
+
+    session.new_tab()
+    session.go(f"chrome-extension://{trust_id}/frame.html")
+    assert session.run_async(INJECT_INTO_LOCALHOST_TAB) == "ok"
+    session.request("DELETE", "/window")
+    session.switch_to(tab)
+    assert not call().startswith("error"), "The injected script couldn't call the extension"
+
+    session.go(other_site_page + "next")
+    result = call()
+    assert result.startswith("error"), f"The next document of the frame called the extension as the injected one: {result}"
+    print("PASS: a script an extension injects may call it from that document, and not from the next one")
 
 
 # A content script runs in a frame's first document before the frame has loaded anything, and may call the extension at
@@ -1781,6 +1839,7 @@ def main():
                 check_document_claims(session, web_page, log, trust_id)
                 check_ipc_harness(session, web_page, other_site_page, log, trust_id)
                 check_same_document_urls(session, web_page, other_site_page, log, trust_id)
+                check_injected_scripts_stay_with_their_document(session, other_site_page, trust_id)
 
             log = work / "frames.log"
             with browser(webdriver_binary, work, ("frames-ext",), log=log) as session:

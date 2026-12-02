@@ -18,6 +18,7 @@
 #include <LibWebCommon/Extensions/DocumentTarget.h>
 #include <LibWebCommon/Extensions/FrameId.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
+#include <LibWebCommon/HTML/SameDocumentURL.h>
 #include <LibWebCommon/StorageAPI/StorageKey.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CanonicalDocument.h>
@@ -489,10 +490,10 @@ static Optional<Web::Extensions::InjectionTarget> injection_target_for(Canonical
     };
 }
 
-// Whether an active document of the page could have run one of the extension's content scripts in the extension's
-// world, by the checks the WebContent process makes before it runs one: those of where an extension's scripts may run,
-// and the script's patterns, matched against the document's URL, or an about:blank or srcdoc document's ancestor's.
-bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, LoadedExtension const& extension) const
+// Whether a frame's active document could have run one of the extension's content scripts in the extension's world, by
+// the checks the WebContent process makes before it runs one: those of where an extension's scripts may run, and the
+// script's patterns, matched against the document's URL, or an about:blank or srcdoc document's ancestor's.
+bool ExtensionHost::navigable_matches_content_scripts_of(CanonicalNavigable const& navigable, LoadedExtension const& extension) const
 {
     // Scripts in the page's own world have no extension APIs, so only those in the extension's world count.
     Vector<JsonObject const&> content_scripts;
@@ -516,37 +517,30 @@ bool ExtensionHost::page_matches_content_scripts_of(WebContentPage const& page, 
         return false;
 
     auto access = extension_access_of(extension);
-    bool matched = false;
-    page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
-        auto target = injection_target_for(navigable);
-        matched = target.has_value() && any_of(matchers, [&](auto const& matcher) { return Web::Extensions::content_script_matches(matcher, access, *target); });
-        return matched ? IterationDecision::Break : IterationDecision::Continue;
-    });
-    return matched;
+    auto target = injection_target_for(navigable);
+    return target.has_value() && any_of(matchers, [&](auto const& matcher) { return Web::Extensions::content_script_matches(matcher, access, *target); });
 }
 
-// Like Chromium, the UI process decides what a page may do with an extension by what the page hosts, so that a
-// WebContent process which has been taken over cannot speak for an extension it doesn't host.
+// Like Chromium, the UI process decides what a frame is to an extension by the document the frame shows and the process
+// hosting it, so that a WebContent process which has been taken over cannot speak for an extension it doesn't host, nor
+// for a frame other than its own.
 // NB: Without site isolation, an extension's frame shares a process with the web page around it, which can therefore
 //     act as the extension.
-Optional<ExtensionHost::Caller> ExtensionHost::caller_for(WebContentPage const& page, LoadedExtension const& extension)
+Optional<ExtensionHost::Caller> ExtensionHost::context_type_of(WebContentPage const& page, CanonicalNavigable const& navigable, LoadedExtension const& extension) const
 {
-    if (!page.is_open() || !page.has_traversable())
-        return {};
+    auto const& document = navigable.active_document();
 
     // NB: What a process says it hosts can't be trusted; which documents the UI process gave it can. Site isolation
     //     gives the extension's documents a process of their own.
-    if (page.client().may_speak_for_extension(extension.id))
-        return Caller::ExtensionPage;
-
-    if (page_matches_content_scripts_of(page, extension))
-        return Caller::ContentScript;
-
-    if (auto pages = m_pages_with_injected_scripts.get(extension.id); pages.has_value()) {
-        pages->remove_all_matching([](auto const& injected_page) { return !injected_page->is_open(); });
-        if (any_of(*pages, [&](auto const& injected_page) { return injected_page.ptr() == &page; }))
-            return Caller::ContentScript;
+    if (auto extension_id = document.extension_id(); extension_id.has_value()) {
+        if (*extension_id == extension.id && page.client().may_speak_for_extension(extension.id))
+            return Caller::ExtensionPage;
+        // No content script runs in a page of an extension.
+        return {};
     }
+
+    if (document.has_extension_scripts_injected(extension.id) || navigable_matches_content_scripts_of(navigable, extension))
+        return Caller::ContentScript;
     return {};
 }
 
@@ -565,33 +559,6 @@ bool ExtensionHost::content_script_may_call(LoadedExtension const& extension, St
         return true;
     }
     return false;
-}
-
-// FIXME: Resolve the caller by the document it names, and refuse a claim that the UI process knows to be false. Until
-//        then, this only logs where a renderer's claim disagrees with what the UI process knows, to learn which honest
-//        renderers do so (a frame that still shows its initial about:blank document, say) before any is refused.
-static void note_claimed_document(WebContentPage const& page, JsonObject const& context, StringView extension_id, StringView api)
-{
-    auto frame_id = context.get_integer<u64>("frameId"sv).value_or(0);
-    auto document_id = context.get_string("documentId"sv).map([](auto const& id) { return Web::Extensions::parse_document_id(id); }).value_or({});
-    if (!document_id.has_value()) {
-        dbgln("Extension API: {} for extension {} names no document in frame {}", api, extension_id, frame_id);
-        return;
-    }
-
-    Optional<CanonicalNavigable const&> frame;
-    page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
-        if (frame_id_of(navigable) != frame_id)
-            return IterationDecision::Continue;
-        frame = navigable;
-        return IterationDecision::Break;
-    });
-    if (!frame.has_value()) {
-        dbgln("Extension API: {} for extension {} names document {} in frame {}, which shows no document the page hosts", api, extension_id, *document_id, frame_id);
-        return;
-    }
-    if (auto active_document_id = frame->active_document().id(); active_document_id != *document_id)
-        dbgln("Extension API: {} for extension {} names document {} in frame {}, whose active document is {}", api, extension_id, *document_id, frame_id, active_document_id);
 }
 
 void ExtensionHost::handle_api_call(WebContentPage& page, String const& extension_id, String const& context_json, String const& api, String const& arguments_json, u64 call_id)
@@ -622,12 +589,63 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
         return;
     }
 
-    auto caller = caller_for(page, *extension);
+    // The renderer names the frame and the document that made the call, which the UI process finds among those the
+    // page hosts. It is what the frame's document is to the extension, whatever the renderer says.
+    Context context;
+    Optional<String> claimed_type;
+    Optional<URL::URL> claimed_url;
+    if (auto parsed = JsonParser::parse(context_json); !parsed.is_error() && parsed.value().is_object()) {
+        auto const& object = parsed.value().as_object();
+        if (auto type = object.get_string("contextType"sv); type.has_value())
+            claimed_type = *type;
+        context.frame_id = object.get_integer<u64>("frameId"sv).value_or(0);
+        if (auto url = object.get_string("url"sv); url.has_value())
+            claimed_url = URL::Parser::basic_parse(*url);
+        context.document_id = object.get_string("documentId"sv).map([](auto const& id) { return Web::Extensions::parse_document_id(id); }).value_or({});
+    }
+
+    Optional<CanonicalNavigable const&> frame;
+    page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        if (frame_id_of(navigable) != context.frame_id)
+            return IterationDecision::Continue;
+        frame = navigable;
+        return IterationDecision::Break;
+    });
+    // NB: A renderer tells of a new frame before scripts run in its first document, so every honest call comes from a
+    //     frame the UI process knows, and names the document it knows the frame by. A call from a document the frame
+    //     no longer shows can still arrive, though, so this is refused without killing the renderer.
+    if (!frame.has_value()) {
+        dbgln("Extension API: refused {} for extension {} from frame {}, which shows no document the page hosts", api, extension_id, context.frame_id);
+        complete(error("The frame of the context is gone"sv));
+        return;
+    }
+    if (!context.document_id.has_value() || frame->active_document().id() != *context.document_id) {
+        dbgln("Extension API: refused {} for extension {} from a document that frame {} no longer shows", api, extension_id, context.frame_id);
+        complete(error("The document of the context is gone"sv));
+        return;
+    }
+
+    auto caller = context_type_of(page, *frame, *extension);
     if (!caller.has_value()) {
-        dbgln("Extension API: refused {} for extension {} from a page that hosts none of its contexts", api, extension_id);
+        dbgln("Extension API: refused {} for extension {} from a frame that is none of its contexts", api, extension_id);
         complete(error("This page has no context of the extension"sv));
         return;
     }
+    // An honest renderer runs no extension page in a frame whose document isn't the extension's.
+    if (*caller == Caller::ContentScript && claimed_type == "extension_page"sv) {
+        page.client().did_misbehave("did_call_extension_api"sv, "claims an extension page in a frame that has none"sv);
+        return;
+    }
+    context.type = *caller == Caller::ExtensionPage ? "extension_page"_string : "content_script"_string;
+    // NB: A document's URL changes without a navigation, which the renderer may tell of after a call it makes at once,
+    //     as a page that routes by its fragment does. The URL it names is believed only if the document could have
+    //     taken it so, which the UI process checks of every such change: one of the document's origin.
+    auto const& document = frame->active_document();
+    auto url = frame->active_document_url();
+    if (claimed_url.has_value() && Web::HTML::may_change_url_within_document(document.origin(), document.creation_url(), url, *claimed_url))
+        url = claimed_url.release_value();
+    context.url = url.serialize();
+    context.origin = document.origin();
 
     // Like Chromium since version 110, a call to an extension API keeps the background page that made it from stopping.
     note_background_activity(page, ExtensionBackgroundLifetimes::Activity::ApiCall);
@@ -654,16 +672,6 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
     if (auto parsed = JsonParser::parse(arguments_json); !parsed.is_error() && parsed.value().is_array())
         arguments = parsed.value().as_array();
 
-    Context context;
-    if (auto parsed = JsonParser::parse(context_json); !parsed.is_error() && parsed.value().is_object()) {
-        auto const& object = parsed.value().as_object();
-        context.type = object.get_string("contextType"sv).value_or({});
-        context.frame_id = object.get_integer<u64>("frameId"sv).value_or(0);
-        context.url = object.get_string("url"sv).value_or({});
-        context.document_id = object.get_string("documentId"sv).map([](auto const& id) { return Web::Extensions::parse_document_id(id); }).value_or({});
-        note_claimed_document(page, object, extension_id, api);
-    }
-
     // The background page opens session storage to content scripts as it starts, which those in a tab that loaded first
     // must wait for, as Chromium starts an extension's service worker before its tabs load.
     if (*caller == Caller::ContentScript && api.starts_with_bytes("storage.session."sv) && !content_script_may_call(*extension, api)
@@ -680,24 +688,6 @@ void ExtensionHost::handle_api_call(WebContentPage& page, String const& extensio
             complete(error(MUST(String::formatted("chrome.{} is not available to content scripts", api))));
             return;
         }
-
-        // A content script is what it is, in the frame it is in, whatever the page says. The frame must be one the page
-        // hosts, and its URL is the one the UI process knows.
-        context.type = "content_script"_string;
-        Optional<CanonicalNavigable const&> frame;
-        page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
-            if (frame_id_of(navigable) != context.frame_id)
-                return IterationDecision::Continue;
-            frame = navigable;
-            return IterationDecision::Break;
-        });
-        // NB: A renderer tells of a new frame before scripts run in its first document, so every call comes from a frame
-        //     the UI process knows.
-        if (!frame.has_value()) {
-            complete(error("The frame of the content script is gone"sv));
-            return;
-        }
-        context.url = frame->active_document_url().serialize();
     }
 
     call(page, *extension, context, api, arguments, move(complete));
@@ -1034,8 +1024,9 @@ JsonObject ExtensionHost::sender_for(WebContentPage& page, LoadedExtension const
     JsonObject sender;
     sender.set("id"sv, extension.id);
     sender.set("url"sv, context.url);
-    if (auto url = URL::Parser::basic_parse(context.url); url.has_value())
-        sender.set("origin"sv, url->origin().serialize());
+    // As in Chromium and Firefox, the origin is the document's, which a sandboxed document has none of.
+    if (context.origin.has_value())
+        sender.set("origin"sv, context.origin->serialize());
 
     // A content script, or an extension page shown in a tab, is in that tab.
     if (!Application::the().is_extension_background_view(page.view())) {
@@ -1451,8 +1442,8 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
 
         sender.set("id"sv, extension.id);
         sender.set("url"sv, context.url);
-        if (auto url = URL::Parser::basic_parse(context.url); url.has_value())
-            sender.set("origin"sv, url->origin().serialize());
+        if (context.origin.has_value())
+            sender.set("origin"sv, context.origin->serialize());
     }
     m_ports.set(port_id, move(port));
     complete(undefined_result());
@@ -2517,6 +2508,22 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
         details.set("css"sv, MUST(css.to_string()));
     }
 
+    // Scripts injected into the isolated world are content scripts, which may then call the extension's APIs from the
+    // documents they were injected into, which are those of the frames targeted that the extension may access.
+    if (details.get_string("kind"sv) == "script"sv && details.get_string("world"sv) != "MAIN"sv && view->has_traversable()) {
+        auto targeted_frame_ids = frame_target.get_array("frameIds"sv);
+        view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable& navigable) {
+            auto frame_id = frame_id_of(navigable);
+            auto is_targeted = targeted_frame_ids.has_value()
+                ? any_of(targeted_frame_ids->values(), [&](auto const& id) { return id.template get_integer<u64>() == frame_id; })
+                : frame_id == 0;
+            auto const& entry = navigable.active_session_history_entry();
+            if (is_targeted && frame_access.get(frame_id).value_or(false) && entry && entry->document_state->document)
+                entry->document_state->document->note_extension_scripts_injected(extension.id);
+            return IterationDecision::Continue;
+        });
+    }
+
     auto returns_results = function == "executeScript"sv;
     inject(*view, extension, frame_target, details, [complete = move(complete), returns_results](JsonArray results) mutable {
         complete(returns_results ? result(results) : undefined_result());
@@ -2545,15 +2552,6 @@ void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& exte
     auto state = make_ref_counted<State>();
     state->on_complete = move(on_complete);
     state->remaining = pages.size();
-
-    // Scripts injected into the isolated world are content scripts, which may then call the extension's APIs.
-    if (details.get_string("kind"sv) == "script"sv && details.get_string("world"sv) != "MAIN"sv) {
-        auto& injected_pages = m_pages_with_injected_scripts.ensure(extension.id);
-        for (auto& page : pages) {
-            if (!any_of(injected_pages, [&](auto const& injected_page) { return injected_page.ptr() == page.ptr(); }))
-                injected_pages.append(page);
-        }
-    }
 
     for (auto& page : pages) {
         auto dispatch_id = ++m_next_dispatch_id;
@@ -3608,7 +3606,17 @@ void ExtensionHost::extension_did_unload(String const& extension_id)
     // NB: Storage is saved as it changes, so nothing is lost by dropping it.
     m_storage.remove(extension_id);
     m_session_storage_open_to_content_scripts.remove(extension_id);
-    m_pages_with_injected_scripts.remove(extension_id);
+    // An extension loaded again under the ID has injected nothing yet.
+    ViewImplementation::for_each_view([&](ViewImplementation& view) {
+        if (view.has_traversable()) {
+            view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable& navigable) {
+                if (auto const& entry = navigable.active_session_history_entry(); entry && entry->document_state->document)
+                    entry->document_state->document->forget_extension_scripts_injected(extension_id);
+                return IterationDecision::Continue;
+            });
+        }
+        return IterationDecision::Continue;
+    });
     m_loaded_background_pages.remove(extension_id);
     m_started_background_pages.remove(extension_id);
     m_background_lifetimes->extension_did_unload(extension_id);
