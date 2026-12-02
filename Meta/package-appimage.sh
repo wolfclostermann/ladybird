@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Packages an installed Ladybird build as an AppImage, which names the zsync file that updates it.
+# Packages an installed build of Unofficial Ladybird with Extensions as an AppImage, which names the zsync file that
+# updates it.
 #
 # Usage: package-appimage.sh BUILD_DIRECTORY VERSION ARCHITECTURE OUTPUT_DIRECTORY
 # BUILD_DIRECTORY is a configured and built Distribution build of Linux, and ARCHITECTURE is x86_64 or arm64.
@@ -42,8 +43,9 @@ case "$architecture" in
         ;;
 esac
 
-name="ladybird-${version}-Linux-${architecture}.AppImage"
-update_information="zsync|https://download.ladybird.org/linux/latest/ladybird-Linux-${architecture}.AppImage.zsync"
+name="unofficial-ladybird-with-extensions-${version}-Linux-${architecture}.AppImage"
+# The AppImage updates itself from the newest GitHub release of this fork, never from Ladybird's own downloads.
+update_information="gh-releases-zsync|wolfclostermann|unofficial-ladybird-with-extensions|latest|unofficial-ladybird-with-extensions-*-Linux-${architecture}.AppImage.zsync"
 
 work_directory=$(mktemp -d)
 trap 'rm -rf "$work_directory"' EXIT

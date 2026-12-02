@@ -131,7 +131,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           if ! gh release view "$TAG" > /dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "Ladybird $TAG" --notes "Ladybird for macOS on Apple silicon."
+            gh release create "$TAG" --verify-tag --title "Unofficial Ladybird with Extensions $TAG" \
+              --notes "Unofficial Ladybird with Extensions for macOS on Apple silicon. Not affiliated with the Ladybird project."
           fi
           gh release upload "$TAG" Build/packages/*.dmg --clobber
 

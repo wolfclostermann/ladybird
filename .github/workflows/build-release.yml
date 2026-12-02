@@ -194,7 +194,7 @@ jobs:
         run: |
           cmake --build . --target third_party_sources
           mkdir -p packages
-          mv third-party-sources.tar "packages/ladybird-${RELEASE_VERSION}-${SYSTEM// /-}-${ARCH}-third-party-sources.tar"
+          mv third-party-sources.tar "packages/unofficial-ladybird-with-extensions-${RELEASE_VERSION}-${SYSTEM// /-}-${ARCH}-third-party-sources.tar"
 
       - name: Attest
         if: ${{ inputs.version != '' }}
@@ -212,8 +212,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: |
-            Build/packages/ladybird-*.tar.xz
-            !Build/packages/ladybird-symbols-*.tar.xz
+            Build/packages/unofficial-ladybird-with-extensions-*.tar.xz
+            !Build/packages/unofficial-ladybird-with-extensions-symbols-*.tar.xz
           archive: false
           if-no-files-found: error
 
@@ -221,7 +221,7 @@ jobs:
         if: ${{ matrix.archives }}
         uses: actions/upload-artifact@v7
         with:
-          path: Build/packages/ladybird-symbols-*.tar.xz
+          path: Build/packages/unofficial-ladybird-with-extensions-symbols-*.tar.xz
           archive: false
           if-no-files-found: error
 
@@ -237,7 +237,7 @@ jobs:
         if: ${{ matrix.packages == 'DEB' }}
         uses: actions/upload-artifact@v7
         with:
-          path: Build/packages/ladybird-dbgsym_*.deb
+          path: Build/packages/unofficial-ladybird-with-extensions-dbgsym_*.deb
           archive: false
           if-no-files-found: error
 
@@ -246,8 +246,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: |
-            Build/packages/ladybird-*.rpm
-            !Build/packages/ladybird-debuginfo-*.rpm
+            Build/packages/unofficial-ladybird-with-extensions-*.rpm
+            !Build/packages/unofficial-ladybird-with-extensions-debuginfo-*.rpm
           archive: false
           if-no-files-found: error
 
@@ -255,7 +255,7 @@ jobs:
         if: ${{ matrix.packages == 'RPM' }}
         uses: actions/upload-artifact@v7
         with:
-          path: Build/packages/ladybird-debuginfo-*.rpm
+          path: Build/packages/unofficial-ladybird-with-extensions-debuginfo-*.rpm
           archive: false
           if-no-files-found: error
 
@@ -263,7 +263,7 @@ jobs:
         if: ${{ matrix.appimage && inputs.version != '' }}
         uses: actions/upload-artifact@v7
         with:
-          path: Build/packages/ladybird-*.AppImage
+          path: Build/packages/unofficial-ladybird-with-extensions-*.AppImage
           archive: false
           if-no-files-found: error
 
@@ -271,7 +271,7 @@ jobs:
         if: ${{ inputs.version != '' }}
         uses: actions/upload-artifact@v7
         with:
-          path: Build/packages/ladybird-*-third-party-sources.tar
+          path: Build/packages/unofficial-ladybird-with-extensions-*-third-party-sources.tar
           archive: false
           if-no-files-found: error
 
@@ -322,9 +322,9 @@ jobs:
       artifact-metadata: write
 
     env:
-      BUNDLE: ladybird-${{ inputs.version && format('{0}-', inputs.version) }}Linux-${{ matrix.arch }}.flatpak
-      DEBUG_BUNDLE: ladybird-${{ inputs.version && format('{0}-', inputs.version) }}Linux-${{ matrix.arch }}-debug.flatpak
-      THIRD_PARTY_SOURCES: ladybird-${{ inputs.version }}-Flatpak-${{ matrix.arch }}-third-party-sources.tar
+      BUNDLE: unofficial-ladybird-with-extensions-${{ inputs.version && format('{0}-', inputs.version) }}Linux-${{ matrix.arch }}.flatpak
+      DEBUG_BUNDLE: unofficial-ladybird-with-extensions-${{ inputs.version && format('{0}-', inputs.version) }}Linux-${{ matrix.arch }}-debug.flatpak
+      THIRD_PARTY_SOURCES: unofficial-ladybird-with-extensions-${{ inputs.version }}-Flatpak-${{ matrix.arch }}-third-party-sources.tar
 
     steps:
       - name: Download the source
