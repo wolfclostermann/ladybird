@@ -694,6 +694,19 @@
                 row.append(
                     renderSetting(extension, "file-access", "Allow access to file URLs", extension.fileAccess, "setExtensionFileAccess")
                 );
+                // An extension runs in private windows only once the user allows it there, unless it says it never may.
+                if (extension.keptOutOfPrivate)
+                    row.append(element("div", "extension-setting", "Not allowed in private windows by its developer"));
+                else
+                    row.append(
+                        renderSetting(
+                            extension,
+                            "allowed-in-private",
+                            "Allow in private windows",
+                            extension.allowedInPrivate,
+                            "setExtensionAllowedInPrivate"
+                        )
+                    );
                 for (const warning of extension.warnings ?? []) row.append(element("div", "extension-warning", warning));
                 if (extension.update) row.append(renderUpdate(extension));
                 if (failure && failure.id === extension.id)

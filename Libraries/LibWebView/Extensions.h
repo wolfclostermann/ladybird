@@ -20,8 +20,8 @@
 #include <LibIPC/File.h>
 #include <LibURL/Forward.h>
 #include <LibWebCommon/Extensions/ContentSecurityPolicy.h>
-#include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/InjectionPolicy.h>
+#include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/ResourcePath.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
 #include <LibWebView/Export.h>
@@ -170,6 +170,9 @@ inline constexpr StringView favicon_path = "_favicon"sv;
 
 // https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions
 WEBVIEW_API bool extension_has_permission(LoadedExtension const&, StringView permission);
+// Whether the extension's manifest keeps it out of private browsing, where the user then can't allow it.
+// https://developer.chrome.com/docs/extensions/reference/manifest/incognito
+WEBVIEW_API bool manifest_keeps_out_of_private_browsing(LoadedExtension const&);
 
 // What an extension's manifest asks for, as permissions.getAll gives them: API permissions, and the match patterns of
 // host permissions. Manifest V2 names both in "permissions", and Manifest V3 the hosts in "host_permissions".

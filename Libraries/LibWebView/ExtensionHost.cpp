@@ -3855,7 +3855,12 @@ void ExtensionHost::extension_did_unload(String const& extension_id)
 
 String ExtensionHost::serialized_actions()
 {
-    return m_actions->serialized(Application::the().extensions(), Application::the().pinned_extension_ids());
+    Vector<String> allowed_in_private_ids;
+    for (auto const& extension : Application::the().extensions()) {
+        if (Application::the().is_extension_allowed_in_private(extension.id))
+            allowed_in_private_ids.append(extension.id);
+    }
+    return m_actions->serialized(Application::the().extensions(), Application::the().pinned_extension_ids(), allowed_in_private_ids);
 }
 
 static Optional<URL::URL> action_popup_url(LoadedExtension const& extension, StringView popup)
@@ -4182,6 +4187,9 @@ Vector<ExtensionContextMenuItem> ExtensionHost::context_menu_items_for(ViewImple
         if (!extension_has_permission(extension, "contextMenus"sv))
             continue;
         if (view.url().scheme() == "chrome-extension"sv && view.url().serialized_host() != extension.id)
+            continue;
+        // Nor on the menus of private tabs, unless the user allowed the extension there.
+        if (!extension_may_see_view(extension, view))
             continue;
         items.extend(m_context_menus->items_for(extension.id, extension.name, target));
     }

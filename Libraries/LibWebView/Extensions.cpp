@@ -14,10 +14,10 @@
 #include <LibCore/StandardPaths.h>
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
-#include <LibUnicode/CharacterTypes.h>
-#include <LibUnicode/Segmenter.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
+#include <LibUnicode/CharacterTypes.h>
+#include <LibUnicode/Segmenter.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/WebAccessibleResources.h>
 #include <LibWebView/ExtensionPackage.h>
@@ -671,6 +671,11 @@ ErrorOr<IPC::File> file_with_contents(ReadonlyBytes contents)
         return result.release_error();
     }
     return IPC::File::adopt_fd(fds[0]);
+}
+
+bool manifest_keeps_out_of_private_browsing(LoadedExtension const& extension)
+{
+    return extension.manifest.get_string("incognito"sv) == "not_allowed"sv;
 }
 
 bool extension_has_permission(LoadedExtension const& extension, StringView permission)

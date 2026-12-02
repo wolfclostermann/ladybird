@@ -32,9 +32,10 @@ ExtensionPopup::ExtensionPopup(QWidget* parent, String extension_id, WebContentV
     layout->setContentsMargins(popup_padding, popup_padding, popup_padding, popup_padding);
     layout->setSpacing(0);
 
-    // NB: The popup's view belongs to the tab's, so the extension APIs don't count it as a tab of its own.
+    // NB: The popup's view belongs to the tab's, so the extension APIs don't count it as a tab of its own. An extension's
+    //     pages belong to the regular session, as in Chromium, so the popup's view does too, even in a private window.
     auto initial_state = WebContentViewInitialState {
-        .is_private = tab_view.is_private(),
+        .is_private = WebView::IsPrivate::No,
         .maximum_frames_per_second = 60.0,
         .display_id = {},
         .screen_shows_high_dynamic_range = false,

@@ -1304,12 +1304,6 @@ void Application::save_extensions_state()
         warnln("Unable to save the state of extensions: {}", result.error());
 }
 
-// https://developer.chrome.com/docs/extensions/reference/manifest/incognito
-static bool manifest_keeps_out_of_private_browsing(LoadedExtension const& extension)
-{
-    return extension.manifest.get_string("incognito"sv) == "not_allowed"sv;
-}
-
 bool Application::is_extension_allowed_in_private(StringView id) const
 {
     auto record = m_extensions_state.extensions.get(id);
@@ -1922,6 +1916,15 @@ void Application::open_extension_options_page(StringView id)
     auto url = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/{}", extension->id, path->bytes_as_string_view().trim("/"sv, TrimMode::Left))));
     if (!url.has_value())
         return;
+
+    // An extension's pages belong to the regular session, as in Chromium, so its options page opens in a tab of the
+    // regular session, whichever window the user asked from. A private tab would show nothing.
+    auto active_view = active_web_view();
+    if (active_view.has_value() && active_view->is_private() == IsPrivate::Yes) {
+        // NB: The UI opens the page in a window of the session, as it opens the page of a notification.
+        open_url_in_new_tab_from_notification(*url, {}, nullptr, IsPrivate::No);
+        return;
+    }
     open_url_in_new_tab(*url, Web::HTML::ActivateTab::Yes);
 }
 

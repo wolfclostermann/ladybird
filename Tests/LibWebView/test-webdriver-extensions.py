@@ -484,6 +484,29 @@ def check_file_access_opt_in(session, marker_id, work):
     set_extension_setting(session, marker_id, "file-access", True)
 
 
+# As in Chromium and Firefox, no extension runs in private windows until the user allows it there on about:extensions,
+# and only the user's own click there does. The choice is kept with the extension's record.
+def check_private_browsing_opt_in(session, marker_id, work):
+    def allowed_in_private():
+        record = json.loads(extensions_state(work).read_text())["extensions"].get(marker_id, {})
+        return record.get("allowed_in_private", False)
+
+    assert extension_setting(session, marker_id, "allowed-in-private") is False
+    assert not allowed_in_private()
+
+    # The page's own script, with no click of the user's, changes nothing.
+    session.run("ladybird.sendMessage('setExtensionAllowedInPrivate', { id: arguments[0], allowed: true })", marker_id)
+    time.sleep(1)
+    assert extension_setting(session, marker_id, "allowed-in-private") is False, "A script of about:extensions let an extension into private windows"
+    assert not allowed_in_private()
+
+    set_extension_setting(session, marker_id, "allowed-in-private", True)
+    assert allowed_in_private(), "The user's click didn't let the extension into private windows"
+    set_extension_setting(session, marker_id, "allowed-in-private", False)
+    assert not allowed_in_private(), "The user's click didn't keep the extension out of private windows"
+    print("PASS: an extension runs in private windows only once the user allows it, with a click on about:extensions")
+
+
 def marker_on(session, web_page):
     session.go(web_page)
     # The content script runs at document_end, which has passed once a script can run.
@@ -2246,6 +2269,7 @@ def main():
                 check_extension_pages(session, web_page, ids["marker"])
                 check_messaging(session, ids["message"])
                 check_file_access_opt_in(session, ids["marker"], work)
+                check_private_browsing_opt_in(session, ids["marker"], work)
                 set_enabled(session, ids["marker"], False)
 
             with browser(webdriver_binary, work, ("mark-ext", "msg-ext", "second-ext")) as session:

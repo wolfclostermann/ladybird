@@ -29,6 +29,7 @@ private:
     void open_options_page(JsonValue const&);
     void set_extension_enabled(JsonValue const&);
     void set_extension_file_access(JsonValue const&);
+    void set_extension_allowed_in_private(JsonValue const&);
     void remove_extension(JsonValue const&);
     void reload_extension(JsonValue const&);
     void retry_extension_load(JsonValue const&);

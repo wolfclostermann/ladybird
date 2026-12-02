@@ -18,6 +18,9 @@
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/ContextMenuRequest.h>
+#include <LibWebView/ExtensionContextMenus.h>
+#include <LibWebView/ExtensionHost.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/Utilities.h>
 
@@ -360,4 +363,60 @@ if (probe !== null) {
     auto allowed_private_id = static_cast<i64>(allowed_private_tab->view_id());
     Core::EventLoop::current().spin_until([&] { return told_of(allowed_private_id) && found(allowed_private_id).has_value(); });
     EXPECT_EQ(found(allowed_private_id), true);
+}
+
+// A private window leaves out what an extension the user didn't allow there adds to it: its items on the context menu,
+// and the tab its toolbar button would give it. Once allowed, they are there.
+TEST_CASE(private_windows_leave_out_extensions_not_allowed_there)
+{
+    Test::HeadlessTestEnvironment environment { "TestExtensionPrivateBrowsing"sv };
+
+    auto directory = TRY_OR_FAIL(make_extension(environment.directory(), "menu-ext"sv, R"({"manifest_version": 3, "name": "Menu", "version": "1",
+        "permissions": ["contextMenus", "activeTab"], "action": {}})"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(directory, "menu.html"sv).string(), "<!DOCTYPE html><script src=\"menu.js\"></script>"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(directory, "menu.js"sv).string(), R"(chrome.contextMenus.create({ id: "item", title: "Item", contexts: ["page"] });)"sv));
+
+    auto profile_directory = LexicalPath::join(environment.directory(), "profile"sv).string();
+    auto profile_path = ByteString::formatted("--profile-path={}", profile_directory);
+    auto load_menu = ByteString::formatted("--load-extension={}", directory);
+    StringView arguments[] = { profile_path.view(), load_menu.view() };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>(arguments));
+    VERIFY(app->extensions().size() == 1);
+    auto id = app->extensions().first().id;
+    auto& host = app->extension_host();
+
+    PageServer server { "<!DOCTYPE html><title>web page</title>"sv };
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+    auto open_web_page = [&](WebView::IsPrivate is_private) {
+        auto view = WebView::HeadlessWebView::create(theme, { 800, 600 }, is_private);
+        bool loaded = false;
+        view->on_load_finish = [&](URL::URL const&) { loaded = true; };
+        view->load_from_browser_ui(server.url());
+        Core::EventLoop::current().spin_until([&] { return loaded; });
+        view->on_load_finish = nullptr;
+        return view;
+    };
+    auto regular_tab = open_web_page(WebView::IsPrivate::No);
+    auto private_tab = open_web_page(WebView::IsPrivate::Yes);
+
+    auto items_on = [&](WebView::ViewImplementation& view) {
+        return host.context_menu_items_for(view, WebView::ContextMenuRequest {}).size();
+    };
+    // A page of the extension adds the item.
+    auto extension_page = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    extension_page->load_from_browser_ui(URL::Parser::basic_parse(ByteString::formatted("chrome-extension://{}/menu.html", id)).release_value());
+    Core::EventLoop::current().spin_until([&] { return items_on(*regular_tab) > 0; });
+    EXPECT_EQ(items_on(*private_tab), 0u);
+
+    host.action_clicked(id, regular_tab->view_id());
+    host.action_clicked(id, private_tab->view_id());
+    EXPECT(host.has_active_tab_access(id, regular_tab->view_id(), server.url()));
+    EXPECT(!host.has_active_tab_access(id, private_tab->view_id(), server.url()));
+
+    TRY_OR_FAIL(app->set_extension_allowed_in_private(id, true));
+    EXPECT(items_on(*private_tab) > 0);
+    host.action_clicked(id, private_tab->view_id());
+    EXPECT(host.has_active_tab_access(id, private_tab->view_id(), server.url()));
 }

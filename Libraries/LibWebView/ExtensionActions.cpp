@@ -341,7 +341,7 @@ static JsonObject properties_to_json(auto const& properties)
     return object;
 }
 
-String ExtensionActions::serialized(ReadonlySpan<LoadedExtension> extensions, ReadonlySpan<String> pinned_extension_ids)
+String ExtensionActions::serialized(ReadonlySpan<LoadedExtension> extensions, ReadonlySpan<String> pinned_extension_ids, ReadonlySpan<String> allowed_in_private_ids)
 {
     Vector<LoadedExtension const*> ordered;
     for (auto const& id : pinned_extension_ids) {
@@ -372,6 +372,8 @@ String ExtensionActions::serialized(ReadonlySpan<LoadedExtension> extensions, Re
         button.set("name"sv, extension_display_text(extension.name, maximum_extension_name_length, extension.id));
         button.set("hasOptionsPage"sv, options_page_path(extension).has_value());
         button.set("pinned"sv, i < pinned_count);
+        // Private windows show no button of an extension the user didn't allow there.
+        button.set("allowedInPrivate"sv, allowed_in_private_ids.contains_slow(extension.id));
         button.set("defaults"sv, properties_to_json(state.defaults));
         button.set("tabs"sv, move(tabs));
         buttons.must_append(move(button));
