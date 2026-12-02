@@ -37,6 +37,7 @@ pub(crate) mod realm_data;
 pub(crate) mod services;
 pub(crate) mod setlike;
 pub(crate) mod structured_data;
+pub(crate) mod world_safe_value;
 
 use core::ptr::NonNull;
 

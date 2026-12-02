@@ -83,6 +83,12 @@ unsafe extern "C" {
     /// Bindings::value_for_world() of the value for the realm.
     pub(crate) fn web_bindings_value_for_world(realm: *mut c_void, value: u64) -> u64;
 
+    /// Bindings::WorldSafeValueState::create_for() of the object as script of the current realm stores it, or null.
+    pub(crate) fn web_bindings_world_safe_value_state_create(vm: *mut c_void, object: *mut c_void) -> *mut c_void;
+
+    /// The value that a Bindings::WorldSafeValue with the object and the state, which may be null, gives the realm.
+    pub(crate) fn web_bindings_world_safe_value_get(realm: *mut c_void, value: u64, state: *mut c_void) -> u64;
+
     /// Bindings::check_receiver_world() of the receiver of an attribute or an operation.
     pub(crate) fn web_bindings_check_receiver_world(vm: *mut c_void, receiver: *mut c_void)
     -> libjs_rust::api::RawNativeFunctionResult;

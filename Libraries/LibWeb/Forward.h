@@ -118,6 +118,8 @@ namespace Web::Bindings {
 class Intrinsics;
 enum class NamedPropertyDeletionResult : u8;
 class Wrappable;
+class WorldSafeValue;
+class WorldSafeValueState;
 class WrapperWorld;
 
 enum class WrapperWorldType : u8 {

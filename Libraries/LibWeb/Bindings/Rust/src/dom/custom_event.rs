@@ -16,6 +16,7 @@ use libjs_rust::api::{Gc, GcRefCell, Realm, Trace, Value, Vm};
 
 use crate::bindings::event_target::CppEvent;
 use crate::bindings::interface::{Ref, Wrappable, allocate, realm_arguments};
+use crate::bindings::world_safe_value::WorldSafeValue;
 use crate::bindings::{CallContext, WebIdlResult};
 use crate::dom::event::EventInit;
 
@@ -31,7 +32,8 @@ pub(crate) struct CustomEventInit {
 pub(crate) struct CustomEvent {
     event: CppEvent,
     // https://dom.spec.whatwg.org/#dom-customevent-initcustomevent-type-bubbles-cancelable-detail-detail
-    detail: GcRefCell<Value>,
+    // NB: Script of any world can read the detail of an event it gets, so the detail is kept per world.
+    detail: GcRefCell<WorldSafeValue>,
 }
 
 impl Wrappable for CustomEvent {
@@ -54,9 +56,10 @@ impl CustomEvent {
             event_init.parent.cancelable,
             event_init.parent.composed,
         );
+        let detail = WorldSafeValue::new(vm, event_init.detail);
         let object = allocate(vm, |_| CustomEvent {
             event,
-            detail: GcRefCell::new(event_init.detail),
+            detail: GcRefCell::new(detail),
         });
         object.event.set_owner(object);
         object
@@ -75,8 +78,8 @@ impl CustomEvent {
     }
 
     // https://dom.spec.whatwg.org/#dom-customevent-detail
-    pub(crate) fn detail(&self, _: &mut CallContext) -> WebIdlResult<Value> {
-        Ok(*self.detail.borrow())
+    pub(crate) fn detail(&self, cx: &mut CallContext) -> WebIdlResult<Value> {
+        Ok(self.detail.borrow().get(cx))
     }
 
     // https://dom.spec.whatwg.org/#dom-customevent-initcustomevent
@@ -97,6 +100,7 @@ impl CustomEvent {
         self.event.initialize_event(&r#type, bubbles, cancelable);
 
         // 3. Set this’s detail attribute to detail.
+        let detail = WorldSafeValue::new(cx.vm(), detail);
         *self.detail.borrow_mut(cx.vm()) = detail;
         Ok(())
     }

@@ -14,6 +14,7 @@
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/RustInterface.h>
 #include <LibWeb/Bindings/RustSerialization.h>
+#include <LibWeb/Bindings/WorldSafeValue.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
 #include <LibWeb/DOM/Document.h>
@@ -156,6 +157,8 @@ JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, Fla
 JSCompletion web_bindings_perform_a_security_check(void* realm, JSValue platform_object, ReadonlyBytes identifier, u8 type);
 JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver);
 JSValue web_bindings_value_for_world(void* realm, JSValue value);
+void* web_bindings_world_safe_value_state_create(JSVM* vm, JSObject* object);
+JSValue web_bindings_world_safe_value_get(void* realm, JSValue value, void* state);
 bool web_bindings_extract_an_origin(JSObject* object, void* ctx, void (*on_origin)(void*, URL::FFI::FfiOrigin const*));
 
 void* web_css_wrap_object(void* realm, void* cell);
@@ -490,6 +493,20 @@ JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, Fla
 JSValue web_bindings_value_for_world(void* realm, JSValue value)
 {
     return JS::HostABI::value_to_abi(value_for_world(*static_cast<JS::Realm*>(realm), JS::HostABI::value_from_abi(value)));
+}
+
+void* web_bindings_world_safe_value_state_create(JSVM* vm, JSObject* object)
+{
+    return WorldSafeValueState::create_for(JS::HostABI::vm_from_abi(vm), *JS::HostABI::object_from_abi(object)).ptr();
+}
+
+JSValue web_bindings_world_safe_value_get(void* realm, JSValue value, void* state)
+{
+    auto& js_realm = *static_cast<JS::Realm*>(realm);
+    auto js_value = JS::HostABI::value_from_abi(value);
+    if (!state)
+        return JS::HostABI::value_to_abi(value_for_world(js_realm, js_value));
+    return JS::HostABI::value_to_abi(static_cast<WorldSafeValueState*>(state)->get(js_realm, js_value.as_object()));
 }
 
 JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver)

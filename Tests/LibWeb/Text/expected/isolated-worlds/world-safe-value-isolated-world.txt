@@ -1,0 +1,9 @@
+a page's object stored by the isolated world is a copy: true
+the function the isolated world put in it is not the isolated world's: true
+a page's array nested in the detail is a copy: true
+the function the isolated world put in it is not the isolated world's: true
+the detail is as it was stored: 1
+the page reads one copy: true
+the isolated world reads its own detail: true
+the isolated world reads one copy of the page's detail: true
+the page reads its own detail: true
