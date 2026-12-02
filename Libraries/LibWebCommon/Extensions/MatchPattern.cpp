@@ -73,10 +73,14 @@ ErrorOr<MatchPattern> MatchPattern::parse(StringView text, MatchPatternKind kind
     pattern.m_text = TRY(String::from_utf8(text));
     pattern.m_kind = kind;
 
+    // NB: <all_urls> names the schemes of web pages, web sockets and local files that the kind of pattern may name, as
+    //     in Chromium. It never names data:, whose documents are not those of a site, nor an extension's pages.
     if (text == "<all_urls>"sv) {
         pattern.m_is_all_urls = true;
-        for (auto scheme : { "http"sv, "https"sv, "ws"sv, "wss"sv, "ftp"sv, "file"sv, "data"sv })
-            pattern.m_schemes.append(MUST(String::from_utf8(scheme)));
+        for (auto scheme : { "http"sv, "https"sv, "ws"sv, "wss"sv, "ftp"sv, "file"sv }) {
+            if (kind_may_name_scheme(kind, scheme))
+                pattern.m_schemes.append(MUST(String::from_utf8(scheme)));
+        }
         pattern.m_path = "*"_string;
         return pattern;
     }
@@ -88,8 +92,9 @@ ErrorOr<MatchPattern> MatchPattern::parse(StringView text, MatchPatternKind kind
     auto scheme = text.substring_view(0, *scheme_separator);
     auto rest = text.substring_view(*scheme_separator + 3);
 
+    // As in Chromium, the "*" scheme names those of web pages, http and https, and not those of web sockets.
     if (scheme == "*"sv) {
-        for (auto any_scheme : { "http"sv, "https"sv, "ws"sv, "wss"sv })
+        for (auto any_scheme : { "http"sv, "https"sv })
             pattern.m_schemes.append(MUST(String::from_utf8(any_scheme)));
     } else {
         // NB: URLs have their schemes in lowercase, so a scheme with any other character would never match.
@@ -138,7 +143,7 @@ ErrorOr<MatchPattern> MatchPattern::parse(StringView text, MatchPatternKind kind
         host = host.substring_view(0, host.length() - 1);
     if (host.is_empty())
         return Error::from_string_literal("Invalid host in match pattern");
-    // NB: A pattern of the "*" scheme names http, https, ws and wss, which are all special.
+    // NB: A pattern of the "*" scheme names http and https, which are special.
     auto is_special = scheme == "*"sv || URL::is_special_scheme(scheme);
     auto parsed_host = URL::Parser::parse_host(host, !is_special);
     if (!parsed_host.has_value() || parsed_host->is_empty_host())

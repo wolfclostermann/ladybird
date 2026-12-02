@@ -201,6 +201,33 @@ TEST_CASE(kinds_of_patterns_name_only_their_schemes)
     EXPECT(parses("wss://a.test/*"sv, MatchPatternKind::HostPermission));
 }
 
+// As in Chromium, "*" names the schemes of web pages alone, and <all_urls> those of the kind of pattern, never data:.
+TEST_CASE(any_scheme_and_all_urls_name_only_web_schemes)
+{
+    for (auto kind : { MatchPatternKind::ContentScript, MatchPatternKind::HostPermission, MatchPatternKind::Filter }) {
+        auto any = pattern("*://example.com/*"sv, kind);
+        EXPECT(any.matches(url("https://example.com/"sv)));
+        EXPECT(!any.matches(url("ws://example.com/"sv)));
+        EXPECT(!any.matches(url("wss://example.com/"sv)));
+
+        auto all = pattern("<all_urls>"sv, kind);
+        EXPECT(!all.matches(url("data:text/html,x"sv)));
+        EXPECT(!all.matches(url("chrome-extension://abc/page.html"sv)));
+        EXPECT(!all.matches(url("about:blank"sv)));
+        EXPECT(all.matches(url("file:///page.html"sv)));
+    }
+    EXPECT(!pattern("<all_urls>"sv, MatchPatternKind::ContentScript).matches(url("ws://a.test/"sv)));
+    EXPECT(pattern("<all_urls>"sv, MatchPatternKind::HostPermission).matches(url("wss://a.test/"sv)));
+
+    auto host_permission_covers = [](StringView held, StringView wanted) {
+        return pattern(held, MatchPatternKind::HostPermission).covers(pattern(wanted, MatchPatternKind::HostPermission));
+    };
+    EXPECT(host_permission_covers("<all_urls>"sv, "https://*/*"sv));
+    EXPECT(host_permission_covers("<all_urls>"sv, "ws://a.test/*"sv));
+    EXPECT(!host_permission_covers("*://*/*"sv, "ws://*/*"sv));
+    EXPECT(!host_permission_covers("*://*/*"sv, "file:///*"sv));
+}
+
 TEST_CASE(pattern_sets)
 {
     Vector<String> texts { "https://a.test/*"_string, "not a pattern"_string, "https://b.test/*"_string };

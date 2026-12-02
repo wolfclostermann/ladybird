@@ -1027,6 +1027,34 @@ def check_windows(session, web_page, mv3_id):
     print("PASS: windows.onCreated tells of the new window without its tabs")
 
 
+INVALID_URL_PATTERNS = """
+const done = arguments[0];
+(async () => {
+    const outcome = promise => promise.then(() => "ok", error => error.message);
+    const created = id => new Promise(resolve => chrome.contextMenus.create({ id, title: id, documentUrlPatterns: ["about:*"] }, () => resolve(chrome.runtime.lastError?.message ?? "ok")));
+    done({
+        query: await outcome(chrome.tabs.query({ url: "about:*" })),
+        queryList: await outcome(chrome.tabs.query({ url: ["https://example.com/*", "nope"] })),
+        valid: await outcome(chrome.tabs.query({ url: "*://*/*" })),
+        menu: await created("invalid-pattern"),
+    });
+})().catch(error => done(String(error)));
+"""
+
+
+# As in Chromium, a URL filter that is no match pattern is an error, and not a filter that matches nothing.
+def check_invalid_url_patterns(session, mv3_id):
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    results = session.run_async(INVALID_URL_PATTERNS)
+    assert results == {
+        "query": "Invalid url pattern 'about:*'",
+        "queryList": "Invalid url pattern 'nope'",
+        "valid": "ok",
+        "menu": "Invalid url pattern 'about:*'",
+    }, results
+    print("PASS: tabs.query and contextMenus.create reject URL patterns that are no match patterns")
+
+
 def check_shortcuts_after_restart(session, commands_id):
     lines = commands_log(session, commands_id)
     assert is_alt_shift(shortcut_of(lines, "mark-tab"), "M"), lines
@@ -2123,6 +2151,7 @@ def main():
                 check_mv3_apis(session, web_page, mv3_id)
                 check_context_menu(session, web_page, mv3_id)
                 check_windows(session, web_page, mv3_id)
+                check_invalid_url_patterns(session, mv3_id)
                 check_webauthn_interfaces(session, web_page)
 
             # Trust's content script runs on 127.0.0.1 only, so localhost is a page of another site that hosts none.

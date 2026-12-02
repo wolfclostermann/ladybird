@@ -852,6 +852,22 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
 
     if (api == "tabs.query"sv) {
         auto query = argument(0).is_object() ? argument(0).as_object() : JsonObject {};
+        // As in Chromium, a URL pattern that is not one is an error, rather than one that matches no tab.
+        Optional<Web::Extensions::MatchPatternSet> url_patterns;
+        if (auto url = query.get("url"sv); url.has_value()) {
+            Vector<String> patterns;
+            if (url->is_string())
+                patterns.append(url->as_string());
+            else if (url->is_array())
+                url->as_array().for_each([&](auto const& value) { if (value.is_string()) patterns.append(value.as_string()); });
+            url_patterns = Web::Extensions::MatchPatternSet {};
+            for (auto const& text : patterns) {
+                auto pattern = Web::Extensions::MatchPattern::parse(text, Web::Extensions::MatchPatternKind::Filter);
+                if (pattern.is_error())
+                    return complete(error(MUST(String::formatted("Invalid url pattern '{}'", text))));
+                url_patterns->append(pattern.release_value());
+            }
+        }
         JsonArray tabs;
         auto views = tab_views();
         for (size_t i = 0; i < views.size(); ++i) {
@@ -876,17 +892,12 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
                     continue;
             }
 
-            if (auto url = query.get("url"sv); url.has_value()) {
-                Vector<String> patterns;
-                if (url->is_string())
-                    patterns.append(url->as_string());
-                else if (url->is_array())
-                    url->as_array().for_each([&](auto const& value) { if (value.is_string()) patterns.append(value.as_string()); });
+            if (url_patterns.has_value()) {
                 // Only a tab whose URL the extension may see can match one.
                 auto view_url = view.url();
                 if (!extension_may_see_tab_with_url(extension, view_url) && !has_active_tab_access(extension.id, view.view_id(), view_url))
                     continue;
-                if (!Web::Extensions::MatchPatternSet::parse_valid(patterns, Web::Extensions::MatchPatternKind::Filter).matches(view_url))
+                if (!url_patterns->matches(view_url))
                     continue;
             }
 

@@ -28,7 +28,8 @@ async function run() {
     toTab.postMessage("ping");
     await sleep(1000);
 
-    const [welcome] = await chrome.tabs.query({ url: "about:*" });
+    // NB: "about:*" is no URL pattern, which tabs.query rejects, so the tab is found by its URL.
+    const welcome = (await chrome.tabs.query({})).find(tab => tab.url?.startsWith("about:"));
     const nobody = chrome.tabs.connect(welcome?.id ?? 999999, { name: "nobody" });
     nobody.onDisconnect.addListener(() => log(`bg nobody onDisconnect lastError=${chrome.runtime.lastError?.message}`));
     await sleep(1000);
