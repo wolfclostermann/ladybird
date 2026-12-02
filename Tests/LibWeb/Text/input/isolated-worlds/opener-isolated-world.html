@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<iframe name="child" srcdoc="<p>child</p>"></iframe>
+<iframe srcdoc="<p>second child</p>"></iframe>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await new Promise(resolve => addEventListener("load", resolve, { once: true }));
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        const reachesIsolatedWorld = value => {
+            try {
+                return value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+
+        // A child's WindowProxy is the isolated world's own, however the isolated world gets it.
+        println(`frames[0] is the isolated world's: ${evaluate("frames[0] === document.querySelector('iframe').contentWindow")}`);
+        println(`window[1] is the isolated world's: ${evaluate("window[1] === document.querySelectorAll('iframe')[1].contentWindow")}`);
+        println(`the named child is the isolated world's: ${evaluate("child === document.querySelector('iframe').contentWindow")}`);
+        println(`the page's frames[0] is its own: ${frames[0] === document.querySelector("iframe").contentWindow}`);
+
+        // window.opener set by the isolated world is the isolated world's.
+        evaluate("window.opener = { f: () => globalThis.__iso }");
+        println(`the page's opener is unchanged: ${window.opener === null}`);
+        println(`the isolated world reads what it set: ${evaluate("typeof window.opener.f")}`);
+        window.opener = { page: true };
+        println(`the page reads what it set: ${window.opener.page === true && !reachesIsolatedWorld(window.opener)}`);
+        println(`the isolated world still reads its own: ${evaluate("typeof window.opener.f")}`);
+        done();
+    });
+</script>

@@ -1,0 +1,8 @@
+frames[0] is the isolated world's: true
+window[1] is the isolated world's: true
+the named child is the isolated world's: true
+the page's frames[0] is its own: true
+the page's opener is unchanged: true
+the isolated world reads what it set: function
+the page reads what it set: true
+the isolated world still reads its own: function
