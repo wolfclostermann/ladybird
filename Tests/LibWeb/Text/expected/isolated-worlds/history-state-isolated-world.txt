@@ -1,0 +1,7 @@
+the page reads its own state: true
+the isolated world reads a copy in its own realm: true
+the copy can't reach the page: true
+the page doesn't see the isolated world's expandos: true
+the isolated world's state is a copy for the page: true
+the isolated world reads a copy of popstate's state: true
+the page doesn't see what it wrote: true

@@ -1,0 +1,11 @@
+Function: EvalError
+new Function: EvalError
+AsyncFunction: EvalError
+eval: EvalError
+through the page's JSON.parse: EvalError
+through the isolated world's JSON.parse: EvalError
+through Reflect.apply: EvalError
+through a promise job: EvalError
+the isolated world's own new Function: 2
+the isolated world's own eval: 4
+the page's own new Function: 3

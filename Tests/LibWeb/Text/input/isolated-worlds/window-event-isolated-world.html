@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        removeTestErrorHandler();
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+
+        // While a listener of one world runs, script of another world doesn't see the event as its window.event.
+        let pageSawDuringIsolatedListener = "not run";
+        globalThis.__pageProbe = () => { pageSawDuringIsolatedListener = String(window.event); };
+        internals.leakValueToIsolatedWorldForTesting(1, globalThis.__pageProbe, "pageProbe");
+        evaluate(`addEventListener("error", event => {
+            globalThis.__isoSawOwn = window.event === event;
+            pageProbe();
+        }, { once: true })`);
+        evaluate("throw new Error('isolated')");
+        println(`the isolated world sees its error event as window.event: ${evaluate("__isoSawOwn")}`);
+        println(`the page doesn't see it during the isolated listener: ${pageSawDuringIsolatedListener}`);
+
+        // An event that both worlds listen for is each one's window.event in its own listeners.
+        let pageSaw;
+        document.addEventListener("shared", event => { pageSaw = window.event === event; }, { once: true });
+        evaluate(`document.addEventListener("shared", event => { globalThis.__isoSawShared = window.event === event; }, { once: true })`);
+        document.dispatchEvent(new Event("shared"));
+        println(`the page sees a shared event: ${pageSaw}`);
+        println(`the isolated world sees a shared event: ${evaluate("__isoSawShared")}`);
+    });
+</script>

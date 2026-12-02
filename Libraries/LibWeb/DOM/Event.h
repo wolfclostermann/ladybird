@@ -188,6 +188,13 @@ public:
 
     void set_time_stamp(double time_stamp) { m_time_stamp = time_stamp; }
 
+    // AD-HOC: An event that reports what script of one wrapper world did, such as an error it threw or a promise of its
+    //         that nothing handled, reaches only the listeners of that world, as in Blink. The page would otherwise
+    //         learn that a content script failed, where and why, and get its error itself.
+    void bind_to_world_of(JS::Realm&);
+    bool can_be_dispatched_in_world_of(JS::Realm const&) const;
+    bool is_bound_to_a_world() const { return m_world_realm != nullptr; }
+
     Vector<GC::Root<EventTarget>> composed_path() const;
 
     template<typename T>
@@ -226,6 +233,9 @@ private:
     TouchTargetList m_touch_target_list;
 
     HighResolutionTime::DOMHighResTimeStamp m_time_stamp { 0 };
+
+    // A realm of the world that the event is bound to, if it is bound to one.
+    GC::Ptr<JS::Realm> m_world_realm;
 
     void set_cancelled_flag();
 };

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<button id="markup" onclick="window.__markupRan = true">markup</button>
+<button id="scripted">scripted</button>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        removeTestErrorHandler();
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        const reachesIsolatedWorld = value => {
+            try {
+                return typeof value === "function" && value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+        const ran = [];
+        globalThis.__ran = ran;
+
+        // Each world sets and reads its own onclick.
+        const pageHandler = () => ran.push("page");
+        scripted.onclick = pageHandler;
+        println(`the isolated world doesn't see the page's handler: ${evaluate("document.getElementById('scripted').onclick === null")}`);
+        evaluate("globalThis.__isoRan = []; document.getElementById('scripted').onclick = () => __isoRan.push('isolated world')");
+        println(`the page's handler is unchanged: ${scripted.onclick === pageHandler}`);
+        println(`the page doesn't get the isolated world's handler: ${!reachesIsolatedWorld(scripted.onclick)}`);
+        scripted.click();
+        println(`a click runs both: page ${ran.join()}, isolated world ${evaluate("__isoRan.join()")}`);
+
+        // Removing one world's handler leaves the other's.
+        evaluate("document.getElementById('scripted').onclick = null");
+        println(`after the isolated world removes its handler, the page's is there: ${scripted.onclick === pageHandler}`);
+        evaluate("document.getElementById('scripted').onclick = () => __isoRan.push('again')");
+        scripted.onclick = null;
+        scripted.click();
+        println(`after the page removes its handler, the isolated world's runs: ${evaluate("__isoRan.join()")}, page ${ran.join()}`);
+
+        // A handler set by markup is the page's.
+        println(`the isolated world doesn't see a markup handler: ${evaluate("document.getElementById('markup').onclick === null")}`);
+        println(`the page does: ${typeof markup.onclick}`);
+        markup.click();
+        println(`it runs: ${globalThis.__markupRan === true}`);
+
+        // window.onerror of each world gets that world's errors only.
+        const pageErrors = [];
+        window.onerror = message => { pageErrors.push(message); return true; };
+        evaluate("globalThis.__isoErrors = []; onerror = message => { __isoErrors.push(message); return true; }");
+        evaluate("throw new Error('isolated')");
+        reportError(new Error("page"));
+        println(`the page's onerror got: ${pageErrors.join()}`);
+        println(`the isolated world's onerror got: ${evaluate("__isoErrors.join()")}`);
+    });
+</script>

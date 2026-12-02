@@ -2,7 +2,7 @@
 <script src="../include.js"></script>
 <script>
     asyncTest(async done => {
-        // The isolated world's errors reach the page's error handlers in this test.
+        // The isolated world dispatches ErrorEvents at the page's error handlers in this test.
         removeTestErrorHandler();
         const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
         evaluate("globalThis.__iso = 'SECRET'");
@@ -17,7 +17,7 @@
         // L2b: the fifth argument of window.onerror is passed to the handler outside the bindings.
         let fifthArgument;
         window.onerror = (message, source, line, column, error) => { fifthArgument = error; return true; };
-        evaluate("throw { body: document.body, fn() {} }");
+        evaluate("dispatchEvent(new ErrorEvent('error', { error: { body: document.body, fn() {} } }))");
         window.onerror = null;
         println(`onerror's error is not the isolated world's: ${!reachesIsolatedWorld(fifthArgument)}`);
         println(`onerror's error is a copy with the page's wrappers: ${fifthArgument.body === document.body && fifthArgument.fn === null}`);
@@ -31,7 +31,7 @@
             promise.constructor = function () { globalThis.__constructorRan = true; };
             globalThis.__thenRan = false;
             globalThis.__constructorRan = false;
-            throw promise;`);
+            dispatchEvent(new ErrorEvent("error", { error: promise }));`);
         window.onerror = null;
         println(`the promise is the page's: ${thrownPromise instanceof Promise && thrownPromise.constructor === Promise && !reachesIsolatedWorld(thrownPromise)}`);
         const settled = await thrownPromise;

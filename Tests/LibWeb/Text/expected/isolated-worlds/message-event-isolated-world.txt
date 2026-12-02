@@ -1,0 +1,7 @@
+a page's object in the data is a copy: true
+the function the isolated world put in it is not the isolated world's: true
+the isolated world reads one copy of the data: true
+the copy is the isolated world's own: true
+the page's Array.prototype.forEach got no function of the isolated world: true (sum 3)
+a transferred buffer is copied into the isolated world: 7
+what the isolated world wrote on its copy is not on the page's: true

@@ -77,6 +77,12 @@ bool EventDispatcher::inner_invoke(Event& event, EventTarget::ClonedEventListene
         if (event.type() != listener->type)
             continue;
 
+        // AD-HOC: An event bound to a wrapper world reaches only the listeners of that world (see Event.h).
+        if (event.is_bound_to_a_world()) [[unlikely]] {
+            if (auto* realm = Bindings::callback_realm(&listener->callback->callback()); realm && !event.can_be_dispatched_in_world_of(*realm))
+                continue;
+        }
+
         // 2. Set found to true.
         found = true;
 
@@ -115,15 +121,17 @@ bool EventDispatcher::inner_invoke(Event& event, EventTarget::ClonedEventListene
 
         // 9. Let currentEvent be undefined.
         Event* current_event = nullptr;
+        JS::Realm* current_event_listener_realm = nullptr;
 
         // 10. If listenerGlobal is a Window object:
         if (listener_window) {
             // 1. Set currentEvent to listenerGlobal's current event.
             current_event = listener_window->current_event();
+            current_event_listener_realm = listener_window->current_event_listener_realm();
 
             // 2. If invocationTargetInShadowTree is false, then set listenerGlobal's current event to event.
             if (!invocation_target_in_shadow_tree)
-                listener_window->set_current_event(&event);
+                listener_window->set_current_event(&event, Bindings::callback_realm(&callback));
         }
 
         // 11. If listener’s passive is true, then set event’s in passive listener flag.
@@ -149,7 +157,7 @@ bool EventDispatcher::inner_invoke(Event& event, EventTarget::ClonedEventListene
 
         // 15. If listenerGlobal is a Window object, then set listenerGlobal's current event to currentEvent.
         if (listener_window)
-            listener_window->set_current_event(current_event);
+            listener_window->set_current_event(current_event, current_event_listener_realm);
 
         // 16. If event’s stop immediate propagation flag is set, then break.
         if (event.should_stop_immediate_propagation())

@@ -74,6 +74,7 @@ public:
     WebIDL::ExceptionOr<void> leak_value_from_isolated_world_for_testing(WebIDL::UnsignedLong world_id, Utf16String const& source, Utf16String const& property_name);
     WebIDL::ExceptionOr<void> pass_value_from_isolated_world(WebIDL::UnsignedLong world_id, Utf16String const& source, Utf16String const& property_name);
     void pass_value_to_isolated_world(WebIDL::UnsignedLong world_id, JS::Value, Utf16String const& property_name);
+    WebIDL::ExceptionOr<void> leak_value_to_isolated_world_for_testing(WebIDL::UnsignedLong world_id, JS::Value, Utf16String const& property_name);
     u32 worker_agent_count() const;
     void gc_async(bool move_cells, GC::Ref<WebIDL::Promise>);
     WebIDL::UnsignedLongLong discard_decoded_image_frames();

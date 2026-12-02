@@ -99,15 +99,30 @@ private:
         // https://html.spec.whatwg.org/multipage/webappapis.html#event-handler-map
         // Spec Note: The order of the entries of event handler map could be arbitrary. It is not observable through any algorithms that operate on the map.
         HashMap<Utf16FlyString, GC::Ref<HTML::EventHandler>> event_handler_map;
+
+        // AD-HOC: The event handler maps of isolated wrapper worlds, such as an extension's content scripts. As in
+        //         Blink, each world has event handlers of its own: an onclick that a content script sets is not the
+        //         page's, and neither sees nor replaces the other's. Handlers set by content attributes are the main
+        //         world's.
+        struct IsolatedWorldEventHandlers {
+            GC::Ref<Bindings::WrapperWorld> world;
+            HashMap<Utf16FlyString, GC::Ref<HTML::EventHandler>> event_handler_map;
+        };
+        Vector<IsolatedWorldEventHandlers> isolated_world_event_handlers;
     };
+
+    // The event handler map of the world, or of the main world if it is null.
+    using EventHandlerMap = HashMap<Utf16FlyString, GC::Ref<HTML::EventHandler>>;
+    EventHandlerMap* event_handler_map_for(Bindings::WrapperWorld const*);
+    EventHandlerMap& ensure_event_handler_map_for(Bindings::WrapperWorld*);
 
     Data& ensure_data();
     OwnPtr<Data> m_data;
 
-    WebIDL::CallbackType* get_current_value_of_event_handler(Utf16FlyString const& name);
+    WebIDL::CallbackType* get_current_value_of_event_handler(Utf16FlyString const& name, Bindings::WrapperWorld const*);
     void activate_event_handler(Utf16FlyString const& name, HTML::EventHandler& event_handler);
-    void deactivate_event_handler(Utf16FlyString const& name);
-    JS::ThrowCompletionOr<void> process_event_handler_for_event(Utf16FlyString const& name, Event& event);
+    void deactivate_event_handler(Utf16FlyString const& name, Bindings::WrapperWorld const*);
+    JS::ThrowCompletionOr<void> process_event_handler_for_event(Utf16FlyString const& name, Event& event, Bindings::WrapperWorld const*);
 };
 
 bool is_window_reflecting_body_element_event_handler(Utf16FlyString const& name);

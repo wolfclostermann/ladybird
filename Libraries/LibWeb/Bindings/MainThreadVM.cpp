@@ -34,6 +34,7 @@
 #include <LibJS/SourceTextModule.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/Element.h>
 #include <LibWeb/Bindings/HostDefined.h>
 #include <LibWeb/Bindings/Intrinsics.h>
@@ -278,6 +279,22 @@ void initialize_agent(HTML::AgentType type)
 
     // 8.1.6.2 HostEnsureCanCompileStrings(realm, parameterStrings, bodyString, codeString, compilationType, parameterArgs, bodyArg), https://html.spec.whatwg.org/multipage/webappapis.html#hostensurecancompilestrings(realm,-parameterstrings,-bodystring,-codestring,-compilationtype,-parameterargs,-bodyarg)
     vm.host_ensure_can_compile_strings = [](JS::Realm& realm, ReadonlySpan<Utf16String> parameter_strings, Utf16View body_string, Utf16View code_string, JS::CompilationType compilation_type, ReadonlySpan<JS::Value> parameter_args, JS::Value body_arg) -> JS::ThrowCompletionOr<void> {
+        // AD-HOC: Script compiles code only in its own world. Script that gets hold of another world's Function, eval or
+        //         other dynamic function constructor would otherwise compile code that runs in that world, and so reach
+        //         all of it. That would be the case for the page with a function an isolated world gave away by
+        //         mistake. So the code is refused unless the realm of the topmost script-having execution context
+        //         shares values with the realm that would compile it, or, with no such script, unless that realm is of
+        //         a main world.
+        if (isolated_worlds_exist()) [[unlikely]] {
+            auto& vm = realm.vm();
+            auto const* context = HTML::top_most_script_having_execution_context(vm);
+            auto* script_realm = context ? context->realm().ptr() : nullptr;
+            auto may_compile = script_realm ? realms_share_values(*script_realm, realm) : (!realm.host_defined() || host_defined_wrapper_world(realm).is_main_world());
+            // NB: The error is of the script's realm, not of the realm of the other world's function it called.
+            if (!may_compile)
+                return JS::throw_completion(JS::EvalError::create(script_realm ? *script_realm : realm, "Code generation from strings of another world is not allowed"_utf16));
+        }
+
         // 1. Perform ? EnsureCSPDoesNotBlockStringCompilation(realm, parameterStrings, bodyString, codeString, compilationType, parameterArgs, bodyArg). [CSP]
         return ContentSecurityPolicy::ensure_csp_does_not_block_string_compilation(realm, parameter_strings, body_string, code_string, compilation_type, parameter_args, body_arg);
     };
@@ -362,6 +379,8 @@ void initialize_agent(HTML::AgentType type)
                         /* .reason = */ promise.result(),
                     };
                     auto promise_rejection_event = HTML::PromiseRejectionEvent::create(realm.global_object(), HTML::EventNames::rejectionhandled, event_init);
+                    // AD-HOC: The event reaches only the listeners of the world whose promise it is (see DOM::Event).
+                    promise_rejection_event->bind_to_world_of(promise.shape().realm());
                     global.dispatch_event(promise_rejection_event);
                 }));
                 break;

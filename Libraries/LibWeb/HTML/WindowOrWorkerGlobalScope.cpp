@@ -1449,6 +1449,8 @@ void WindowOrWorkerGlobalScopeMixin::notify_about_rejected_promises(Badge<EventL
             };
 
             auto promise_rejection_event = PromiseRejectionEvent::create(realm.global_object(), HTML::EventNames::unhandledrejection, event_init);
+            // AD-HOC: The rejection reaches only the listeners of the world whose promise it is (see DOM::Event).
+            promise_rejection_event->bind_to_world_of(promise->shape().realm());
 
             bool not_handled = global.dispatch_event(*promise_rejection_event);
 

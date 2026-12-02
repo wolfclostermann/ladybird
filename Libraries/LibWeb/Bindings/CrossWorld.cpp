@@ -57,11 +57,17 @@ namespace {
 // deeper than that, which the copy otherwise keeps.
 constexpr size_t max_copy_depth = 64;
 
+enum class CopyValuesOfTargetWorld : u8 {
+    No,
+    Yes,
+};
+
 class CrossWorldCopier {
 public:
-    explicit CrossWorldCopier(JS::Realm& target_realm)
+    explicit CrossWorldCopier(JS::Realm& target_realm, CopyValuesOfTargetWorld copy_values_of_target_world = CopyValuesOfTargetWorld::No)
         : m_target_realm(target_realm)
         , m_target_world(host_defined_wrapper_world(target_realm))
+        , m_copy_values_of_target_world(copy_values_of_target_world)
     {
     }
 
@@ -70,7 +76,7 @@ public:
         if (!value.is_object())
             return value;
         auto& object = value.as_object();
-        if (realms_share_values(object.shape().realm(), m_target_realm))
+        if (realms_share_values(object.shape().realm(), m_target_realm) && !must_copy_value_of_target_world(object))
             return value;
         if (depth > max_copy_depth)
             return JS::js_null();
@@ -85,6 +91,17 @@ public:
     }
 
 private:
+    // A copy of a container, such as an array, made for a WorldSafeValue copies the target world's own containers in
+    // it too: script of another world may have put its values in them. What isn't a container stays as it is.
+    bool must_copy_value_of_target_world(JS::Object& object) const
+    {
+        if (m_copy_values_of_target_world == CopyValuesOfTargetWorld::No)
+            return false;
+        if (HTML::WindowProxy::from_object(object) || object.is_platform_object() || object.is_function() || is<JS::Promise>(object))
+            return false;
+        return true;
+    }
+
     JS::Value adapt(JS::Object& object, size_t depth)
     {
         if (auto* window_proxy = HTML::WindowProxy::from_object(object))
@@ -224,6 +241,7 @@ private:
 
     JS::Realm& m_target_realm;
     WrapperWorld& m_target_world;
+    CopyValuesOfTargetWorld m_copy_values_of_target_world { CopyValuesOfTargetWorld::No };
     HashMap<JS::Object const*, GC::Root<JS::Object>> m_copies;
 };
 
@@ -275,6 +293,13 @@ JS::Value value_for_world_slow(JS::Realm& target_realm, JS::Value value)
         return value;
     }
     return CrossWorldCopier { target_realm }.value(value);
+}
+
+JS::Value copy_for_world(JS::Realm& target_realm, JS::Value value)
+{
+    if (!value.is_object())
+        return value;
+    return CrossWorldCopier { target_realm, CopyValuesOfTargetWorld::Yes }.value(value);
 }
 
 }

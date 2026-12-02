@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        removeTestErrorHandler();
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        const pageSaw = [];
+        window.addEventListener("error", event => pageSaw.push(`error event: ${event.message}`));
+        window.addEventListener("unhandledrejection", event => pageSaw.push(`unhandledrejection: ${event.reason?.message}`));
+
+        evaluate(`
+            globalThis.__isoSaw = [];
+            addEventListener("error", event => __isoSaw.push("error event: " + event.message + " (own error: " + (event.error instanceof Error) + ")"));
+            onerror = (message, source, lineno, colno, error) => { __isoSaw.push("onerror: " + message + " (own error: " + (error instanceof Error) + ")"); };
+            addEventListener("unhandledrejection", event => __isoSaw.push("unhandledrejection: " + event.reason.message + " (own promise: " + (event.promise instanceof Promise) + ")"));
+            document.addEventListener("iso-listener", () => { throw new Error("thrown by an isolated listener"); });
+        `);
+
+        // An error the isolated world's script throws, at its top level and in a listener.
+        println(`top level: ${evaluate("throw new Error('thrown at the top level')")}`);
+        document.dispatchEvent(new Event("iso-listener"));
+        // A promise of the isolated world that nothing handles.
+        evaluate("Promise.reject(new Error('rejected in the isolated world'))");
+        // The page's own error.
+        reportError(new Error("the page's own"));
+
+        await new Promise(resolve => setTimeout(resolve, 0));
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        println("The page saw:");
+        for (const line of pageSaw)
+            println(`  ${line}`);
+        println("The isolated world saw:");
+        for (const line of evaluate("__isoSaw.join('\\n')").split("\n"))
+            println(`  ${line}`);
+        done();
+    });
+</script>

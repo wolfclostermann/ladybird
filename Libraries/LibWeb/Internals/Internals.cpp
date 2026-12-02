@@ -490,6 +490,16 @@ void Internals::pass_value_to_isolated_world(WebIDL::UnsignedLong world_id, JS::
     MUST(realm.global_object().create_data_property(Utf16FlyString::from_utf16(property_name.utf16_view()), world_value));
 }
 
+WebIDL::ExceptionOr<void> Internals::leak_value_to_isolated_world_for_testing(WebIDL::UnsignedLong world_id, JS::Value value, Utf16String const& property_name)
+{
+    // NB: Only test-web runs in test mode. Real extensions are tested with internals too, and must never get this.
+    if (!HTML::Window::in_test_mode())
+        return WebIDL::NotSupportedError::create("leakValueToIsolatedWorldForTesting() is only for test mode"_utf16);
+    auto& realm = isolated_world_for_testing(world_id);
+    MUST(realm.global_object().create_data_property(Utf16FlyString::from_utf16(property_name.utf16_view()), value));
+    return {};
+}
+
 u32 Internals::worker_agent_count() const
 {
     return Bindings::worker_agent_count();

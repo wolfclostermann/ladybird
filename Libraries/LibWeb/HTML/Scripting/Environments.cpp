@@ -231,7 +231,7 @@ void clean_up_after_running_script(EnvironmentSettingsObject const& settings)
         current_event_loop().perform_a_microtask_checkpoint();
 }
 
-static JS::ExecutionContext* top_most_script_having_execution_context(JS::VM& vm)
+JS::ExecutionContext* top_most_script_having_execution_context(JS::VM& vm)
 {
     // Here, the topmost script-having execution context is the topmost entry of the JavaScript execution context stack that has a non-null ScriptOrModule component,
     // or null if there is no such entry in the JavaScript execution context stack.

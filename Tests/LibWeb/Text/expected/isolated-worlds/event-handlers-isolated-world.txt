@@ -1,0 +1,11 @@
+the isolated world doesn't see the page's handler: true
+the page's handler is unchanged: true
+the page doesn't get the isolated world's handler: true
+a click runs both: page page, isolated world isolated world
+after the isolated world removes its handler, the page's is there: true
+after the page removes its handler, the isolated world's runs: isolated world,again, page page
+the isolated world doesn't see a markup handler: true
+the page does: function
+it runs: true
+the page's onerror got: Error: page
+the isolated world's onerror got: Error: isolated

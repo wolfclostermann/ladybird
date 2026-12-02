@@ -22,6 +22,7 @@
 #include <LibURL/Origin.h>
 #include <LibURL/RustIntegration.h>
 #include <LibWeb/Bindings/IdleRequest.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/Intrinsics.h>
 #include <LibWeb/Bindings/PlatformObject.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
@@ -252,7 +253,8 @@ JS::Value window_named_item_value(WrapperWorld& wrapper_world, JS::Realm& realm,
 {
     return window.named_item(name).visit(
         [](Empty) -> JS::Value { return JS::js_undefined(); },
-        [](GC::Ref<HTML::WindowProxy> const& value) -> JS::Value { return &value->object(); },
+        // NB: A child navigable's active WindowProxy is that of the main world; script of an isolated world gets its own.
+        [&realm](GC::Ref<HTML::WindowProxy> const& value) -> JS::Value { return value_for_world(realm, &value->object()); },
         [&wrapper_world, &realm](GC::Ref<DOM::Element> const& value) -> JS::Value { return wrap(wrapper_world, realm, value); },
         [&wrapper_world, &realm](GC::Ref<DOM::HTMLCollection> const& value) -> JS::Value { return wrap(wrapper_world, realm, value); });
 }
@@ -367,6 +369,7 @@ void Window::visit_edges(JS::Cell::Visitor& visitor)
     visitor.visit(m_associated_document);
     visitor.visit(m_environment_settings_object);
     visitor.visit(m_current_event);
+    visitor.visit(m_current_event_listener_realm);
     visitor.visit(m_screen);
     visitor.visit(m_location);
     visitor.visit(m_navigator);
@@ -1095,9 +1098,10 @@ void Window::set_environment_settings_object(Badge<WindowEnvironmentSettingsObje
     m_environment_settings_object = &settings_object;
 }
 
-void Window::set_current_event(DOM::Event* event)
+void Window::set_current_event(DOM::Event* event, JS::Realm* listener_realm)
 {
     m_current_event = event;
+    m_current_event_listener_realm = listener_realm;
 }
 
 GC::Ptr<BrowsingContext const> Window::browsing_context() const
@@ -1492,7 +1496,7 @@ JS::Value Window::opener() const
     return &opener_window_proxy->object();
 }
 
-WebIDL::ExceptionOr<void> Window::set_opener(JS::Value value)
+WebIDL::ExceptionOr<void> Window::set_opener(JS::Realm& realm, JS::Value value)
 {
     // 1. If the given value is null and this's browsing context is non-null, then set this's browsing context's opener browsing context to null.
     auto browsing_context = this->browsing_context();
@@ -1503,9 +1507,11 @@ WebIDL::ExceptionOr<void> Window::set_opener(JS::Value value)
     }
 
     // 2. If the given value is non-null, then perform ? DefinePropertyOrThrow(this, "opener", { [[Value]]: the given value, [[Writable]]: true, [[Enumerable]]: true, [[Configurable]]: true }).
+    // NB: "this" is the global of the receiver's realm, which is that of the setter's world: the page's global would
+    //     otherwise hold a value of an isolated world, or the other way around. As in Blink.
     if (!value.is_null()) {
         JS::PropertyDescriptor descriptor { .value = value, .writable = true, .enumerable = true, .configurable = true };
-        TRY(relevant_global_object(*this).define_property_or_throw(vm().names.opener, descriptor));
+        TRY(realm.global_object().define_property_or_throw(vm().names.opener, descriptor));
     }
 
     return {};
@@ -1769,12 +1775,21 @@ WebIDL::ExceptionOr<void> Window::post_message(JS::Realm& realm, JS::Value messa
 }
 
 // https://dom.spec.whatwg.org/#dom-window-event
-Variant<GC::Ref<DOM::Event>, Empty> Window::event() const
+Variant<GC::Ref<DOM::Event>, Empty> Window::event(JS::Realm& realm) const
 {
     // The event getter steps are to return this’s current event.
-    if (auto* current_event = this->current_event())
-        return GC::Ref<DOM::Event> { const_cast<DOM::Event&>(*current_event) };
-    return Empty {};
+    auto* current_event = this->current_event();
+    if (!current_event)
+        return Empty {};
+
+    // AD-HOC: As in Blink, script of one wrapper world doesn't see the event that a listener of another world is
+    //         handling, nor one bound to another world (see DOM::Event), as its current event.
+    if (m_current_event_listener_realm && !Bindings::realms_share_values(*m_current_event_listener_realm, realm))
+        return Empty {};
+    if (!current_event->can_be_dispatched_in_world_of(realm))
+        return Empty {};
+
+    return GC::Ref<DOM::Event> { const_cast<DOM::Event&>(*current_event) };
 }
 
 // https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle

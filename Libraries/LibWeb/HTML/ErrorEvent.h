@@ -11,6 +11,7 @@
 #include <LibJS/Forward.h>
 #include <LibJS/Runtime/Value.h>
 #include <LibWeb/Bindings/ErrorEvent.h>
+#include <LibWeb/Bindings/WorldSafeValue.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWebCommon/HighResolutionTime/DOMHighResTimeStamp.h>
 
@@ -41,7 +42,7 @@ public:
     u32 colno() const { return m_colno; }
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#dom-errorevent-error
-    JS::Value const& error() const { return m_error; }
+    JS::Value error(JS::Realm& realm) const { return m_error.get(realm); }
 
 private:
     ErrorEvent(Utf16FlyString const& event_name, ErrorEventInit const& event_init, HighResolutionTime::DOMHighResTimeStamp);
@@ -52,7 +53,7 @@ private:
     Utf16String m_filename;
     u32 m_lineno { 0 };
     u32 m_colno { 0 };
-    JS::Value m_error;
+    Bindings::WorldSafeValue m_error;
 };
 
 }

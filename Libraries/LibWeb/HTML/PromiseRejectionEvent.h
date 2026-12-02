@@ -12,6 +12,7 @@
 #include <LibJS/Forward.h>
 #include <LibJS/Runtime/Promise.h>
 #include <LibJS/Runtime/Value.h>
+#include <LibWeb/Bindings/WorldSafeValue.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWebCommon/HighResolutionTime/DOMHighResTimeStamp.h>
@@ -40,17 +41,16 @@ public:
 
     virtual ~PromiseRejectionEvent() override;
 
-    // Needs to return a pointer for the generated JS bindings to work.
-    JS::Object const* promise() const { return m_promise.ptr(); }
-    JS::Value const& reason() const { return m_reason; }
+    JS::Value promise(JS::Realm& realm) const { return m_promise.get(realm); }
+    JS::Value reason(JS::Realm& realm) const { return m_reason.get(realm); }
 
 private:
     PromiseRejectionEvent(Utf16FlyString const& event_name, PromiseRejectionEventInit const& event_init, HighResolutionTime::DOMHighResTimeStamp);
 
     virtual void visit_edges(GC::Cell::Visitor&) override;
 
-    GC::Ref<JS::Object> m_promise;
-    JS::Value m_reason;
+    Bindings::WorldSafeValue m_promise;
+    Bindings::WorldSafeValue m_reason;
 };
 
 }

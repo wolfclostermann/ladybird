@@ -154,7 +154,10 @@ void report_an_exception(JS::Object& global, JS::Value exception, Optional<Error
         event_init.colno = error_info.colno;
         event_init.error = error_info.error;
 
-        not_handled = window_or_worker->this_impl().dispatch_event(ErrorEvent::create(EventNames::error, event_init, HighResolutionTime::current_high_resolution_time(global)));
+        auto error_event = ErrorEvent::create(EventNames::error, event_init, HighResolutionTime::current_high_resolution_time(global));
+        // AD-HOC: The error reaches only the listeners of the world whose script threw it (see DOM::Event).
+        error_event->bind_to_world_of(global.shape().realm());
+        not_handled = window_or_worker->this_impl().dispatch_event(error_event);
 
         // 3. Set global's in error reporting mode to false.
         window_or_worker->set_in_error_reporting_mode(false);

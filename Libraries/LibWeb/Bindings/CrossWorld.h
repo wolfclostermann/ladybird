@@ -65,4 +65,9 @@ ALWAYS_INLINE JS::Value value_for_world(JS::Realm& target_realm, JS::Value value
     return value_for_world_slow(target_realm, value);
 }
 
+// The value as the gate would hand it to script of the target realm, except that the arrays and plain objects in it
+// are copied even where they belong to the target realm's world, and so may be holding values of other worlds. What a
+// WorldSafeValue keeps of a value that script of another world stored (see WorldSafeValue.h).
+WEB_API JS::Value copy_for_world(JS::Realm& target_realm, JS::Value);
+
 }

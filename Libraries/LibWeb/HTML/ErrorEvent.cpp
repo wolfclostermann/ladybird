@@ -5,6 +5,7 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibJS/Runtime/VM.h>
 #include <LibWeb/HTML/ErrorEvent.h>
 
 namespace Web::HTML {
@@ -24,7 +25,7 @@ ErrorEvent::ErrorEvent(Utf16FlyString const& event_name, ErrorEventInit const& e
     , m_filename(event_init.filename)
     , m_lineno(event_init.lineno)
     , m_colno(event_init.colno)
-    , m_error(event_init.error.value_or(JS::js_undefined()))
+    , m_error(JS::VM::the(), event_init.error.value_or(JS::js_undefined()))
 {
 }
 
@@ -33,7 +34,7 @@ ErrorEvent::~ErrorEvent() = default;
 void ErrorEvent::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    visitor.visit(m_error);
+    m_error.visit_edges(visitor);
 }
 
 }

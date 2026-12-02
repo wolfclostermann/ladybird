@@ -1,0 +1,9 @@
+top level: Exception: Error: thrown at the top level
+The page saw:
+  error event: Error: the page's own
+The isolated world saw:
+  error event: Error: thrown at the top level (own error: true)
+  onerror: Error: thrown at the top level (own error: true)
+  error event: Error: thrown by an isolated listener (own error: true)
+  onerror: Error: thrown by an isolated listener (own error: true)
+  unhandledrejection: rejected in the isolated world (own promise: true)

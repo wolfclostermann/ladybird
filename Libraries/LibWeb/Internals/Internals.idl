@@ -49,6 +49,10 @@ interface Internals {
     // Defines the value as the cross-world gate hands it to the isolated world, as the property propertyName of the
     // world's global object.
     undefined passValueToIsolatedWorld(unsigned long worldId, any value, DOMString propertyName);
+    // Defines the value itself, unconverted, as the property propertyName of the world's global object: a deliberate
+    // leak into the world, for tests of what script of the world can do with a value of the page once it has one. Only
+    // in test mode.
+    undefined leakValueToIsolatedWorldForTesting(unsigned long worldId, any value, DOMString propertyName);
 
     // How many worker agents are alive in this process. One that a worker's owner let go of still counts until its
     // thread has shut it down.

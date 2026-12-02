@@ -11,6 +11,7 @@
 #include <LibJS/Runtime/GlobalObject.h>
 #include <LibJS/Runtime/PropertyDescriptor.h>
 #include <LibJS/Runtime/PropertyKey.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/PlatformObject.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -115,12 +116,14 @@ JS::Realm& WindowProxy::realm() const
     return m_object->shape().realm();
 }
 
-static JS::Value active_window_proxy_value(Navigable& navigable)
+// NB: A navigable's active WindowProxy is that of the main world. Script of an isolated world that reaches a child
+//     navigable through its own WindowProxy gets that world's WindowProxy of it, as Blink does.
+static JS::Value active_window_proxy_value(JS::Realm& accessing_realm, Navigable& navigable)
 {
     auto window_proxy = navigable.active_window_proxy();
     if (!window_proxy)
         return JS::js_null();
-    return &window_proxy->object();
+    return Bindings::value_for_world(accessing_realm, &window_proxy->object());
 }
 
 // 7.2.3.1 [[GetPrototypeOf]] ( ), https://html.spec.whatwg.org/multipage/nav-history-apis.html#windowproxy-getprototypeof
@@ -181,7 +184,7 @@ JS::ThrowCompletionOr<Optional<JS::PropertyDescriptor>> WindowProxy::internal_ge
             // NOTE: children are coming sorted in required order from document_tree_child_navigables()
 
             // 2. Set value to children[index]'s active WindowProxy.
-            value = active_window_proxy_value(*children[index]);
+            value = active_window_proxy_value(realm(), *children[index]);
         }
 
         // 5. If value is undefined, then:
@@ -218,7 +221,7 @@ JS::ThrowCompletionOr<Optional<JS::PropertyDescriptor>> WindowProxy::internal_ge
             return TRY(cross_origin_property_fallback(vm, property_key));
 
         // 1. Let value be the active WindowProxy of the named object of W with the name P.
-        auto value = active_window_proxy_value(*navigable.value());
+        auto value = active_window_proxy_value(realm(), *navigable.value());
 
         // 2. Return PropertyDescriptor { [[Value]]: value, [[Enumerable]]: false, [[Writable]]: false, [[Configurable]]: true }.
         // NOTE: The reason the property descriptors are non-enumerable, despite this mismatching the same-origin behavior, is for compatibility with existing web content. See issue #3183 for details.

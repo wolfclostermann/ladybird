@@ -9,6 +9,7 @@
 #include <AK/TypeCasts.h>
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Realm.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/Event.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -135,6 +136,19 @@ void Event::visit_edges(GC::Cell::Visitor& visitor)
         visitor.visit(it.touch_target_list);
     }
     visitor.visit(m_touch_target_list);
+    visitor.visit(m_world_realm);
+}
+
+void Event::bind_to_world_of(JS::Realm& realm)
+{
+    m_world_realm = realm;
+}
+
+bool Event::can_be_dispatched_in_world_of(JS::Realm const& realm) const
+{
+    if (!m_world_realm)
+        return true;
+    return Bindings::realms_share_values(*m_world_realm, realm);
 }
 
 // https://dom.spec.whatwg.org/#concept-event-path-append

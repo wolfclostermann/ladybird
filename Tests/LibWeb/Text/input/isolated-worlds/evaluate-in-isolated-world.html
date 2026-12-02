@@ -23,5 +23,7 @@
         // Results are strings made in the world; a script that does not parse says so.
         println(`object result: ${evaluate(1, "({ toString() { return 'made in world 1'; } })")}`);
         println(`syntax error: ${evaluate(1, "{").startsWith("Exception: SyntaxError")}`);
+        // An exception is the world's own: it reaches neither the page nor its error handlers.
+        println(`exception: ${evaluate(1, "throw new Error('thrown in world 1')")}`);
     });
 </script>
