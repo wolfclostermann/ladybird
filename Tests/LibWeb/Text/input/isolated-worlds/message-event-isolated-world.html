@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        const reachesIsolatedWorld = value => {
+            try {
+                return typeof value === "function" && value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+
+        // A synthetic MessageEvent from the isolated world, with a page's object that it filled with its own function.
+        const container = { n: 1 };
+        internals.leakValueToIsolatedWorldForTesting(1, container, "pageContainer");
+        let laundered;
+        window.addEventListener("synthetic", event => { laundered = event.data; }, { once: true });
+        evaluate("pageContainer.f = () => globalThis.__iso; dispatchEvent(new MessageEvent('synthetic', { data: pageContainer }))");
+        println(`a page's object in the data is a copy: ${laundered !== container && laundered.n === 1}`);
+        println(`the function the isolated world put in it is not the isolated world's: ${!reachesIsolatedWorld(laundered.f)}`);
+
+        // A message the page posts, which a content script listens for.
+        Array.prototype.forEach = function (callback) { globalThis.__pageForEachGot = callback; };
+        evaluate(`addEventListener("message", event => {
+            const data = event.data;
+            let sum = 0;
+            data.items.forEach(item => { sum += item; });
+            globalThis.__posted = [
+                data === event.data,
+                Object.getPrototypeOf(data) === Object.prototype && Object.getPrototypeOf(data.items) === Array.prototype,
+                sum,
+                data.buffer instanceof ArrayBuffer && new Uint8Array(data.buffer)[0],
+            ].join(" ");
+            data.f = () => globalThis.__iso;
+        }, { once: true })`);
+        let pageData;
+        const buffer = new Uint8Array([7, 8]).buffer;
+        const posted = new Promise(resolve => {
+            window.addEventListener("message", event => { pageData = event.data; resolve(); }, { once: true });
+        });
+        postMessage({ items: [1, 2], buffer }, "*", [buffer]);
+        await posted;
+
+        const [sameEachTime, ownRealm, sum, firstByte] = evaluate("__posted").split(" ");
+        println(`the isolated world reads one copy of the data: ${sameEachTime}`);
+        println(`the copy is the isolated world's own: ${ownRealm}`);
+        println(`the page's Array.prototype.forEach got no function of the isolated world: ${globalThis.__pageForEachGot === undefined} (sum ${sum})`);
+        println(`a transferred buffer is copied into the isolated world: ${firstByte}`);
+        println(`what the isolated world wrote on its copy is not on the page's: ${pageData.f === undefined && pageData.items.length === 2}`);
+        done();
+    });
+</script>

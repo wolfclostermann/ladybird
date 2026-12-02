@@ -21,6 +21,7 @@ use crate::bindings::conversions::{CppInterface, UsvString, frozen_array_to_js, 
 use crate::bindings::event_target::CppEvent;
 use crate::bindings::interface::{Ref, Wrappable, allocate, wrap};
 use crate::bindings::setlike::WorldEntries;
+use crate::bindings::world_safe_value::WorldSafeValue;
 use crate::bindings::{CallContext, WebIdlResult};
 use crate::dom::event::EventInit;
 use crate::html::message_port::MessagePort;
@@ -72,7 +73,9 @@ enum MessageEventOrigin {
 #[derive(Trace)]
 #[gc(crate = libjs_rust)]
 struct MessageEventState {
-    data: Value,
+    // NB: Script of any world can read the data of an event it gets, such as a message the page posts to itself that
+    //     a content script listens for, so the data is kept per world.
+    data: WorldSafeValue,
     #[gc(untraced)]
     origin: MessageEventOrigin,
     #[gc(untraced)]
@@ -158,6 +161,7 @@ impl MessageEvent {
             event_init.cancelable,
             event_init.composed,
         );
+        let data = WorldSafeValue::new(vm, data);
         let object = allocate(vm, |_| MessageEvent {
             event,
             state: GcRefCell::new(MessageEventState {
@@ -185,13 +189,13 @@ impl MessageEvent {
         &self.event
     }
 
-    /// The data attribute, for the implementation.
+    /// The data attribute, for the implementation, which never hands it to script of another world.
     pub(crate) fn data_value(&self) -> Value {
-        self.state.borrow().data
+        self.state.borrow().data.get_without_world_check()
     }
 
-    pub(crate) fn data(&self, _: &mut CallContext) -> WebIdlResult<Value> {
-        Ok(self.data_value())
+    pub(crate) fn data(&self, cx: &mut CallContext) -> WebIdlResult<Value> {
+        Ok(self.state.borrow().data.get(cx))
     }
 
     // https://html.spec.whatwg.org/multipage/comms.html#dom-messageevent-origin
@@ -252,6 +256,7 @@ impl MessageEvent {
         // 2. Initialize this with type, bubbles, and cancelable.
         self.event.initialize_event(&r#type, bubbles, cancelable);
 
+        let data = WorldSafeValue::new(cx.vm(), data);
         *self.state.borrow_mut(cx.vm()) = MessageEventState {
             data,
             origin: MessageEventOrigin::String(origin),
