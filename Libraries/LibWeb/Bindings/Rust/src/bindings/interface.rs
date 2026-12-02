@@ -33,9 +33,9 @@ use crate::bindings::conversions::implements_cpp_interface;
 use crate::bindings::realm_data::wrapper_world_of;
 use crate::bindings::services::{
     web_bindings_check_receiver_world, web_bindings_define_unforgeable_attributes, web_bindings_ensure_web_constructor,
-    web_bindings_ensure_web_prototype, web_bindings_perform_a_security_check, web_bindings_realm_is_secure_context, web_bindings_realm_is_window,
-    web_bindings_report_an_exception, web_bindings_rust_wrapper_for, web_bindings_set_rust_wrapper,
-    web_bindings_with_temporary_execution_context,
+    web_bindings_ensure_web_prototype, web_bindings_perform_a_security_check, web_bindings_realm_is_secure_context,
+    web_bindings_realm_is_window, web_bindings_report_an_exception, web_bindings_rust_wrapper_for,
+    web_bindings_set_rust_wrapper, web_bindings_with_temporary_execution_context,
 };
 
 /// What an implementation can tell the bindings about its objects, as a C++ implementation object does by overriding
@@ -261,7 +261,10 @@ pub(crate) fn perform_a_security_check(
 /// the bindings in C++: a member of one world's prototype must not read another world's values.
 fn check_receiver_world(vm: &Vm, object: Gc<Object>) -> ThrowCompletionOr<()> {
     let realm = object.shape().realm();
-    if vm.current_realm().is_some_and(|current_realm| current_realm.as_ptr() == realm.as_ptr()) {
+    if vm
+        .current_realm()
+        .is_some_and(|current_realm| current_realm.as_ptr() == realm.as_ptr())
+    {
         return Ok(());
     }
     // SAFETY: The VM and the object are live while the native function runs.

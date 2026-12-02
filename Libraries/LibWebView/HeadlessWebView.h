@@ -61,7 +61,7 @@ protected:
     virtual Core::AnonymousBuffer system_theme() override { return m_theme; }
     virtual Optional<ScreenRects> screen_rects() const override;
     void update_zoom() override;
-    ViewImplementation* create_view_for_new_tab_or_window(IsPrivate) override;
+    ViewImplementation* create_view_for_new_tab_or_window(IsPrivate, Web::HTML::ActivateTab) override;
 
     virtual Web::DevicePixelSize viewport_size() const override { return m_viewport_size; }
     virtual Gfx::IntPoint to_content_position(Gfx::IntPoint widget_position) const override { return widget_position; }

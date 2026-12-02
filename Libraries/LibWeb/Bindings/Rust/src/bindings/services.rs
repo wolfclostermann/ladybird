@@ -90,8 +90,10 @@ unsafe extern "C" {
     pub(crate) fn web_bindings_world_safe_value_get(realm: *mut c_void, value: u64, state: *mut c_void) -> u64;
 
     /// Bindings::check_receiver_world() of the receiver of an attribute or an operation.
-    pub(crate) fn web_bindings_check_receiver_world(vm: *mut c_void, receiver: *mut c_void)
-    -> libjs_rust::api::RawNativeFunctionResult;
+    pub(crate) fn web_bindings_check_receiver_world(
+        vm: *mut c_void,
+        receiver: *mut c_void,
+    ) -> libjs_rust::api::RawNativeFunctionResult;
 
     /// HTML::perform_a_security_check() of the value, with the identifier, which is ASCII, and the
     /// HTML::SecurityCheckType.

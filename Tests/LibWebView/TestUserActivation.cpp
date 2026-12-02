@@ -7,9 +7,14 @@
 #include "HeadlessTest.h"
 #include <AK/LexicalPath.h>
 #include <AK/String.h>
+#include <LibCore/Directory.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/File.h>
+#include <LibCore/Socket.h>
+#include <LibCore/TCPServer.h>
 #include <LibGfx/SystemTheme.h>
 #include <LibTest/TestCase.h>
+#include <LibURL/Parser.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebCommon/PermissionsPolicy/PermissionsPolicy.h>
 #include <LibWebView/Application.h>
@@ -91,6 +96,79 @@ size_t view_count_after_a_while()
     auto deadline = MonotonicTime::now() + AK::Duration::from_milliseconds(1500);
     Core::EventLoop::current().spin_until([&] { return MonotonicTime::now() >= deadline; });
     return view_count();
+}
+
+// A view that records, for each tab it opens, whether the browser would make the tab active.
+class TabRecordingWebView final : public WebView::HeadlessWebView {
+public:
+    static NonnullOwnPtr<TabRecordingWebView> create(Core::AnonymousBuffer theme, Web::DevicePixelSize window_size)
+    {
+        auto view = adopt_own(*new TabRecordingWebView(move(theme), window_size));
+        view->initialize_tab(Web::HTML::VisibilityState::Visible);
+        return view;
+    }
+
+    Vector<Web::HTML::ActivateTab> const& opened_tabs() const { return m_opened_tabs; }
+
+private:
+    TabRecordingWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+        : HeadlessWebView(move(theme), viewport_size)
+    {
+    }
+
+    virtual WebView::ViewImplementation* create_view_for_new_tab_or_window(WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab) override
+    {
+        m_opened_tabs.append(activate_tab);
+        return HeadlessWebView::create_view_for_new_tab_or_window(is_private, activate_tab);
+    }
+
+    Vector<Web::HTML::ActivateTab> m_opened_tabs;
+};
+
+// Serves the page to every request.
+class PageServer {
+public:
+    explicit PageServer(StringView body)
+        : m_response(ByteString::formatted("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.length(), body))
+    {
+        m_server = MUST(Core::TCPServer::try_create());
+        MUST(m_server->listen(IPv4Address { 127, 0, 0, 1 }, 0));
+        m_server->on_ready_to_accept = [this] {
+            auto connection = MUST(m_server->accept());
+            MUST(connection->write_until_depleted(m_response.bytes()));
+            m_connections.append(move(connection));
+        };
+    }
+
+    URL::URL url() const { return URL::Parser::basic_parse(ByteString::formatted("http://127.0.0.1:{}/", *m_server->local_port())).release_value(); }
+
+private:
+    ByteString m_response;
+    RefPtr<Core::TCPServer> m_server;
+    Vector<NonnullOwnPtr<Core::TCPSocket>> m_connections;
+};
+
+ErrorOr<void> write_file(ByteString const& path, StringView contents)
+{
+    auto file = TRY(Core::File::open(path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
+    TRY(file->write_until_depleted(contents.bytes()));
+    return {};
+}
+
+void click_with_modifiers(WebView::ViewImplementation& view, Web::DevicePixelPoint position, Web::UIEvents::KeyModifier modifiers)
+{
+    for (auto type : { Web::MouseEvent::Type::MouseDown, Web::MouseEvent::Type::MouseUp }) {
+        view.enqueue_input_event(Web::MouseEvent {
+            .type = type,
+            .position = position,
+            .screen_position = position,
+            .button = Web::UIEvents::MouseButton::Primary,
+            .buttons = type == Web::MouseEvent::Type::MouseDown ? Web::UIEvents::MouseButton::Primary : Web::UIEvents::MouseButton::None,
+            .modifiers = modifiers,
+            .click_count = 1,
+            .browser_data = nullptr,
+        });
+    }
 }
 
 void start_using_gamepads(WebView::ViewImplementation& view)
@@ -273,4 +351,80 @@ TEST_CASE(a_press_lets_a_renderer_open_one_popup)
     EXPECT_EQ(popups_opened, 1u);
     EXPECT(!view->page().has_transient_user_activation());
     outln("a press lets a renderer open one popup");
+}
+
+// A page's script that ctrl/cmd-clicks a link opens it in a new tab in the foreground, as in Chromium, so that it can't
+// open a tab behind the user's back. An extension's content script opens it as the user's own click does: Vimium's
+// link hints open links in background tabs with such clicks.
+
+TEST_CASE(a_scripts_link_tab_opens_in_the_foreground_unless_an_extension_opens_it)
+{
+    Test::HeadlessTestEnvironment environment { "TestUserActivation"sv };
+
+    auto extension_directory = LexicalPath::join(environment.directory(), "clicker-ext"sv).string();
+    TRY_OR_FAIL(Core::Directory::create(extension_directory, Core::Directory::CreateDirectories::Yes));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "manifest.json"sv).string(), R"({"manifest_version": 3, "name": "Clicker", "version": "1",
+        "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["cs.js"], "run_at": "document_end"}]})"sv));
+    TRY_OR_FAIL(write_file(LexicalPath::join(extension_directory, "cs.js"sv).string(), R"~~~(
+const platformCtrl = navigator.platform.startsWith("Mac") ? { metaKey: true } : { ctrlKey: true };
+document.getElementById("extension").addEventListener("click", () => {
+    document.getElementById("link").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...platformCtrl }));
+});
+document.documentElement.dataset.contentScript = "ready";
+)~~~"sv));
+
+    auto profile_path = ByteString::formatted("--profile-path={}", LexicalPath::join(environment.directory(), "profile"sv).string());
+    auto load_extension = ByteString::formatted("--load-extension={}", extension_directory);
+    StringView arguments[] = { profile_path.view(), load_extension.view() };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>(arguments));
+    VERIFY(app->extensions().size() == 1);
+
+    // The page's button is on the left, the extension's on the right, and the link below both.
+    PageServer server { R"~~~(<!DOCTYPE html>
+<style>* { margin: 0; } button, a { position: fixed; display: block; }</style>
+<button id="page" style="left: 0; top: 0; width: 400px; height: 300px">Page</button>
+<button id="extension" style="left: 400px; top: 0; width: 400px; height: 300px">Extension</button>
+<a id="link" href="/target" style="left: 0; top: 300px; width: 800px; height: 300px">Link</a>
+<script>
+const platformCtrl = navigator.platform.startsWith("Mac") ? { metaKey: true } : { ctrlKey: true };
+document.getElementById("page").onclick = () => {
+    document.getElementById("link").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...platformCtrl }));
+};
+const waitForContentScript = () => {
+    if (document.documentElement.dataset.contentScript === "ready")
+        document.title = "ready";
+    else
+        setTimeout(waitForContentScript, 50);
+};
+waitForContentScript();
+</script>)~~~"sv };
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto view = TabRecordingWebView::create(TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string())), { 800, 600 });
+    bool ready = false;
+    view->on_title_change = [&](auto const& title) {
+        if (title == u"ready"sv)
+            ready = true;
+    };
+    view->load_from_browser_ui(server.url());
+    Core::EventLoop::current().spin_until([&] { return ready; });
+
+    auto activation_of_tab_opened_by = [&](auto open) {
+        auto tabs_before = view->opened_tabs().size();
+        open();
+        Core::EventLoop::current().spin_until([&] { return view->opened_tabs().size() > tabs_before; });
+        // NB: One press opens one tab, so a click opens no other.
+        view_count_after_a_while();
+        EXPECT_EQ(view->opened_tabs().size(), tabs_before + 1);
+        return view->opened_tabs().last();
+    };
+
+    EXPECT_EQ(activation_of_tab_opened_by([&] { click(*view, { 200, 150 }, Web::UIEvents::MouseButton::Primary); }), Web::HTML::ActivateTab::Yes);
+    outln("a page's script's ctrl-click opens its link in the foreground");
+
+    EXPECT_EQ(activation_of_tab_opened_by([&] { click(*view, { 600, 150 }, Web::UIEvents::MouseButton::Primary); }), Web::HTML::ActivateTab::No);
+    outln("a content script's ctrl-click opens its link in the background");
+
+    EXPECT_EQ(activation_of_tab_opened_by([&] { click_with_modifiers(*view, { 400, 450 }, Web::UIEvents::Mod_PlatformCtrl); }), Web::HTML::ActivateTab::No);
+    outln("the user's ctrl-click opens a link in the background");
 }

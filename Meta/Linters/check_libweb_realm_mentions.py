@@ -55,16 +55,18 @@ ALLOWED_REALM_MENTIONS = {
     ),
     "CookieStore": (2, 3, "the C++ facade creates the Rust CookieStore in a given realm"),
     "DOM": (
-        11,
-        35,
+        16,
+        48,
         "The AbortSignal and AbortController facades and node helpers use callback/materialization realms; "
-        "the C++ glue of the Rust CustomEvent creates it in a given realm",
+        "the C++ glue of the Rust CustomEvent creates it in a given realm; "
+        "events, event handlers and adoptedStyleSheets are kept per wrapper world, so they take the realm whose world "
+        "reads or dispatches them, and tests look up isolated worlds by ID",
     ),
     "Extensions": (
         3,
-        15,
+        17,
         "content scripts run in isolated worlds, which are realms of their own, and each extension context keeps the "
-        "realm whose chrome object it serves",
+        "realm whose chrome object it serves; API calls resolve their promises in the caller's realm",
     ),
     "Fetch": (
         22,
@@ -76,12 +78,14 @@ ALLOWED_REALM_MENTIONS = {
     ),
     "FileAPI": (2, 9, "Blob glue still creates streams and buffers in selected realms"),
     "HTML": (
-        62,
-        170,
+        66,
+        191,
         "HTML algorithms still contain structured serialization, including canvas, navigation transfer/reconstruction, worker/worklet, and event realm use, and cross-origin Window/Location property functions are created in the current realm; window postMessage glue supplies principal realms and routes remote messages; "
         "the C++ glue of the Rust structured serialization creates platform objects and SharedArrayBuffers in a given realm; "
         "the C++ glue of the Rust Storage, StorageEvent and MessageEvent creates them in a given realm, "
-        "and the C++ glue of the Rust DataTransfer wraps its item list in a given realm",
+        "and the C++ glue of the Rust DataTransfer wraps its item list in a given realm; "
+        "values that must not cross wrapper worlds (history state, event payloads, window.event, opener, child "
+        "WindowProxies, customElements, video frame metadata) are kept or made per world, so they take the reading realm",
     ),
     "IndexedDB": (
         4,
@@ -89,7 +93,11 @@ ALLOWED_REALM_MENTIONS = {
         "the C++ glue of the Rust IndexedDB creates the factory in a global's realm and wraps values in a given realm",
     ),
     "Infra": (2, 13, "JSON parse/serialization helpers still expose JS values in selected realms"),
-    "Internals": (1, 1, "test-only internals still expose JS-facing helper objects and promises"),
+    "Internals": (
+        2,
+        5,
+        "test-only internals still expose JS-facing helper objects and promises, and run script in isolated worlds",
+    ),
     "MediaCapture": (
         2,
         5,

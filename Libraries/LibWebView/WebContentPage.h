@@ -244,7 +244,7 @@ private:
     virtual void did_leave_tooltip_area() override;
     virtual void did_hover_link(URL::URL url) override;
     virtual void did_unhover_link() override;
-    virtual void did_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString target, unsigned modifiers) override;
+    virtual void did_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString target, unsigned modifiers, Web::HTML::LinkClickSource source) override;
     virtual void did_middle_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString, unsigned) override;
     virtual void did_request_external_url(URL::URL url, URL::Origin initiator_origin, bool has_transient_activation) override;
     virtual void did_inspect_storage(u64 request_id, String storage_items) override;

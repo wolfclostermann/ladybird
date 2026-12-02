@@ -30,6 +30,7 @@ set(TEST_SOURCES
     TestBackingStoreRelease.cpp
     TestChromeIcons.cpp
     TestDownloadPresentation.cpp
+    TestExtensionPlainText.cpp
     TestHiddenPageSizing.cpp
     TestJavaScriptDialog.cpp
     TestLadybirdMenu.cpp

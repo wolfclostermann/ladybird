@@ -1040,9 +1040,9 @@ void PageClient::page_did_leave_tooltip_area()
     client().async_did_leave_tooltip_area(m_id);
 }
 
-void PageClient::page_did_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers)
+void PageClient::page_did_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers, Web::HTML::LinkClickSource source)
 {
-    client().async_did_click_link(m_id, move(navigation), target, modifiers);
+    client().async_did_click_link(m_id, move(navigation), target, modifiers, source);
 }
 
 void PageClient::page_did_middle_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers)

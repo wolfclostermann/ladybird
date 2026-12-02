@@ -938,7 +938,7 @@ void ViewImplementation::begin_load(Web::HTML::PreparedNavigationDescriptor navi
 
 void ViewImplementation::open_url_in_new_tab(URL::URL const& url, Web::HTML::ActivateTab activate_tab)
 {
-    if (auto* view = create_view_for_new_tab_or_window(is_private())) {
+    if (auto* view = create_view_for_new_tab_or_window(is_private(), activate_tab)) {
         view->load_from_browser_ui(url);
         return;
     }
@@ -953,7 +953,7 @@ void ViewImplementation::open_navigation_in_new_tab(Web::HTML::PreparedNavigatio
         return;
     }
 
-    if (auto* view = create_view_for_new_tab_or_window(is_private())) {
+    if (auto* view = create_view_for_new_tab_or_window(is_private(), activate_tab)) {
         view->load(move(navigation), move(initiator));
         return;
     }
@@ -968,7 +968,7 @@ void ViewImplementation::open_navigation_in_new_window(Web::HTML::PreparedNaviga
         return;
     }
 
-    if (auto* view = create_view_for_new_tab_or_window(is_private)) {
+    if (auto* view = create_view_for_new_tab_or_window(is_private, Web::HTML::ActivateTab::Yes)) {
         view->load(move(navigation), move(initiator));
         return;
     }
@@ -978,7 +978,7 @@ void ViewImplementation::open_navigation_in_new_window(Web::HTML::PreparedNaviga
 
 void ViewImplementation::open_url_in_new_window(URL::URL const& url, IsPrivate is_private)
 {
-    if (auto* view = create_view_for_new_tab_or_window(is_private)) {
+    if (auto* view = create_view_for_new_tab_or_window(is_private, Web::HTML::ActivateTab::Yes)) {
         view->load_from_browser_ui(url);
         return;
     }

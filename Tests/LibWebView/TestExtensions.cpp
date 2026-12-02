@@ -340,7 +340,8 @@ TEST_CASE(manifest_files_may_not_be_links_out_of_the_extension)
 
     auto write_manifest = [&](StringView js) {
         directory.write_file("ext/manifest.json"sv, ByteString::formatted(R"({{ "manifest_version": 3, "name": "__MSG_name__", "version": "1",
-            "default_locale": "en", "content_scripts": [{{ "matches": ["<all_urls>"], "js": [{}] }}] }})", js));
+            "default_locale": "en", "content_scripts": [{{ "matches": ["<all_urls>"], "js": [{}] }}] }})",
+                                                        js));
     };
 
     // A link inside the directory is followed.
@@ -887,11 +888,12 @@ TEST_CASE(extensions_json_of_the_first_format_is_migrated)
         "granted": {{ "{}": {{ "permissions": ["history"], "origins": ["https://example.com/*"] }} }},
         "shortcuts": {{ "{}": {{ "go": "Alt+Shift+G" }}, "{}": {{ "_execute_action": "" }} }}
     }})",
-        crx_id, command_line_id,
-        store, crx, zip, unpacked, duplicate, broken,
-        unpacked_id, store_id, command_line_id,
-        store_id,
-        unpacked_id, command_line_id))).as_object();
+                                 crx_id, command_line_id,
+                                 store, crx, zip, unpacked, duplicate, broken,
+                                 unpacked_id, store_id, command_line_id,
+                                 store_id,
+                                 unpacked_id, command_line_id)))
+                            .as_object();
     EXPECT(WebView::is_first_extensions_state_format(first_format));
 
     // As the browser loads a folder: one where it unpacks packages is named after its ID.
@@ -945,7 +947,9 @@ TEST_CASE(extensions_json_of_the_first_format_is_migrated)
 
     // A record never says that --load-extension named a folder, which it does only while it does.
     auto with_command_line = MUST(JsonParser::parse(ByteString::formatted(R"({{ "schema": 2, "extensions": {{
-        "{}": {{ "location": "command-line", "directory": "{}", "version": "1" }} }} }})", unpacked_id, unpacked))).as_object();
+        "{}": {{ "location": "command-line", "directory": "{}", "version": "1" }} }} }})",
+                                      unpacked_id, unpacked)))
+                                 .as_object();
     EXPECT(!WebView::ExtensionsState::from_json(with_command_line).extensions.get(unpacked_id)->install.has_value());
 }
 
@@ -1076,14 +1080,16 @@ TEST_CASE(update_manifests_name_newer_versions)
         <daystart elapsed_days="7274" elapsed_seconds="20210"/>
         <app appid="dbepggeogbaibhgnhhndojpepiihcmeb" cohort="1::" status="ok">
         <updatecheck _esbAllowlist="true" codebase="https://clients2.googleusercontent.com/crx/blobs/x/vimium.crx" fp="1.abc" hash="" hash_sha256="00" protected="0" size="209213" status="ok" version="2.4.3"/>
-        </app></gupdate>)~~~"sv, id, base));
+        </app></gupdate>)~~~"sv,
+        id, base));
     EXPECT(web_store.has_value());
     EXPECT_EQ(web_store->version, "2.4.3"sv);
     EXPECT_EQ(web_store->codebase.serialize(), "https://clients2.googleusercontent.com/crx/blobs/x/vimium.crx"sv);
 
     auto hosted = MUST(WebView::parse_extension_update_manifest(R"~~~(<gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">
         <app appid="dbepggeogbaibhgnhhndojpepiihcmeb"><updatecheck codebase="files/v3.crx" version="3.0" /></app>
-        </gupdate>)~~~"sv, id, base));
+        </gupdate>)~~~"sv,
+        id, base));
     EXPECT_EQ(hosted->codebase.serialize(), "https://example.com/files/v3.crx"sv);
 
     // No update, an extension the server doesn't have, and answers that aren't update manifests.
@@ -1383,7 +1389,10 @@ TEST_CASE(display_text_is_cleaned_and_cut_short)
     // Bidirectional controls, which would make "Agnp.exe" read "Aexe.png", go.
     EXPECT_EQ(extension_display_text("A\u202Egnp.exe"sv, 75), "Agnp.exe"sv);
     EXPECT_EQ(extension_display_text("\u2067Name\u2069 \u202Aand\u202C"sv, 75), "Name and"sv);
-    EXPECT_EQ(extension_display_text("\x07" "Bell\xC2\x9F"sv, 75), "Bell"sv);
+    EXPECT_EQ(extension_display_text("\x07"
+                                     "Bell\xC2\x9F"sv,
+                  75),
+        "Bell"sv);
 
     // Line breaks and other whitespace become one space, and none is left at the ends.
     EXPECT_EQ(extension_display_text("  Two\n\u2028\u2029lines\u00A0 "sv, 75), "Two lines"sv);

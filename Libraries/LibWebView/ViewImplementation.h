@@ -680,7 +680,7 @@ public:
     void force_close();
     void prepare_for_immediate_close();
     // A view for a new window that a view makes itself, as a headless view does without a UI to make one. Null if it can't.
-    ViewImplementation* create_view_for_new_window() { return create_view_for_new_tab_or_window(is_private()); }
+    ViewImplementation* create_view_for_new_window() { return create_view_for_new_tab_or_window(is_private(), Web::HTML::ActivateTab::Yes); }
     void close_tab_for_testing();
     bool needs_beforeunload_check() const;
     bool had_user_edits() const;
@@ -932,8 +932,9 @@ protected:
 
     virtual void update_zoom();
 
-    // The view to show a tab or window opened from this view in, or null for the application to open one of its own.
-    virtual ViewImplementation* create_view_for_new_tab_or_window(IsPrivate) { return nullptr; }
+    // The view to show a tab or window opened from this view in, or null for the application to open one of its own. It
+    // is told whether the browser would make the tab active.
+    virtual ViewImplementation* create_view_for_new_tab_or_window(IsPrivate, Web::HTML::ActivateTab) { return nullptr; }
     void apply_zoom_for_current_host();
     void send_force_dark_to_embedded_page(WebContentPage&) const;
     void send_force_dark_to_embedded_pages() const;
