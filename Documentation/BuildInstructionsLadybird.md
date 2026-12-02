@@ -340,6 +340,43 @@ open -W --stdout $(tty) --stderr $(tty) ./Build/release/bin/Ladybird.app
 open -W --stdout $(tty) --stderr $(tty) ./Build/release/bin/Ladybird.app --args https://ladybird.dev
 ```
 
+### Packaging for macOS
+
+`Meta/package-macos.sh` turns a build into a disk image (`.dmg`) and a compressed archive (`.tar.xz`), each holding a
+self-contained `Ladybird.app` that runs without the build directory. Package the Distribution preset, which links
+statically and optimizes the whole program, as the release builds do:
+
+```bash
+./Meta/ladybird.py build --preset Distribution
+./Meta/package-macos.sh Build/distribution Build/packages
+```
+
+The Distribution build takes much longer than a Release build, and builds its own dependencies from vcpkg the first
+time. Any other build directory can be packaged the same way, for example `Build/release`.
+
+Packaging strips the binaries, which invalidates the signatures that the build gave them, so CPack signs the app again
+once it has stripped it (see `Meta/CMake/cpack_sign_macos_bundle.cmake`). By default the signature is ad hoc. Such an
+app runs on the Mac that packaged it, but macOS refuses to open it once it has been downloaded on another Mac, until
+its quarantine attribute is removed:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Ladybird.app
+```
+
+To make an app that opens anywhere without that step, sign it with a Developer ID certificate from the Apple Developer
+Program, and have Apple notarize it:
+
+```bash
+LADYBIRD_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+    ./Meta/package-macos.sh Build/distribution Build/packages
+
+xcrun notarytool submit Build/packages/ladybird-macOS-arm64.dmg --keychain-profile <profile> --wait
+xcrun stapler staple Build/packages/ladybird-macOS-arm64.dmg
+```
+
+With an identity, the app is signed with a secure timestamp and keeps library validation on, as notarization requires.
+`xcrun notarytool store-credentials` saves the credentials that `--keychain-profile` refers to.
+
 ### Debugging with CLion
 
 Ladybird should be built with debug symbols first. This can be done by adding `-DCMAKE_BUILD_TYPE=Debug` to the cmake command line,
