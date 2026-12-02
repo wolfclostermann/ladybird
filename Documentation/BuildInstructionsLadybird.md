@@ -377,6 +377,11 @@ xcrun stapler staple Build/packages/ladybird-macOS-arm64.dmg
 With an identity, the app is signed with a secure timestamp and keeps library validation on, as notarization requires.
 `xcrun notarytool store-credentials` saves the credentials that `--keychain-profile` refers to.
 
+Forks can have GitHub Actions build the disk image with the `macOS Package` workflow
+(`.github/workflows/macos-package.yml`). Run it by hand from the Actions tab, or push a tag such as `v2026.12.0` to also
+attach the disk image to a GitHub release of that tag. The workflow signs and notarizes the app when the secrets
+listed at the top of the workflow are set, and signs it ad hoc otherwise.
+
 ### Debugging with CLion
 
 Ladybird should be built with debug symbols first. This can be done by adding `-DCMAKE_BUILD_TYPE=Debug` to the cmake command line,
