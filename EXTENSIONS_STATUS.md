@@ -1,7 +1,9 @@
 # WebExtensions in this Ladybird fork: status, remaining work and security review
 
-Branch: `web-extensions`, merged into this fork's `master` on 2026-11-25 (22 commits, about 4,250 lines added
-across 67 files). Upstream Ladybird is the `upstream` remote; none of this has been offered upstream.
+Started on the `web-extensions` branch (merged into this fork's `master` on 2026-11-25); later work, including the
+security fixes of 2026-12-01/02 and the manual checks, is merged into `master` too. Upstream Ladybird is the
+`upstream` remote; none of this has been offered upstream. The user-facing documentation is in
+`Documentation/Extensions/`.
 
 Goal: load unpacked Chrome extensions with `--load-extension=<dir>`, starting with Vimium, by implementing the real
 `chrome.*` APIs rather than a custom clone.
@@ -176,9 +178,10 @@ and WebSocket traffic keeping it (Chromium 116); a page that needs those can be 
 
 ### What works
 
-Bitwarden 2026.11 (Chrome MV3 build), headless against a local Vaultwarden 1.37: the background starts without errors,
-the popup logs in and shows the vault, and its `autofill_login` command (⌘⇧L) fills a login form. Not yet tried in the
-Qt UI with real input.
+Bitwarden 2026.11 (Chrome MV3 build) against a local Vaultwarden 1.37: the background starts without errors, the popup
+logs in and shows the vault, the context menu items and inline menu autofill, its `autofill_login` command (⌘⇧L) fills
+a login form, and passkeys save and sign in. Tried headless and in the Qt UI with real input (2026-11-30, and the
+manual checks of 2026-12-02, section 4.5).
 
 Tested in the Qt UI with Vimium 2.4.2 and real input: `j`/`k`/`d`/`u`/`gg`/`G` scrolling, `f` and `F` link hints,
 `t`, `x`, `X`, `^`, `yt`, `yy`, `p`/`P`, `r`, `H`/`L`, `o` (URLs and searches), `b`, `T` (with favicons), `gi`,
@@ -254,7 +257,7 @@ All fixed. `TODO.md` is the live checklist.
 
 - The Vimium and Bitwarden gates live outside the repo (`~/.agent-handover/ladybird-security-review/`); moving them
   in would need Vimium and a Vaultwarden server as test fixtures.
-- The known gaps in section 4.4, and the checks in section 4.5 that need a person at the Qt UI.
+- The known gaps in section 4.4. (The checks in section 4.5 were done on 2026-12-02.)
 
 ---
 
@@ -483,12 +486,13 @@ The checks were:
 - Headless scripted tests: `--expose-internals-object --headless=screenshot` with a page that calls
   `internals.sendTextThroughUIProcess` (Vimium ignores untrusted events). That flag also fakes user activation in
   the UI process, so clipboard and new-tab behaviour must be confirmed with real input.
-- The test extensions and pages (a Vimium 2.4.2 copy, probes for tab order, search, favicons, a toy messaging
-  extension) have lived in temporary session folders and are not in the repo; keeping them is a `TODO.md` item.
+- The test extensions and pages are in `Tests/LibWebView/Extensions/` (see its README);
+  `tools/fetch-vimium.sh` there fetches Vimium 2.4.2.
 - Code map: `Libraries/LibWeb/Extensions/` (content scripts, the `chrome.*` JS surface), `Libraries/LibWebView/
   ExtensionHost.cpp` (every API call, in the browser process), `Libraries/LibWebView/Extensions.cpp` (loading and
   file access). New Hub↔UI messages: `tab_order_changed` (UI→Hub), `view_move_tab` and
   `app_reopen_recently_closed_tab` (Hub→UI).
-- Suggested next steps: the gaps in section 4.4 and the checks in section 4.5. New Hub↔UI messages for the toolbar
-  buttons: `app_extension_actions_changed`, `app_show_extension_popup`, `app_extension_popup_did_request_size`
-  (Hub→UI) and `extension_action_clicked` (UI→Hub).
+- Suggested next steps: the two install-prompt follow-ups in `TODO.md`, then the gaps in section 4.4. New Hub↔UI
+  messages for the toolbar buttons:
+  `app_extension_actions_changed`, `app_show_extension_popup`, `app_extension_popup_did_request_size` (Hub→UI) and
+  `extension_action_clicked` (UI→Hub).

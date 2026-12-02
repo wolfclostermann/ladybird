@@ -77,7 +77,8 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
 - [x] What Bitwarden's MV3 build needs: `importScripts()`, `i18n` with locales, `alarms`, `idle`, `contextMenus`,
       `offscreen`, `runtime.getContexts`, `management.getSelf`, registered and `MAIN`-world content scripts, and
       fetching from host permissions without CORS. It logs in to a local Vaultwarden and autofills (headless).
-- [ ] Try Bitwarden in the Qt UI with real input: popup, inline autofill menu, context menu items, ⌘⇧L.
+- [x] Try Bitwarden in the Qt UI with real input: popup, inline autofill menu, context menu items, ⌘⇧L. Done
+      2026-11-30 and again in the manual checks of 2026-12-02.
 - [x] Manifest V3 backgrounds (and MV2 event pages) stop after 30 s idle and start again for the events they listen
       for (`--extension-background-idle-timeout`). See `EXTENSIONS_STATUS.md`.
 - [x] Timing tests for idle backgrounds in `test-webdriver-extensions.py`: the stop comes about 2 s after the last
