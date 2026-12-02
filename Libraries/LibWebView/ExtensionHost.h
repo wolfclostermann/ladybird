@@ -155,15 +155,18 @@ private:
         // A content script of the extension, in a web page it matches or was injected into.
         ContentScript,
     };
-    Optional<Caller> caller_for(WebContentPage const&, LoadedExtension const&);
-    bool page_matches_content_scripts_of(WebContentPage const&, LoadedExtension const&) const;
+    // What a frame's active document is to the extension, if anything. The only place that decides it.
+    Optional<Caller> context_type_of(WebContentPage const&, CanonicalNavigable const&, LoadedExtension const&) const;
+    bool navigable_matches_content_scripts_of(CanonicalNavigable const&, LoadedExtension const&) const;
     bool content_script_may_call(LoadedExtension const&, StringView api) const;
 
     struct Context {
         String type;
         u64 frame_id { 0 };
+        // The URL and origin of the document that made the call, as the UI process knows them.
         String url;
-        // The document the renderer says made the call, which the UI process finds only among those the page hosts.
+        Optional<URL::Origin> origin;
+        // The document that made the call, which the UI process found among those the page hosts.
         Optional<Web::HTML::CrossProcessId> document_id;
     };
 
@@ -266,10 +269,6 @@ private:
         Function<void(Optional<String>)> on_complete;
     };
     HashMap<u64, PendingDispatch> m_pending_dispatches;
-
-    // The pages into which an extension injected scripts in its isolated world, whose content scripts may then call
-    // its APIs, as in Chromium.
-    HashMap<String, Vector<NonnullRefPtr<WebContentPage>>> m_pages_with_injected_scripts;
 
     // The extensions whose session storage their content scripts may use, as storage.session.setAccessLevel allows.
     HashTable<String> m_session_storage_open_to_content_scripts;

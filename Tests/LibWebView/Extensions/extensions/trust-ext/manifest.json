@@ -3,7 +3,8 @@
   "name": "Trust",
   "version": "1.0",
   "description": "A target for the tests that send the browser extension messages with chosen fields, as a renderer that lies would.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["http://localhost/*"],
   "background": { "service_worker": "bg.js" },
   "content_scripts": [{ "matches": ["http://127.0.0.1/*"], "js": ["cs.js"], "run_at": "document_end" }],
   "web_accessible_resources": [{ "resources": ["frame.html"], "matches": ["<all_urls>"] }]

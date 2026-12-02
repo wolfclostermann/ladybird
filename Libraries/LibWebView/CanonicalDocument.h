@@ -10,6 +10,7 @@
 #include <AK/RefCounted.h>
 #include <AK/RefPtr.h>
 #include <AK/Time.h>
+#include <AK/Vector.h>
 #include <AK/Weakable.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
@@ -120,6 +121,20 @@ public:
     Optional<String> const& sandboxed_page_of_extension() const { return m_sandboxed_page_of_extension; }
     void determine_whether_it_is_a_sandboxed_page_of_extension(Optional<String> extension_of_read_sandboxed_page);
 
+    // The extensions that injected a script into the document's isolated world with chrome.scripting, whose content
+    // scripts its process may then speak for. As in Chromium and Firefox, a same-document navigation keeps this, and a
+    // new document starts without it.
+    void note_extension_scripts_injected(String const& extension_id)
+    {
+        if (!m_extensions_that_injected_scripts.contains_slow(extension_id))
+            m_extensions_that_injected_scripts.append(extension_id);
+    }
+    bool has_extension_scripts_injected(StringView extension_id) const { return m_extensions_that_injected_scripts.contains_slow(extension_id); }
+    void forget_extension_scripts_injected(StringView extension_id)
+    {
+        m_extensions_that_injected_scripts.remove_all_matching([&](auto const& id) { return id == extension_id; });
+    }
+
     void make_active();
 
     // When input that the user produced, and that the UI process saw, last gave this document activation. Unlike the
@@ -146,6 +161,7 @@ private:
     Optional<LocalFileRoot> m_local_file_root;
     Optional<String> m_web_ui_host;
     Optional<String> m_sandboxed_page_of_extension;
+    Vector<String> m_extensions_that_injected_scripts;
     Optional<MonotonicTime> m_last_privileged_user_activation;
     RefPtr<WebContentPage> m_host;
 };
