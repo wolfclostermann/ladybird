@@ -127,6 +127,8 @@ public:
     bool extension_may_open_in_session(StringView id, URL::URL const&, IsPrivate) const;
     // Lets an extension run in private browsing, or keeps it out, for this run and later ones.
     ErrorOr<void> set_extension_allowed_in_private(StringView id, bool allowed);
+    // Lets the extension reach file: URLs, or no longer.
+    ErrorOr<void> set_extension_file_access(StringView id, bool allowed);
     // Unloads an extension and deletes what it stored. One loaded with --load-extension comes back when Ladybird is
     // next started with that option, as in Chromium.
     ErrorOr<void> remove_extension(StringView id);

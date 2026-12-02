@@ -994,8 +994,10 @@ ErrorOr<LoadedExtension> Application::load_extension_from(StringView path, Optio
     extension.location = location.has_value() ? *location : infer_extension_location(extension, extension_packages_path());
     localize_extension(extension, settings().languages());
 
-    // It keeps the optional permissions the user granted it, of those its manifest still asks for.
+    // It keeps the optional permissions the user granted it, of those its manifest still asks for, and the access to
+    // local files the user gave it.
     if (auto record = m_extensions_state.extensions.get(extension.id); record.has_value()) {
+        extension.file_access = record->settings.file_access;
         auto const& granted = record->granted;
         auto optional = optional_permissions_of(extension);
         for (auto const& permission : granted.permissions) {
@@ -1353,6 +1355,26 @@ ErrorOr<void> Application::set_extension_allowed_in_private(StringView id, bool 
 
     m_extensions_state.record_for(id).settings.allowed_in_private = allowed;
     save_extensions_state();
+    extensions_did_change();
+    return {};
+}
+
+// https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns#file-urls
+ErrorOr<void> Application::set_extension_file_access(StringView id, bool allowed)
+{
+    if (!installed_extension_with_id(id))
+        return Error::from_string_literal("No such extension");
+    for (auto* extensions : { &m_extensions, &m_disabled_extensions }) {
+        for (auto& extension : *extensions) {
+            if (extension.id == id)
+                extension.file_access = allowed;
+        }
+    }
+    if (m_extensions_state.record_for(id).settings.file_access == allowed)
+        return {};
+    m_extensions_state.record_for(id).settings.file_access = allowed;
+    save_extensions_state();
+    // NB: The renderers learn whether the extension's content scripts may run in local files.
     extensions_did_change();
     return {};
 }

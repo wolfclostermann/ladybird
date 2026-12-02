@@ -75,6 +75,8 @@ struct LoadedExtension {
     // https://developer.chrome.com/docs/extensions/reference/api/permissions
     Vector<String> granted_permissions;
     Vector<String> granted_origins;
+    // Whether the user let it reach file: URLs, as Chromium's "Allow access to file URLs".
+    bool file_access { false };
 
     ExtensionLocation location { ExtensionLocation::Unpacked };
 

@@ -411,6 +411,14 @@ static JsonObject tab_as_seen_by(LoadedExtension const& extension, JsonObject ta
     return tab;
 }
 
+// What activeTab gave of a tab that showed granted: its origin, or a local file, whose origin is opaque, alone.
+static bool active_tab_grant_covers(URL::URL const& granted, URL::URL const& url)
+{
+    if (granted.scheme() == "file"sv)
+        return url.scheme() == "file"sv && url.serialize(URL::ExcludeFragment::Yes) == granted.serialize(URL::ExcludeFragment::Yes);
+    return granted.origin().is_same_origin(url.origin());
+}
+
 // Scrubs the tabs in what the tabs and windows APIs give: a tab, a window with its tabs, or an array of either.
 static JsonValue tabs_as_seen_by(LoadedExtension const& extension, JsonValue const& value)
 {
@@ -2828,9 +2836,9 @@ void ExtensionHost::navigable_did_commit(CanonicalNavigable const& navigable)
 
     // As in Chromium, a tab navigating to another origin takes away the access activeTab gave to it.
     if (navigable.is_top_level_traversable()) {
-        auto origin = navigable.active_document_url().origin();
+        auto const& url = navigable.active_document_url();
         for (auto& [extension_id, grants] : m_active_tab_grants) {
-            if (auto granted = grants.get(view->view_id()); granted.has_value() && !granted->is_same_origin(origin))
+            if (auto granted = grants.get(view->view_id()); granted.has_value() && !active_tab_grant_covers(*granted, url))
                 grants.remove(view->view_id());
         }
     }
@@ -4335,12 +4343,12 @@ void ExtensionHost::grant_active_tab(LoadedExtension const& extension, ViewImple
 {
     if (!extension_has_permission(extension, "activeTab"sv))
         return;
-    // Like host permissions, activeTab reaches web pages only, not the browser's own pages or other extensions'.
-    // FIXME: Chromium also grants file: URLs, if the user lets the extension at them.
+    // Like host permissions, activeTab reaches web pages only, not the browser's own pages or other extensions', and
+    // local files only once the user lets the extension at them, as in Chromium.
     auto url = view.url();
-    if (!url.scheme().is_one_of("http"sv, "https"sv))
+    if (!url.scheme().is_one_of("http"sv, "https"sv) && !(url.scheme() == "file"sv && extension.file_access))
         return;
-    m_active_tab_grants.ensure(extension.id).set(view.view_id(), url.origin());
+    m_active_tab_grants.ensure(extension.id).set(view.view_id(), move(url));
 }
 
 bool ExtensionHost::has_active_tab_access(String const& extension_id, u64 view_id, URL::URL const& url) const
@@ -4349,7 +4357,7 @@ bool ExtensionHost::has_active_tab_access(String const& extension_id, u64 view_i
     if (grants == m_active_tab_grants.end())
         return false;
     auto granted = grants->value.get(view_id);
-    return granted.has_value() && granted->is_same_origin(url.origin());
+    return granted.has_value() && active_tab_grant_covers(*granted, url);
 }
 
 }

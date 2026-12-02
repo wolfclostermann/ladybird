@@ -427,13 +427,61 @@ def set_enabled(session, extension_id, enabled):
     session.wait_for(
         f"return document.querySelector(`{row}`) !== null", lambda found: found, "the extension on about:extensions"
     )
-    if session.run(f"return document.querySelector(`{row} input[switch]`).checked") != enabled:
-        session.user_run(f"document.querySelector(`{row} input[switch]`).click()")
+    if session.run(f"return document.querySelector(`{row} .extension-actions input[switch]`).checked") != enabled:
+        session.user_run(f"document.querySelector(`{row} .extension-actions input[switch]`).click()")
     session.wait_for(
         f"return document.querySelector(`{row}`).classList.contains('disabled')",
         lambda disabled: disabled is not enabled,
         f"the extension to be turned {'on' if enabled else 'off'}",
     )
+
+
+# The switch of an access the user gives an extension on about:extensions: whether it is on, once the page shows it.
+def extension_setting(session, extension_id, setting):
+    session.go("about:extensions")
+    switch = f".extension[data-id='{extension_id}'] [data-setting='{setting}'] input"
+    return session.wait_for(f"return document.querySelector(`{switch}`)?.checked", lambda checked: checked is not None, f"the {setting} switch")
+
+
+# Flips the switch with a click of the user's own, as the browser takes the change only from one.
+def set_extension_setting(session, extension_id, setting, on):
+    if extension_setting(session, extension_id, setting) != on:
+        session.click(f".extension[data-id='{extension_id}'] [data-setting='{setting}'] input")
+    wait_until(lambda: extension_setting(session, extension_id, setting), lambda checked: checked == on, f"the {setting} switch to turn {'on' if on else 'off'}")
+
+
+def local_page(work):
+    page = work / "local.html"
+    page.write_text("<!doctype html><title>local file</title><p>A local file.")
+    return page.as_uri()
+
+
+def marker_on_local_file(session, work):
+    session.go(local_page(work))
+    return session.run("return document.documentElement.getAttribute('data-marker')")
+
+
+# As in Chromium, no extension reaches local files until the user lets it on about:extensions, whatever its manifest
+# asks for, and only the user's own click there does.
+def check_file_access_opt_in(session, marker_id, work):
+    assert extension_setting(session, marker_id, "file-access") is False
+    assert marker_on_local_file(session, work) is None, "Marker's <all_urls> content script ran in a local file without the user's leave"
+
+    # The page's own script, with no click of the user's, changes nothing.
+    extension_setting(session, marker_id, "file-access")
+    session.run("ladybird.sendMessage('setExtensionFileAccess', { id: arguments[0], allowed: true })", marker_id)
+    time.sleep(1)
+    assert extension_setting(session, marker_id, "file-access") is False, "A script of about:extensions let an extension reach local files"
+    assert marker_on_local_file(session, work) is None
+
+    set_extension_setting(session, marker_id, "file-access", True)
+    assert marker_on_local_file(session, work) == "on", "Marker's content script didn't run in a local file the user let it reach"
+    set_extension_setting(session, marker_id, "file-access", False)
+    assert marker_on_local_file(session, work) is None, "Marker's content script ran in a local file after the user took its access away"
+    print("PASS: an extension reaches local files only once the user lets it, with a click on about:extensions")
+
+    # It stays allowed after a restart, which check_state_after_restart() checks.
+    set_extension_setting(session, marker_id, "file-access", True)
 
 
 def marker_on(session, web_page):
@@ -456,7 +504,7 @@ def click_row_button(session, extension_id, text):
     )
 
 
-def check_state_after_restart(session, web_page, marker_id):
+def check_state_after_restart(session, web_page, work, marker_id):
     session.go("about:extensions")
     disabled = session.wait_for(
         f"return document.querySelector(`.extension[data-id='{marker_id}']`)?.classList.contains('disabled')",
@@ -467,6 +515,10 @@ def check_state_after_restart(session, web_page, marker_id):
     assert marker_on(session, web_page) is None, "Marker's content script ran after a restart while it was off"
     set_enabled(session, marker_id, True)
     print("PASS: an extension turned off stays off after a restart")
+    assert extension_setting(session, marker_id, "file-access") is True, "Marker's access to local files was gone after a restart"
+    assert marker_on_local_file(session, work) == "on", "Marker's content script didn't run in a local file after a restart"
+    set_extension_setting(session, marker_id, "file-access", False)
+    print("PASS: the user's leave to reach local files stays after a restart")
 
 
 def check_reload_and_remove(session, web_page, work, marker_id):
@@ -709,6 +761,26 @@ def check_commands(session, web_page, commands_id):
     assert f"command mark-tab {web_page} marked" in lines, lines
     assert f"action {web_page}" in lines, lines
     print("PASS: shortcuts run an extension's commands, and the page doesn't see their keys")
+
+
+# As in Chromium, activeTab gives an extension a local file only once the user lets it reach local files.
+def check_active_tab_on_local_files(session, work, commands_id):
+    def mark_local_file():
+        before = len(commands_log(session, commands_id))
+        url = local_page(work)
+        session.go(url)
+        press(session, "K")
+        lines = wait_until(lambda: commands_log(session, commands_id), lambda lines: len(lines) > before, "the command on the local file")
+        return lines[-1], url
+
+    # NB: Without access to the file, the extension isn't told the tab's URL either.
+    line, url = mark_local_file()
+    assert line.startswith("command mark-tab (no url) not marked"), line
+    set_extension_setting(session, commands_id, "file-access", True)
+    line, url = mark_local_file()
+    assert line == f"command mark-tab {url} marked", line
+    set_extension_setting(session, commands_id, "file-access", False)
+    print("PASS: activeTab gives an extension a local file only once the user lets it reach local files")
 
 
 def shortcut_field(session, commands_id, command):
@@ -2131,10 +2203,11 @@ def main():
                 check_content_scripts(session, web_page, ids["marker"])
                 check_extension_pages(session, web_page, ids["marker"])
                 check_messaging(session, ids["message"])
+                check_file_access_opt_in(session, ids["marker"], work)
                 set_enabled(session, ids["marker"], False)
 
             with browser(webdriver_binary, work, ("mark-ext", "msg-ext", "second-ext")) as session:
-                check_state_after_restart(session, web_page, ids["marker"])
+                check_state_after_restart(session, web_page, work, ids["marker"])
                 check_reload_and_remove(session, web_page, work, ids["marker"])
                 check_try_again(session, broken, good_manifest)
 
@@ -2144,6 +2217,7 @@ def main():
                 commands_id = ids["commands"]
                 check_notifications_api(session, ids["notifications"], commands_id)
                 check_commands(session, web_page, commands_id)
+                check_active_tab_on_local_files(session, work, commands_id)
                 check_changing_shortcuts(session, web_page, commands_id)
 
             with browser(webdriver_binary, work, ("mv3-ext",), "--expose-internals-object") as session:

@@ -340,7 +340,8 @@ private:
 
     // The tabs that the activeTab permission lets each extension at, by extension ID and then view ID, with the origin
     // each tab showed when the user invoked the extension.
-    HashMap<String, HashMap<u64, URL::Origin>> m_active_tab_grants;
+    // The URL of the document each tab showed when the extension was given it.
+    HashMap<String, HashMap<u64, URL::URL>> m_active_tab_grants;
     // The extensions whose permissions.request waits for the user, each by the number of its prompt, as Chromium lets an
     // extension ask one thing at a time.
     HashMap<String, u64> m_pending_permission_prompts;

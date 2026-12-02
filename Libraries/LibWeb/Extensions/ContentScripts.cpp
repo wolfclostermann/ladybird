@@ -188,7 +188,7 @@ ErrorOr<void> set_extensions_from_json(StringView json)
             }
         }
 
-        extension.access = ExtensionAccess::from(extension.id, extension.manifest, strings_of(extension_object, "granted_origins"sv));
+        extension.access = ExtensionAccess::from(extension.id, extension.manifest, strings_of(extension_object, "granted_origins"sv), extension_object.get_bool("file_access"sv).value_or(false));
         extension.messages_json = extension_object.get_string("messages"sv).value_or("{}"_string);
         extension.ui_locale = extension_object.get_string("ui_locale"sv).value_or("en"_string);
 

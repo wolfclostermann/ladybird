@@ -298,3 +298,27 @@ TEST_CASE(registered_content_scripts_need_host_access)
     EXPECT(!content_script_matches(isolated, access, blank_in_other_site));
     EXPECT(content_script_matches(from_manifest, access, other_site));
 }
+
+// As in Chromium, no pattern, manifest script or activeTab grant reaches a local file until the user lets the
+// extension reach local files.
+TEST_CASE(local_files_need_the_users_leave)
+{
+    auto id = "abcdefghijklmnopabcdefghijklmnop"_string;
+    auto manifest = json(R"({"host_permissions": ["<all_urls>", "file:///*"]})"sv);
+    auto without = ExtensionAccess::from(id, manifest, {});
+    auto with = ExtensionAccess::from(id, manifest, {}, true);
+    auto file = url("file:///tmp/a.html"sv);
+    EXPECT(!without.has_host_access(file));
+    EXPECT(with.has_host_access(file));
+    EXPECT(without.has_host_access(url("https://a.test/"sv)));
+
+    auto local_file = AncestorChain { { frame("file:///tmp/a.html"sv) } }.target();
+    for (auto source : { R"({"matches": ["<all_urls>"]})"sv, R"({"matches": ["file:///*"], "source": "dynamic"})"sv }) {
+        auto matcher = MUST(ContentScriptMatcher::from_json(json(source)));
+        EXPECT(!content_script_matches(matcher, without, local_file));
+        EXPECT(content_script_matches(matcher, with, local_file));
+    }
+
+    EXPECT(!may_inject_programmatically(without, local_file, true));
+    EXPECT(may_inject_programmatically(with, local_file, false));
+}
