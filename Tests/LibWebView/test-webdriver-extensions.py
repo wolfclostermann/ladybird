@@ -1169,6 +1169,55 @@ def check_windows(session, web_page, mv3_id):
     print("PASS: windows.onCreated tells of the new window without its tabs")
 
 
+OPEN_POPUP_WINDOW = """
+const [url, done] = arguments;
+chrome.windows.create({ url, type: "popup", width: 400, height: 300 }).then(window => done(window.id), error => done(String(error)));
+"""
+
+
+# Bitwarden only refreshes its inline menu for pages loading in the window it was last told has focus, so a window that
+# gets focus back after the focused one closed must be told of, as Chromium does.
+def check_window_focus_changes(session, web_page, mv3_id):
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    tab = session.request("GET", "/window")
+    before = set(session.handles())
+    popup_window_id = session.run_async(OPEN_POPUP_WINDOW, web_page)
+    assert isinstance(popup_window_id, int) and popup_window_id != 1, popup_window_id
+    popup = wait_until(lambda: set(session.handles()) - before, bool, "the popup window's handle").pop()
+    focus_changes = "const done = arguments[0]; chrome.storage.local.get('focusChanges').then(r => done(r.focusChanges ?? []))"
+    background = None
+    for handle in session.handles():
+        session.switch_to(handle)
+        if session.request("GET", "/url").startswith(f"chrome-extension://{mv3_id}/_generated_background_page.html"):
+            background = handle
+    assert background, "no background page among the window handles"
+    session.switch_to(tab)
+    seen = len(session.run_async(focus_changes))
+
+    def focus_changes_since(description):
+        nonlocal seen
+        changes = wait_until(lambda: session.run_async(focus_changes)[seen:], lambda changes: changes == [popup_window_id, 1], description)
+        seen += len(changes)
+
+    session.switch_to(popup)
+    session.switch_to(tab)
+    focus_changes_since("focus to go to the popup window and back")
+
+    # A background page is in no window, so going to it leaves the focus where it was.
+    session.switch_to(popup)
+    session.switch_to(background)
+    session.switch_to(tab)
+    focus_changes_since("focus to come back to the main window from the popup window, by way of the background page")
+    print("PASS: a background page taking WebDriver's focus leaves the window focus where it was")
+
+    session.switch_to(popup)
+    session.request("DELETE", "/window")
+    session.switch_to(background)
+    session.switch_to(tab)
+    focus_changes_since("focus to come back to the main window once the popup window closed")
+    print("PASS: once the focused window closes, extensions are told the window that gets focus has it")
+
+
 INVALID_URL_PATTERNS = """
 const done = arguments[0];
 (async () => {
@@ -2342,6 +2391,7 @@ def main():
                 check_mv3_apis(session, web_page, mv3_id)
                 check_context_menu(session, web_page, mv3_id)
                 check_windows(session, web_page, mv3_id)
+                check_window_focus_changes(session, web_page, mv3_id)
                 check_invalid_url_patterns(session, mv3_id)
                 check_webauthn_interfaces(session, web_page)
 
