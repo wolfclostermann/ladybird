@@ -153,7 +153,9 @@ public:
 
     DOM::Event* current_event() { return m_current_event.ptr(); }
     DOM::Event const* current_event() const { return m_current_event.ptr(); }
-    void set_current_event(DOM::Event* event);
+    // NB: The realm is that of the listener the event is the current event for, if any (see event()).
+    void set_current_event(DOM::Event* event, JS::Realm* listener_realm = nullptr);
+    JS::Realm* current_event_listener_realm() { return m_current_event_listener_realm.ptr(); }
 
     CSS::Parser::ValueParserFFI::FfiMediaFeatureValue query_media_feature(CSS::MediaFeatureID) const;
 
@@ -233,7 +235,7 @@ public:
     static WebIDL::ExceptionOr<void> window_post_message_steps(JS::Realm&, Variant<GC::Ref<Window>, GC::Ref<RemoteNavigable>> target_window, JS::Value, PostMessageOptions const&);
     void queue_posted_message(SerializedTransferRecord, Variant<Utf16String, URL::Origin> const& target_origin, URL::Origin const& source_origin, GC::Ptr<WindowProxy> source);
 
-    Variant<GC::Ref<DOM::Event>, Empty> event() const;
+    Variant<GC::Ref<DOM::Event>, Empty> event(JS::Realm&) const;
 
     [[nodiscard]] GC::Ref<CSS::CSSStyleProperties> get_computed_style(DOM::Element&, Optional<Utf16String> const& pseudo_element) const;
 
@@ -348,6 +350,7 @@ private:
     GC::Ptr<WindowEnvironmentSettingsObject> m_environment_settings_object;
 
     GC::Ptr<DOM::Event> m_current_event;
+    GC::Ptr<JS::Realm> m_current_event_listener_realm;
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#resolved-module-set
     // A global object has a resolved module set, a set of specifier resolution records, initially empty.

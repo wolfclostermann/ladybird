@@ -22,6 +22,7 @@
 #include <LibURL/Origin.h>
 #include <LibURL/RustIntegration.h>
 #include <LibWeb/Bindings/IdleRequest.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/Intrinsics.h>
 #include <LibWeb/Bindings/PlatformObject.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
@@ -367,6 +368,7 @@ void Window::visit_edges(JS::Cell::Visitor& visitor)
     visitor.visit(m_associated_document);
     visitor.visit(m_environment_settings_object);
     visitor.visit(m_current_event);
+    visitor.visit(m_current_event_listener_realm);
     visitor.visit(m_screen);
     visitor.visit(m_location);
     visitor.visit(m_navigator);
@@ -1095,9 +1097,10 @@ void Window::set_environment_settings_object(Badge<WindowEnvironmentSettingsObje
     m_environment_settings_object = &settings_object;
 }
 
-void Window::set_current_event(DOM::Event* event)
+void Window::set_current_event(DOM::Event* event, JS::Realm* listener_realm)
 {
     m_current_event = event;
+    m_current_event_listener_realm = listener_realm;
 }
 
 GC::Ptr<BrowsingContext const> Window::browsing_context() const
@@ -1769,12 +1772,21 @@ WebIDL::ExceptionOr<void> Window::post_message(JS::Realm& realm, JS::Value messa
 }
 
 // https://dom.spec.whatwg.org/#dom-window-event
-Variant<GC::Ref<DOM::Event>, Empty> Window::event() const
+Variant<GC::Ref<DOM::Event>, Empty> Window::event(JS::Realm& realm) const
 {
     // The event getter steps are to return this’s current event.
-    if (auto* current_event = this->current_event())
-        return GC::Ref<DOM::Event> { const_cast<DOM::Event&>(*current_event) };
-    return Empty {};
+    auto* current_event = this->current_event();
+    if (!current_event)
+        return Empty {};
+
+    // AD-HOC: As in Blink, script of one wrapper world doesn't see the event that a listener of another world is
+    //         handling, nor one bound to another world (see DOM::Event), as its current event.
+    if (m_current_event_listener_realm && !Bindings::realms_share_values(*m_current_event_listener_realm, realm))
+        return Empty {};
+    if (!current_event->can_be_dispatched_in_world_of(realm))
+        return Empty {};
+
+    return GC::Ref<DOM::Event> { const_cast<DOM::Event&>(*current_event) };
 }
 
 // https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle

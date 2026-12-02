@@ -1,0 +1,4 @@
+the isolated world sees its error event as window.event: true
+the page doesn't see it during the isolated listener: undefined
+the page sees a shared event: true
+the isolated world sees a shared event: true
