@@ -261,39 +261,52 @@ All fixed. `TODO.md` is the live checklist.
 
 ---
 
-## 3. Choices the upstream Ladybird project has not made
+## 3. Upstream Ladybird's plans, and where this fork's choices may differ
 
-Upstream Ladybird has **no extension support** at all. I found no written policy on extensions in this checkout
-(`CONTRIBUTING.md`, `Documentation/`); the closest thing upstream ships is the built-in **content blocker**
-(`Document::content_blocker_style_sheet`), which covers the most popular reason people install extensions without
-running third-party code in the browser. So this branch takes a direction upstream hasn't. Specifically:
+Upstream Ladybird has **no extension support yet, but wants it**:
 
-1. **Adopting the Chrome extension model at all.** WebExtensions is not a web standard in the sense that the HTML,
-   DOM and Fetch specs are: the W3C WebExtensions Community Group has no finished spec, and behaviour is defined by
-   Chromium's and Firefox's implementations. Ladybird's code style is built around following specs step by step;
-   most of this branch is unavoidably `AD-HOC:` / `INTEROP:` code with links to Chrome's developer docs instead of
-   spec steps.
-2. **Naming the scheme `chrome-extension:`** and copying Chromium's behaviour (IDs, origins, API shapes) so that
-   existing extensions work unchanged. Firefox uses `moz-extension:` and random per-install UUIDs; there is no
-   `browser.*` alias yet.
+- Its FAQ (`Documentation/FAQ.md`, "Will you have a built in ad blocker?") says it already has open issues about
+  supporting uBlock via extensions, alongside its built-in content blocker
+  (`Document::content_blocker_style_sheet`).
+- In August 2024 Sam Atkins answered "No plans, other than 'we want extensions eventually'", expected to follow the
+  W3C WebExtensions draft, and gave the reason for waiting: "the focus for now is just on making the browser run the
+  web well" (https://github.com/LadybirdBrowser/ladybird/issues/976#issuecomment-2269710093).
+- On 2026-11-27 Tim Flynn opened a tracking issue, "Support web extensions"
+  (https://github.com/LadybirdBrowser/ladybird/issues/16223). Its requested workflows are uBlock Origin (full
+  version), password managers (Bitwarden first), download managers, userscripts and keyboard navigation (Vimium,
+  Tridactyl), and others. Its open platform decisions are: which manifest versions and Chromium and Firefox APIs
+  (`browser.*` and `chrome.*`) to support, with a compatibility reference; isolation, host and API permissions and
+  private windows; and how users install, update, disable and remove extensions, how developers load unpacked ones,
+  and which distribution channels to support.
+
+This fork has already made each of those platform decisions one way (sections 1, 2 and 4). Where upstream may
+choose differently:
+
+1. **Chrome only.** Only `chrome.*` and the `chrome-extension:` scheme exist, copying Chromium's IDs, origins and API
+   shapes so existing extensions run unchanged. Upstream's issue asks for `browser.*` too; Firefox uses
+   `moz-extension:` and random per-install UUIDs.
+2. **Ad-hoc code rather than spec steps.** The W3C WebExtensions Community Group's draft is far from complete, so most
+   of this code is `AD-HOC:` / `INTEROP:` with links to Chrome's developer docs. Ladybird's style follows specs step
+   by step.
 3. **Special cases inside core engine code.** Origin computation, secure-context checks, CSP, Fetch, the resource
    loader, `Document` and style cascading now all know about extensions. Upstream tends to keep such things out of
    the core algorithms.
-4. **A large browser-process component** (`ExtensionHost`, about 1,400 lines) that accepts calls from renderers and
-   can open tabs, navigate them, inject script into them, and read history and bookmarks. That widens what a
-   compromised renderer can ask the browser process to do (see below).
-5. **Content-script CSS cascades as a user style sheet**, not an author one as in Chrome (a known FIXME; it changes
-   how `!important` and specificity interact with the page).
-6. **Background pages run in hidden `HeadlessWebView`s**, rather than in a dedicated extension process type.
-7. **Script ctrl/cmd-clicks open new tabs** (`c836168a572`). Upstream deliberately leaves the ctrl/cmd click alone in
+4. **A large browser-process component** (`ExtensionHost`) that accepts calls from renderers and can open tabs,
+   navigate them, inject script into them, and read history and bookmarks. Section 4 covers how that is contained.
+5. **No content blocking APIs.** `webRequest` events never fire and `declarativeNetRequest` is missing, so the full
+   uBlock Origin, upstream's first requested workflow, doesn't run here.
+6. **Content-script CSS cascades as a user style sheet**, not an author one as in Chrome (a known FIXME).
+7. **Background pages run in hidden `HeadlessWebView`s**, rather than in a dedicated extension process type.
+8. **Script ctrl/cmd-clicks open new tabs** (`c836168a572`). Upstream deliberately leaves the ctrl/cmd click alone in
    the renderer so that only the browser process acts on the user's real clicks. The change lets any page script do
    this too, but only while the page has transient user activation, which is what Chromium does. Since `cc67012a3ac`,
    `d81088c0362` and `811fd57d8fd` each press opens at most one such tab, the click uses up the activation, and a
    page's own script opens the tab in the foreground (only the user and extensions such as Vimium get background
    tabs).
 
-If the intent is ever to upstream this, expect resistance mainly on points 1, 3 and 4. Keeping it as a fork-only
-feature is the realistic assumption.
+None of this has been offered upstream. Now that upstream is planning the feature, this fork could serve as a
+reference or a source of pieces (the security model, the WebDriver tests, the install and update code), but
+upstreaming it as is would mean reopening points 1–4 and adding `browser.*`.
 
 ---
 

@@ -10,6 +10,9 @@
 
 _Placeholder: what this fork is, why it exists, and what works today (for example Vimium and Bitwarden)._
 
+Upstream Ladybird doesn't support extensions yet. It plans to, and tracks the work in
+[Support web extensions (#16223)](https://github.com/LadybirdBrowser/ladybird/issues/16223).
+
 See the [extension documentation](Documentation/Extensions/README.md) for the
 [user guide](Documentation/Extensions/UserGuide.md), [how it works](Documentation/Extensions/HowItWorks.md),
 [security](Documentation/Extensions/Security.md) and [what was left out](Documentation/Extensions/WhatWasLeftOut.md).
