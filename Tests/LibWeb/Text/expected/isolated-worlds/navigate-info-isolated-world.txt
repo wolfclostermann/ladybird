@@ -1,0 +1,6 @@
+the page reads a copy in its own realm: true
+the isolated world's function is not the page's: true
+a page's object in the info is a copy: true
+the function the isolated world put in it is not the isolated world's: true
+the page reads its own info: true
+the isolated world reads a copy in its own realm: true

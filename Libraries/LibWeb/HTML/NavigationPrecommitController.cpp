@@ -5,6 +5,7 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibJS/Runtime/VM.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/History.h>
 #include <LibWeb/HTML/NavigateEvent.h>
@@ -96,7 +97,7 @@ WebIDL::ExceptionOr<void> NavigationPrecommitController::redirect(Utf16String co
 
     // 12. If options["info"] exists, then set this's event's info to options["info"].
     if (options.info.has_value())
-        m_event->set_info(*options.info);
+        m_event->set_info(Bindings::WorldSafeValue(JS::VM::the(), *options.info));
 
     return {};
 }

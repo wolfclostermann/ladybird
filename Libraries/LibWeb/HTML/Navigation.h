@@ -9,6 +9,7 @@
 #include <AK/Utf16String.h>
 #include <LibJS/Runtime/Promise.h>
 #include <LibWeb/Bindings/NavigationType.h>
+#include <LibWeb/Bindings/WorldSafeValue.h>
 #include <LibWeb/DOM/EventTarget.h>
 #include <LibWeb/HTML/StructuredSerializeTypes.h>
 #include <LibWeb/HTML/UserNavigationInvolvement.h>
@@ -70,7 +71,8 @@ struct NavigationAPIMethodTracker final : public JS::Cell {
 
     GC::Ref<Navigation> navigation;
     Optional<Utf16String> key;
-    JS::Value info;
+    // NB: The page and its isolated worlds share the navigation API, and the info is handed to script of each of them.
+    Bindings::WorldSafeValue info;
     Optional<StorageSerializationRecord> serialized_state;
     GC::Ptr<NavigationHistoryEntry> committed_to_entry;
     GC::Ref<WebIDL::Promise> committed_promise;

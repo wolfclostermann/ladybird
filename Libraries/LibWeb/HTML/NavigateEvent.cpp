@@ -9,6 +9,7 @@
 #include <LibJS/Runtime/ConsoleObject.h>
 #include <LibJS/Runtime/Promise.h>
 #include <LibJS/Runtime/Realm.h>
+#include <LibJS/Runtime/VM.h>
 #include <LibWeb/Bindings/NavigateEvent.h>
 #include <LibWeb/DOM/AbortController.h>
 #include <LibWeb/DOM/AbortSignal.h>
@@ -98,7 +99,7 @@ NavigateEvent::NavigateEvent(Window& relevant_window, FlyString const& event_nam
     , m_signal(*event_init.signal)
     , m_form_data(event_init.form_data)
     , m_download_request(event_init.download_request)
-    , m_info(event_init.info.value_or(JS::js_undefined()))
+    , m_info(JS::VM::the(), event_init.info.value_or(JS::js_undefined()))
     , m_has_ua_visual_transition(event_init.has_ua_visual_transition)
     , m_source_element(event_init.source_element)
 {
@@ -115,7 +116,7 @@ NavigateEvent::NavigateEvent(Window& relevant_window, Utf16FlyString const& even
     , m_signal(*event_init.signal)
     , m_form_data(event_init.form_data)
     , m_download_request(event_init.download_request)
-    , m_info(event_init.info.value_or(JS::js_undefined()))
+    , m_info(JS::VM::the(), event_init.info.value_or(JS::js_undefined()))
     , m_has_ua_visual_transition(event_init.has_ua_visual_transition)
     , m_source_element(event_init.source_element)
 {
@@ -132,7 +133,7 @@ void NavigateEvent::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_destination);
     visitor.visit(m_signal);
     visitor.visit(m_form_data);
-    visitor.visit(m_info);
+    m_info.visit_edges(visitor);
     visitor.visit(m_source_element);
     visitor.visit(m_relevant_window);
 }

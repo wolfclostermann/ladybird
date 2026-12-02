@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        const reachesIsolatedWorld = value => {
+            try {
+                return typeof value === "function" && value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+        const nextNavigateInfo = () => new Promise(resolve => {
+            navigation.addEventListener("navigate", event => resolve([event.info, event.info === event.info]), { once: true });
+        });
+
+        // The isolated world navigates with info of its own.
+        let navigated = nextNavigateInfo();
+        evaluate("navigation.navigate('#own', { info: { o: { n: 1 }, fn() {} } })");
+        let [info, same] = await navigated;
+        println(`the page reads a copy in its own realm: ${Object.getPrototypeOf(info) === Object.prototype && info.o.n === 1 && same}`);
+        println(`the isolated world's function is not the page's: ${!reachesIsolatedWorld(info.fn)}`);
+
+        // The isolated world navigates with a page's object that it filled with its own function.
+        const container = { n: 2 };
+        internals.leakValueToIsolatedWorldForTesting(1, container, "pageContainer");
+        navigated = nextNavigateInfo();
+        evaluate("pageContainer.f = () => globalThis.__iso; navigation.navigate('#laundered', { info: pageContainer })");
+        [info] = await navigated;
+        println(`a page's object in the info is a copy: ${info !== container && info.n === 2}`);
+        println(`the function the isolated world put in it is not the isolated world's: ${!reachesIsolatedWorld(info.f)}`);
+
+        // The page's own info is its own, and a copy for the isolated world.
+        evaluate(`navigation.addEventListener("navigate", event => {
+            globalThis.__info = Object.getPrototypeOf(event.info) === Object.prototype && event.info === event.info && event.info.n === 3;
+        }, { once: true })`);
+        const own = { n: 3 };
+        navigated = nextNavigateInfo();
+        navigation.navigate("#page", { info: own });
+        [info] = await navigated;
+        println(`the page reads its own info: ${info === own}`);
+        println(`the isolated world reads a copy in its own realm: ${evaluate("__info")}`);
+        done();
+    });
+</script>

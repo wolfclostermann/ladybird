@@ -11,6 +11,7 @@
 #include <LibJS/Forward.h>
 #include <LibWeb/Bindings/NavigateEvent.h>
 #include <LibWeb/Bindings/NavigationType.h>
+#include <LibWeb/Bindings/WorldSafeValue.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/HTML/StructuredSerializeTypes.h>
@@ -100,7 +101,7 @@ public:
     GC::Ptr<XHR::FormData> form_data() const { return m_form_data; }
     static constexpr size_t form_data_offset() { return offsetof(NavigateEvent, m_form_data); }
     Optional<Utf16String> download_request() const { return m_download_request; }
-    JS::Value const& info() const { return m_info; }
+    JS::Value info(JS::Realm& realm) const { return m_info.get(realm); }
     bool has_ua_visual_transition() const { return m_has_ua_visual_transition; }
     GC::Ptr<DOM::Element> source_element() const { return m_source_element; }
     static constexpr size_t source_element_offset() { return offsetof(NavigateEvent, m_source_element); }
@@ -126,7 +127,7 @@ public:
     void set_interception_state(InterceptionState s) { m_interception_state = s; }
     void set_classic_history_api_state(Optional<StorageSerializationRecord> r) { m_classic_history_api_state = move(r); }
     void set_navigation_type(NavigationType navigation_type) { m_navigation_type = navigation_type; }
-    void set_info(JS::Value info) { m_info = info; }
+    void set_info(Bindings::WorldSafeValue info) { m_info = move(info); }
     void set_has_started_navigate_event_intercept_commit_handler_steps() { m_has_started_navigate_event_intercept_commit_handler_steps = true; }
     void set_resume_traversal_operation_id(CrossProcessId id) { m_resume_traversal_operation_id = id; }
 
@@ -198,7 +199,7 @@ private:
     Optional<Utf16String> m_download_request;
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigateevent-info
-    JS::Value m_info;
+    Bindings::WorldSafeValue m_info;
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigateevent-hasuavisualtransition
     bool m_has_ua_visual_transition { false };

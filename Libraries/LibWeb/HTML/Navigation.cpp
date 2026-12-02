@@ -71,7 +71,7 @@ NavigationAPIMethodTracker::NavigationAPIMethodTracker(GC::Ref<Navigation> navig
     Pending pending)
     : navigation(navigation)
     , key(move(key))
-    , info(info)
+    , info(JS::VM::the(), info)
     , serialized_state(move(serialized_state))
     , committed_to_entry(committed_to_entry)
     , committed_promise(committed_promise)
@@ -84,7 +84,7 @@ void NavigationAPIMethodTracker::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(navigation);
-    visitor.visit(info);
+    info.visit_edges(visitor);
     visitor.visit(committed_to_entry);
     visitor.visit(committed_promise);
     visitor.visit(finished_promise);
@@ -1163,12 +1163,8 @@ bool Navigation::inner_navigate_event_firing_algorithm(
 
     // 14. If apiMethodTracker is not null, then initialize event's info to apiMethodTracker's info. Otherwise, initialize it to undefined.
     // NOTE: At this point apiMethodTracker's info is no longer needed and can be nulled out instead of keeping it alive for the lifetime of the navigation API method tracker.
-    if (api_method_tracker) {
-        event_init.info = api_method_tracker->info;
-        api_method_tracker->info = JS::js_undefined();
-    } else {
-        event_init.info = JS::js_undefined();
-    }
+    // NB: The event takes the tracker's info as the script that navigated handed it over; see below.
+    event_init.info = JS::js_undefined();
 
     // FIXME: 15. Initialize event's hasUAVisualTransition to true if a visual transition, to display a cached rendered state
     //     of the document's latest entry, was done by the user agent. Otherwise, initialize it to false.
@@ -1212,6 +1208,8 @@ bool Navigation::inner_navigate_event_firing_algorithm(
     // AD-HOC: *Now* we have all the info required to create the event
     auto event = NavigateEvent::create(window, EventNames::navigate, event_init, HighResolutionTime::current_high_resolution_time(realm.global_object()));
     event->set_abort_controller(abort_controller);
+    if (api_method_tracker)
+        event->set_info(exchange(api_method_tracker->info, {}));
 
     // AD-HOC: This is supposed to be set in "fire a <type> navigate event", and is only non-null when
     //         we're doing a push or replace. We set it here because we create the event here
