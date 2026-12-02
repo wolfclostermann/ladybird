@@ -40,3 +40,10 @@ If you have any questions that are not answered here or in the [FAQ](FAQ.md), yo
 * [Investigating Websites with WebDriver](WebDriver.md)
 * [CSS Generated Files](CSSGeneratedFiles.md)
 * [Media Pipeline Design](MediaPipelineDesign.md)
+
+## Extensions (this fork)
+* [Overview](Extensions/README.md)
+* [User Guide](Extensions/UserGuide.md)
+* [How It Works](Extensions/HowItWorks.md)
+* [Security](Extensions/Security.md)
+* [What Was Left Out](Extensions/WhatWasLeftOut.md)

@@ -1,5 +1,21 @@
 # Ladybird
 
+## Ladybird with Extension Support
+
+<!-- PLACEHOLDER: replace this section with the final introduction. -->
+
+> [!NOTE]
+> This is a fork of Ladybird that adds support for Chrome extensions. This introduction is a placeholder and will be
+> replaced with a fuller explanation.
+
+_Placeholder: what this fork is, why it exists, and what works today (for example Vimium and Bitwarden)._
+
+See the [extension documentation](Documentation/Extensions/README.md) for the
+[user guide](Documentation/Extensions/UserGuide.md), [how it works](Documentation/Extensions/HowItWorks.md),
+[security](Documentation/Extensions/Security.md) and [what was left out](Documentation/Extensions/WhatWasLeftOut.md).
+
+## About Ladybird
+
 [Ladybird](https://ladybird.org) is a truly independent web browser, using a novel engine based on web standards.
 
 > [!IMPORTANT]
