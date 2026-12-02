@@ -134,8 +134,14 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
         (1 run in 8 to 1 in 4, with and without hiding `customElements` from isolated worlds);
   - [ ] route WebDriver's key actions through the UI process, as its mouse actions are, so that they count as the
         user's input for opening link tabs.
-- [ ] Do the checks in `EXTENSIONS_STATUS.md` section 4.5 with a person at the Qt UI (install and permission prompts,
-      toolbar button, ⌘⇧L, context menu, inline menu, how Qt draws isolated and informative text).
+- [x] Do the checks in `EXTENSIONS_STATUS.md` section 4.5 with a person at the Qt UI (install and permission prompts,
+      toolbar button, ⌘⇧L, context menu, inline menu, how Qt draws isolated and informative text). Done 2026-12-02.
+- [ ] Make the install prompt's Install button wait longer than 1 s (`install_button_delay_in_milliseconds` in
+      `UI/Qt/Application.cpp`), as the tester asked; check that the permission-request and update prompts use the same
+      delay.
+- [ ] Installing the same `.zip` twice installs two copies, as each zip install gets a fresh ID (decision D15). Say in
+      the install prompt when a zip extension of the same name is installed, and offer to replace it (its data is not
+      kept) as well as to install another copy.
 
 ## Out of scope
 

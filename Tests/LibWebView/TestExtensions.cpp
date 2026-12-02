@@ -80,6 +80,27 @@ TEST_CASE(manifest_v3_resources_are_accessible_to_the_sites_they_match)
     EXPECT(!WebView::is_web_accessible(extension, resource("secret.html"sv), origin_of("https://www.example.com/"sv)));
 }
 
+// A local file's page is matched as file:///, so patterns that cover local files let it use the resources, as in
+// Chromium; a sandboxed local file, like any other opaque origin, still may not.
+TEST_CASE(manifest_v3_resources_are_accessible_to_local_files_their_patterns_cover)
+{
+    auto extension = extension_with_manifest(R"({ "manifest_version": 3, "web_accessible_resources": [
+        { "resources": ["everywhere.html"], "matches": ["<all_urls>"] },
+        { "resources": ["files.html"], "matches": ["file:///*"] },
+        { "resources": ["web.html"], "matches": ["*://*/*"] }
+    ] })"sv);
+
+    auto local_file = origin_of("file:///Users/someone/page.html"sv);
+    VERIFY(local_file->is_opaque_file_origin());
+
+    EXPECT(WebView::is_web_accessible(extension, resource("everywhere.html"sv), local_file));
+    EXPECT(WebView::is_web_accessible(extension, resource("files.html"sv), local_file));
+    EXPECT(!WebView::is_web_accessible(extension, resource("web.html"sv), local_file));
+    EXPECT(!WebView::is_web_accessible(extension, resource("files.html"sv), origin_of("https://example.com/"sv)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("everywhere.html"sv), URL::Origin::create_opaque(URL::Origin::OpaqueData::Type::SandboxedFile)));
+    EXPECT(!WebView::is_web_accessible(extension, resource("everywhere.html"sv), URL::Origin::create_opaque()));
+}
+
 TEST_CASE(manifest_v3_resources_are_accessible_to_the_extensions_they_name)
 {
     auto extension = extension_with_manifest(R"({ "manifest_version": 3, "web_accessible_resources": [

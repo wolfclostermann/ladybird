@@ -430,7 +430,13 @@ Each of these is one piece of code that every caller goes through, so that a new
 
 ### 4.5 Checks that need a person at the Qt UI
 
-Automated runs are headless; these have not been done with real input yet:
+Done on 2026-12-02 at `fc2de575242`, with real input in the Qt UI: all 15 checks of
+`~/.agent-handover/ladybird-security-review/manual/MANUAL_TESTS.md` pass. Only the update-approval prompt was left to
+`test-webdriver-extension-updates.py`. The one failure, Vimium's Vomnibar and find bar in local files (`file:` pages
+have an opaque origin, which the web_accessible_resources check refused), was fixed in `4242d6da3ce` and passed on
+retest. Follow-ups the tester asked for are in `TODO.md`.
+
+The checks were:
 
 - the install and update prompts (M71, M72) and the permission prompt (M65), with a long and a right-to-left name;
 - a click on an extension's toolbar button (popup, `activeTab`);
