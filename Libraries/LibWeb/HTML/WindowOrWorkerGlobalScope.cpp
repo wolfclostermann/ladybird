@@ -53,6 +53,7 @@
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HTML/Timer.h>
 #include <LibWeb/HTML/VisibilityStateEntry.h>
+#include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WindowOrWorkerGlobalScope.h>
 #include <LibWeb/HTML/WindowProxy.h>
@@ -942,11 +943,17 @@ WebIDL::ExceptionOr<i32> WindowOrWorkerGlobalScopeMixin::run_timer_initializatio
         handler.visit(
             // 5. If handler is a Function, then invoke handler given arguments and "report", and with callback this value set to thisArg.
             [&](GC::Root<WebIDL::CallbackType> const& callback) {
+                // NB: The this value is the global as the callback's own world sees it, which for a content script's
+                //     callback is its isolated world's, not the page's.
                 auto this_value = [&]() -> JS::Value {
-                    if (auto* window = as_if<Window>(self.this_impl()))
+                    auto& realm = *callback->callback_realm;
+                    auto& wrapper_world = Bindings::host_defined_wrapper_world(realm);
+                    if (auto* window = as_if<Window>(self.this_impl())) {
+                        if (auto browsing_context = window->browsing_context())
+                            return &browsing_context->window_proxy_for(wrapper_world, realm)->object();
                         return &window->window()->object();
-                    auto& realm = relevant_realm(self);
-                    return Bindings::wrap(Bindings::host_defined_wrapper_world(realm), realm, GC::Ref { self.this_impl() });
+                    }
+                    return Bindings::wrap(wrapper_world, realm, GC::Ref { self.this_impl() });
                 }();
                 (void)WebIDL::invoke_callback(*callback, this_value, WebIDL::ExceptionBehavior::Report, arguments);
             },

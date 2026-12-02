@@ -1,0 +1,7 @@
+CustomEvent.detail is not the isolated world's: true
+CustomEvent.detail is a copy with the page's wrappers: true
+MessageEvent.data is not the isolated world's: true
+MessageEvent.data is a copy with the page's wrappers: true
+the page's CustomEvent.detail is a copy in the isolated world: true
+the page's own CustomEvent.detail is unchanged: true
+the isolated world's own CustomEvent.detail is unchanged: true

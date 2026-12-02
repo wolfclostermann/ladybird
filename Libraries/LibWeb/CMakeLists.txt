@@ -11,9 +11,11 @@ set(SOURCES
     ARIA/Roles.cpp
     ARIA/StateAndProperties.cpp
     Bindings/AudioConstructor.cpp
+    Bindings/CrossWorld.cpp
     Bindings/HostDefined.cpp
     Bindings/ImageConstructor.cpp
     Bindings/InterfaceObject.cpp
+    Bindings/IsolatedWorld.cpp
     Bindings/Intrinsics.cpp
     Bindings/MainThreadVM.cpp
     Bindings/NewGlobalObject.cpp
@@ -992,6 +994,9 @@ ladybird_lib(LibWeb web EXPLICIT_SYMBOL_EXPORT)
 # LibJS's headers.
 target_sources(LibWeb PRIVATE $<TARGET_OBJECTS:LibJSObjects>)
 target_compile_definitions(LibWeb PRIVATE LibJS_EXPORTS)
+if (LIBWEB_STRICT_CROSS_WORLD)
+    target_compile_definitions(LibWeb PRIVATE LIBWEB_STRICT_CROSS_WORLD)
+endif()
 target_link_libraries(LibWeb PUBLIC LibCompositing LibWebCommon LibJSHeaders)
 
 target_link_libraries(LibWeb PRIVATE LibCore LibCrypto LibHTTP LibGfx LibIPC LibRegex LibSyntax LibTextCodec LibUnicode LibAudio LibMedia LibMediaClient LibXML LibURL LibTLS LibRequests LibGC LibImageDecoderClient LibThreading LibWebRTCClient)

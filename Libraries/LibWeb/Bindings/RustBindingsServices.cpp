@@ -9,6 +9,7 @@
 #include <LibJS/Runtime/Promise.h>
 #include <LibJS/Runtime/Realm.h>
 #include <LibURL/RustIntegration.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/DOMException.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/RustInterface.h>
@@ -99,7 +100,7 @@ void web_bindings_spin_until_promise_is_settled(JSObject* promise);
 void* web_bindings_create_callback_function(JSObject* callable, bool returns_promise);
 JSCompletion web_bindings_invoke_callback_function(void* callback, bool has_this_value, JSValue this_value, ReadonlySpan<JSValue> arguments);
 void web_bindings_invoke_callback_function_and_report(void* callback, ReadonlySpan<JSValue> arguments);
-JSObject* web_bindings_callback_function_callback(void* callback);
+void* web_bindings_callback_realm(void* callback);
 void* web_bindings_invoke_promise_callback_function(void* callback, bool has_this_value, JSValue this_value, ReadonlySpan<JSValue> arguments);
 void web_bindings_push_element_queue();
 void web_bindings_pop_element_queue_and_invoke_reactions();
@@ -153,6 +154,8 @@ bool web_bindings_object_is_window_proxy(JSObject* object);
 JSObject* web_bindings_window_proxy_object_in_realm(JSObject* object, void* realm);
 JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, FlatPtr message);
 JSCompletion web_bindings_perform_a_security_check(void* realm, JSValue platform_object, ReadonlyBytes identifier, u8 type);
+JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver);
+JSValue web_bindings_value_for_world(void* realm, JSValue value);
 bool web_bindings_extract_an_origin(JSObject* object, void* ctx, void (*on_origin)(void*, URL::FFI::FfiOrigin const*));
 
 void* web_css_wrap_object(void* realm, void* cell);
@@ -484,6 +487,19 @@ JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, Fla
     return JS::HostABI::object_to_abi(wrap(host_defined_wrapper_world(js_realm), js_realm, exception).ptr());
 }
 
+JSValue web_bindings_value_for_world(void* realm, JSValue value)
+{
+    return JS::HostABI::value_to_abi(value_for_world(*static_cast<JS::Realm*>(realm), JS::HostABI::value_from_abi(value)));
+}
+
+JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver)
+{
+    auto result = check_receiver_world(JS::HostABI::vm_from_abi(vm), *JS::HostABI::object_from_abi(receiver));
+    if (result.is_error())
+        return JS::HostABI::throw_completion_to_abi(result.error().value());
+    return JS::HostABI::normal_completion_to_abi(JS::HostABI::value_to_abi(JS::js_undefined()));
+}
+
 JSCompletion web_bindings_perform_a_security_check(void* realm, JSValue platform_object, ReadonlyBytes identifier, u8 type)
 {
     auto& vm = static_cast<JS::Realm*>(realm)->vm();
@@ -605,7 +621,7 @@ u64 web_bindings_currently_running_task(void* realm)
 void* web_bindings_create_callback_function(JSObject* callable, bool returns_promise)
 {
     auto& object = *JS::HostABI::object_from_abi(callable);
-    return GC::Heap::the().allocate<WebIDL::CallbackType>(object, HTML::incumbent_settings_object(), returns_promise ? WebIDL::OperationReturnsPromise::Yes : WebIDL::OperationReturnsPromise::No).ptr();
+    return WebIDL::create_callback_from_script(object.vm(), object, returns_promise ? WebIDL::OperationReturnsPromise::Yes : WebIDL::OperationReturnsPromise::No).ptr();
 }
 
 static GC::RootVector<JS::Value> callback_arguments(ReadonlySpan<JSValue> arguments)
@@ -633,9 +649,9 @@ void web_bindings_invoke_callback_function_and_report(void* callback, ReadonlySp
     (void)WebIDL::invoke_callback(*static_cast<WebIDL::CallbackType*>(callback), {}, WebIDL::ExceptionBehavior::Report, callback_arguments(arguments));
 }
 
-JSObject* web_bindings_callback_function_callback(void* callback)
+void* web_bindings_callback_realm(void* callback)
 {
-    return JS::HostABI::object_to_abi(static_cast<WebIDL::CallbackType*>(callback)->callback.ptr());
+    return static_cast<WebIDL::CallbackType*>(callback)->callback_realm.ptr();
 }
 
 void* web_bindings_invoke_promise_callback_function(void* callback, bool has_this_value, JSValue this_value, ReadonlySpan<JSValue> arguments)

@@ -44,8 +44,9 @@ void web_locks_queue_callback_task(WebIDL::CallbackType* callback, GC::Cell* cel
 {
     auto& callback_context = callback->callback_context;
     HTML::queue_global_task(HTML::Task::Source::WebLocks, callback_context->global_object(), GC::create_function(callback_context->realm().heap(), GC::captures(GC::Ref { *callback }, GC::Ref { *cell }, steps), [](auto& callback, auto& cell, auto& steps) {
-        HTML::TemporaryExecutionContext execution_context { callback->callback_context, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
-        steps(JS::HostABI::vm_to_abi(callback->callback_context->realm().vm()), cell.ptr());
+        // NB: The steps make the callback's arguments in the current realm, which is the callback's own.
+        HTML::TemporaryExecutionContext execution_context { *callback->callback_realm, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+        steps(JS::HostABI::vm_to_abi(callback->callback_realm->vm()), cell.ptr());
     }));
 }
 

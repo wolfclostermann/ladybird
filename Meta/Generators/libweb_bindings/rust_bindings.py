@@ -1263,7 +1263,7 @@ def write_rust_attributes(
             write_rust_event_handler_attribute(out, attribute)
             continue
         conversion = (
-            "Ok(result)"
+            "Ok(crate::bindings::cross_world::value_for_world(&cx, result))"
             if attribute.returns_js_value
             else rust_to_js_value(attribute.attribute.type, "result", "&cx", context, f"{interface.name}.{name}")
         )
@@ -1673,7 +1673,7 @@ def write_rust_namespace(out: TextIO, context: GenerationContext, interface: Int
     for attribute in members.attributes:
         what = f"{interface.name}.{attribute.attribute.name}"
         conversion = (
-            "Ok(result)"
+            "Ok(crate::bindings::cross_world::value_for_world(&cx, result))"
             if attribute.returns_js_value
             else rust_to_js_value(attribute.attribute.type, "result", "&cx", context, what)
         )
@@ -2145,7 +2145,7 @@ def write_rust_static_attribute_getter(
     https://webidl.spec.whatwg.org/#dfn-attribute-getter"""
     what = f"{interface.name}.{attribute.attribute.name}"
     conversion = (
-        "Ok(result)"
+        "Ok(crate::bindings::cross_world::value_for_world(&cx, result))"
         if attribute.returns_js_value
         else rust_to_js_value(attribute.attribute.type, "result", "&cx", context, what)
     )
@@ -2688,6 +2688,7 @@ def write_rust_bindings(
             write_rust_interface(out, context, module, interface, values[interface.name])
     write_rust_serializable_dispatch(out, intrinsics, values)
     write_rust_wrap_for_cpp(out, context, usage)
+    write_rust_rewrap_for_cpp(out, context)
 
 
 def write_rust_members_of_cpp_interface(out: TextIO, context: GenerationContext, interface: Interface) -> None:
@@ -2848,6 +2849,58 @@ def write_rust_wrap_for_cpp(out: TextIO, context: GenerationContext, usage: Defi
     let cx = CallContext::new(vm, realm);
     let wrapper = match interface_name {{
 {arms}        _ => unreachable!("LibWeb's C++ bindings name no other interface that is implemented in Rust"),
+    }};
+    wrapper.as_ptr().cast()
+}}
+"""
+    )
+
+
+def write_rust_rewrap_for_cpp(out: TextIO, context: GenerationContext) -> None:
+    """The entry point through which LibWeb's cross-world gate (Libraries/LibWeb/Bindings/CrossWorld.cpp) finds the
+    wrapper, in another wrapper world, of the object that a wrapper of an interface implemented in Rust wraps."""
+    interfaces = sorted(
+        (
+            module.interface
+            for module in context.modules
+            if module.interface is not None
+            and is_implemented_in_rust(module.interface)
+            and not module.interface.is_namespace
+            and rust_implemented_members(module.interface) is None
+        ),
+        key=lambda interface: interface.name,
+    )
+    checks = "".join(
+        f"""    if is_exact_wrapper::<{rust_interface_path(interface)}>(object) {{
+        break 'wrapper wrap(&cx, implementation_of::<{rust_interface_path(interface)}>(object));
+    }}
+"""
+        for interface in interfaces
+    )
+    out.write(
+        f"""
+/// The wrapper in the wrapper world of the realm of the object that the object wraps, if it is a wrapper of an
+/// interface implemented in Rust, and null otherwise.
+///
+/// # Safety
+///
+/// The pointers must be the VM, a live realm and a live object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_rust_bindings_rewrap(
+    vm: *mut core::ffi::c_void,
+    realm: *mut core::ffi::c_void,
+    object: *mut core::ffi::c_void,
+) -> *mut core::ffi::c_void {{
+    use crate::bindings::CallContext;
+    #[allow(unused_imports)]
+    use crate::bindings::interface::{{entry_point_arguments, implementation_of, is_exact_wrapper, wrap}};
+
+    // SAFETY: The caller passes the VM, a live realm and a live object.
+    let (vm, realm, object) = unsafe {{ entry_point_arguments(vm, realm, object) }};
+    #[allow(unused_variables)]
+    let cx = CallContext::new(vm, realm);
+    let wrapper = 'wrapper: {{
+{checks}        return core::ptr::null_mut();
     }};
     wrapper.as_ptr().cast()
 }}

@@ -104,10 +104,18 @@ def integer_to_javascript_value(cpp_type_name: str, value: str, includes: Genera
 
 
 # 3.2.1. any, https://webidl.spec.whatwg.org/#js-any
-def any_to_javascript_value(value: str) -> str:
+def any_to_javascript_value(value: str, includes: GeneratedIncludes, realm: str) -> str:
     # An IDL any value is converted to a JavaScript value according to the rules for converting the specific type of the
-    # NB: We're getting passed a JS::Value - which is already our JS representation, so we can just return it as-is.
-    return value
+    # NB: We're getting passed a JS::Value - which is already our JS representation, so we can just return it as-is,
+    #     unless it belongs to another wrapper world.
+    return cross_world_value(value, includes, realm)
+
+
+def cross_world_value(value: str, includes: GeneratedIncludes, realm: str) -> str:
+    """A JS value that the bindings hand to script of the realm, passed through the cross-world gate: a value that
+    implementations hold can be one that script of another wrapper world made."""
+    includes.add("LibWeb/Bindings/CrossWorld.h")
+    return f"Bindings::value_for_world({realm}, {value})"
 
 
 # 3.2.2. undefined, https://webidl.spec.whatwg.org/#js-undefined
@@ -233,10 +241,10 @@ def usvstring_to_javascript_value(value: str, includes: GeneratedIncludes) -> st
 
 
 # 3.2.13. object, https://webidl.spec.whatwg.org/#js-object
-def object_to_javascript_value(value: str) -> str:
+def object_to_javascript_value(value: str, includes: GeneratedIncludes, realm: str) -> str:
     # The result of converting an IDL object value to a JavaScript value is the Object value that represents a reference to
     # the same object that the IDL object represents.
-    return f"JS::Value({value})"
+    return cross_world_value(f"JS::Value({value})", includes, realm)
 
 
 # 3.2.15. Interface types, https://webidl.spec.whatwg.org/#js-interface
@@ -309,11 +317,11 @@ def interface_to_javascript_value(
 
 
 # 3.2.16. Callback interface types, https://webidl.spec.whatwg.org/#js-callback-interface
-def callback_interface_to_javascript_value(value: str, includes: GeneratedIncludes, interface) -> str:
+def callback_interface_to_javascript_value(value: str, includes: GeneratedIncludes, interface, realm: str) -> str:
     # The result of converting an IDL callback interface type value to a JavaScript value is the Object value that represents
     # a reference to the same object that the IDL callback interface type value represents.
     includes.add(implementation_header_for_interface(interface))
-    return f"{value}->callback().callback"
+    return cross_world_value(f"JS::Value({value}->callback().callback)", includes, realm)
 
 
 def dictionary_member_to_javascript_conversion(
@@ -407,11 +415,11 @@ def enumeration_to_javascript_value(
 
 
 # 3.2.19. Callback function types, https://webidl.spec.whatwg.org/#js-callback-function
-def callback_function_to_javascript_value(value: str, includes: GeneratedIncludes) -> str:
+def callback_function_to_javascript_value(value: str, includes: GeneratedIncludes, realm: str) -> str:
     includes.add("LibWeb/WebIDL/CallbackType.h")
     # The result of converting an IDL callback function type value to a JavaScript value is a reference to the same object
     # that the IDL callback function type value represents.
-    return f"{value}->callback"
+    return cross_world_value(f"JS::Value({value}->callback)", includes, realm)
 
 
 # 3.2.20. Nullable types — T?, https://webidl.spec.whatwg.org/#js-nullable-type
@@ -541,13 +549,13 @@ def record_to_javascript_value(
 
 
 # 3.2.24. Promise types — Promise<T>, https://webidl.spec.whatwg.org/#js-promise
-def promise_to_javascript_value(value: str, includes: GeneratedIncludes) -> str:
+def promise_to_javascript_value(value: str, includes: GeneratedIncludes, realm: str) -> str:
     includes.add("AK/TypeCasts.h")
     includes.add("LibJS/Runtime/Promise.h")
     includes.add("LibWeb/WebIDL/Promise.h")
     # The result of converting an IDL promise type value to a JavaScript value is the value of the [[Promise]] field of the
     # record that IDL promise type represents.
-    return f"GC::Ref {{ as<JS::Promise>(*{value}->promise()) }}"
+    return cross_world_value(f"JS::Value({value}->promise())", includes, realm)
 
 
 # 3.2.25. Union types, https://webidl.spec.whatwg.org/#js-union
@@ -599,11 +607,11 @@ def union_to_javascript_value(
 
 
 # 3.2.26. Buffer source types, https://webidl.spec.whatwg.org/#js-buffer-source-types
-def buffer_source_to_javascript_value(idl_type: IDLType, value: str, includes: GeneratedIncludes) -> str:
+def buffer_source_to_javascript_value(idl_type: IDLType, value: str, includes: GeneratedIncludes, realm: str) -> str:
     add_buffer_source_type_include(idl_type, includes)
     # The result of converting an IDL value of any buffer source type to a JavaScript value is the Object value that
     # represents a reference to the same object that the IDL value represents.
-    return f"JS::Value({value})"
+    return cross_world_value(f"JS::Value({value})", includes, realm)
 
 
 # 3.2.27. Frozen arrays — FrozenArray<T>, https://webidl.spec.whatwg.org/#js-frozen-array
@@ -640,11 +648,11 @@ def to_javascript_value(
     if type_name == "undefined":
         return undefined_to_javascript_value()
     if type_name == "any":
-        return any_to_javascript_value(value)
+        return any_to_javascript_value(value, includes, realm)
     if type_name == "object":
-        return object_to_javascript_value(value)
+        return object_to_javascript_value(value, includes, realm)
     if is_buffer_source_type(idl_type):
-        return buffer_source_to_javascript_value(idl_type, value, includes)
+        return buffer_source_to_javascript_value(idl_type, value, includes, realm)
     if type_name == "boolean":
         return boolean_to_javascript_value(value)
     if type_name == "byte":
@@ -686,7 +694,7 @@ def to_javascript_value(
         return dictionary_to_javascript_value(idl_type, value, includes, context, realm)
 
     if type_name == "Promise":
-        return promise_to_javascript_value(value, includes)
+        return promise_to_javascript_value(value, includes, realm)
 
     interface_like_type = interface_like_type_for_idl_type(idl_type, context)
     if interface_like_type is not None:
@@ -694,10 +702,10 @@ def to_javascript_value(
 
     interface = context.interface(idl_type)
     if interface is not None and interface.is_callback_interface:
-        return callback_interface_to_javascript_value(value, includes, interface)
+        return callback_interface_to_javascript_value(value, includes, interface, realm)
 
     if context.callback_function(idl_type) is not None:
-        return callback_function_to_javascript_value(value, includes)
+        return callback_function_to_javascript_value(value, includes, realm)
 
     if isinstance(idl_type, IDLParameterizedType) and type_name == "sequence":
         return sequence_to_javascript_value(idl_type, value, includes, context, realm, wrapper_world)

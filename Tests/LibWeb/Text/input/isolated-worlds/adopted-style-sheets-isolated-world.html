@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<p id="target">text</p>
+<div id="host"></div>
+<script>
+    test(() => {
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        const colorOf = element => getComputedStyle(element).color;
+        const pivot = value => {
+            try {
+                return value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+
+        // A sheet that the isolated world adopts applies, and the page sees it through its own wrapper.
+        evaluate(`
+            globalThis.isoSheet = new CSSStyleSheet();
+            isoSheet.replaceSync("#target { color: rgb(1, 2, 3); }");
+            document.adoptedStyleSheets = [isoSheet];
+        `);
+        println(`page sees one adopted sheet: ${document.adoptedStyleSheets.length === 1}`);
+        println(`page sees a CSSStyleSheet of its own world: ${document.adoptedStyleSheets[0] instanceof CSSStyleSheet}`);
+        println(`page reaches the isolated world through the sheet: ${pivot(document.adoptedStyleSheets[0])}`);
+        println(`page reaches the isolated world through the array: ${pivot(document.adoptedStyleSheets)}`);
+        println(`isolated world's sheet applies: ${colorOf(target)}`);
+
+        // The isolated world sees an array of its own, which a change by the page updates.
+        println(`isolated array is of its world: ${evaluate("document.adoptedStyleSheets.constructor === Array")}`);
+        println(`isolated array keeps its identity: ${evaluate("globalThis.held = document.adoptedStyleSheets; held === document.adoptedStyleSheets")}`);
+        println(`isolated sheet is the one it adopted: ${evaluate("document.adoptedStyleSheets[0] === isoSheet")}`);
+        const pageSheet = new CSSStyleSheet();
+        pageSheet.replaceSync("#target { background-color: rgb(4, 5, 6); }");
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
+        println(`isolated held array shows the page's change: ${evaluate("held.length + ' ' + (held[1] instanceof CSSStyleSheet) + ' ' + held[1].cssRules[0].cssText")}`);
+
+        // A change through the isolated world's array changes the document's.
+        evaluate(`
+            const more = new CSSStyleSheet();
+            more.replaceSync("#target { border-top: 1px solid rgb(7, 8, 9); }");
+            document.adoptedStyleSheets.push(more);
+            document.adoptedStyleSheets.f = () => 1;
+        `);
+        println(`page sees the isolated push: ${document.adoptedStyleSheets.length}`);
+        println(`isolated push applies: ${getComputedStyle(target).borderTopColor}`);
+        println(`isolated expando reaches the page: ${typeof document.adoptedStyleSheets.f}`);
+        println(`page's own array keeps its identity: ${document.adoptedStyleSheets === document.adoptedStyleSheets}`);
+        evaluate("document.adoptedStyleSheets.length = 1");
+        println(`isolated truncation reaches the page: ${document.adoptedStyleSheets.length} ${colorOf(target)} ${getComputedStyle(target).backgroundColor}`);
+
+        // The same holds for a shadow root.
+        const shadow = host.attachShadow({ mode: "open" });
+        shadow.innerHTML = "<span>shadow</span>";
+        evaluate(`
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync("span { color: rgb(10, 11, 12); }");
+            document.getElementById("host").shadowRoot.adoptedStyleSheets = [sheet];
+        `);
+        println(`shadow sheet applies: ${colorOf(shadow.firstChild)}`);
+        println(`page reaches the isolated world through the shadow sheet: ${pivot(shadow.adoptedStyleSheets[0])}`);
+        println(`isolated shadow array is of its world: ${evaluate("document.getElementById('host').shadowRoot.adoptedStyleSheets.constructor === Array")}`);
+    });
+</script>

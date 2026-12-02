@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Leak",
+  "version": "1.0",
+  "permissions": ["storage"],
+  "background": { "service_worker": "bg.js" },
+  "content_scripts": [{ "matches": ["http://127.0.0.1/leak*"], "js": ["cs.js"], "run_at": "document_idle" }]
+}

@@ -23,6 +23,7 @@ use libjs_rust::api::{
 };
 
 use crate::ak_format::ak_formatted;
+use crate::bindings::cross_world::value_for_world;
 use crate::bindings::interface::{Interface, Ref, create_dictionary_object, wrap};
 use crate::bindings::promise::WebIdlPromise;
 use crate::bindings::services::{
@@ -1210,23 +1211,24 @@ impl ToJs for bool {
 
 /// https://webidl.spec.whatwg.org/#js-any
 impl ToJs for Value {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(self)
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        // NB: An implementation can hold a value of another wrapper world, which script must not get.
+        Ok(value_for_world(cx, self))
     }
 }
 
 /// An object converted to a JS value: https://webidl.spec.whatwg.org/#js-object, and what an implementation returns
 /// for a promise type, https://webidl.spec.whatwg.org/#js-promise, which is the promise object.
 impl ToJs for Gc<Object> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(Value::from_object(self))
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        Ok(value_for_world(cx, Value::from_object(self)))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-promise
 impl ToJs for WebIdlPromise {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(Value::from_object(self.promise()))
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        Ok(value_for_world(cx, Value::from_object(self.promise())))
     }
 }
 
@@ -1290,8 +1292,8 @@ impl ToJs for f64 {
 
 /// A callback function converted to a JS value, https://webidl.spec.whatwg.org/#js-callback-function
 impl ToJs for Gc<FunctionObject> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(Value::from_object(self))
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        Ok(value_for_world(cx, Value::from_object(self)))
     }
 }
 
@@ -1323,23 +1325,26 @@ impl ToJs for ByteString {
 }
 
 impl ToJs for Gc<TypedArrayBase> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(Value::from_object(self))
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        Ok(value_for_world(cx, Value::from_object(self)))
     }
 }
 
 impl ToJs for ArrayBufferView {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(match self {
-            Self::DataView(view) => Value::from_object(view),
-            Self::TypedArray(array) => Value::from_object(array),
-        })
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        Ok(value_for_world(
+            cx,
+            match self {
+                Self::DataView(view) => Value::from_object(view),
+                Self::TypedArray(array) => Value::from_object(array),
+            },
+        ))
     }
 }
 
 impl ToJs for Gc<ArrayBuffer> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(Value::from_object(self))
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        Ok(value_for_world(cx, Value::from_object(self)))
     }
 }
 
@@ -1454,8 +1459,8 @@ pub(crate) fn window_proxy_to_js(cx: &CallContext, window_proxy: CppInterface) -
 
 /// https://webidl.spec.whatwg.org/#js-interface
 impl ToJs for CppInterface {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(Value::from_object(self.0))
+    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+        Ok(value_for_world(cx, Value::from_object(self.0)))
     }
 }
 

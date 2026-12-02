@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<div id="target" style="width: 10px; height: 10px"></div>
+<canvas id="canvas" width="2" height="2"></canvas>
+<script>
+    asyncTest(async done => {
+        // The page poisons the prototypes that an isolated world's callback might use on the arguments it gets, to
+        // catch any function of that world that reaches them.
+        const caught = [];
+        for (const prototype of [Array.prototype, NodeList.prototype]) {
+            const forEach = prototype.forEach;
+            prototype.forEach = function (callback) {
+                caught.push(callback);
+                return forEach.call(this, callback);
+            };
+        }
+
+        internals.evaluateInIsolatedWorld(1, `
+            globalThis.results = [];
+            const report = (name, value) => results.push(name + ": " + value);
+            const target = document.getElementById("target");
+
+            new MutationObserver((records, observer) => {
+                report("MutationObserver records are an Array of this world", records.constructor === Array);
+                report("MutationObserver record is a MutationRecord of this world", records[0] instanceof MutationRecord);
+                report("MutationObserver addedNodes is a NodeList of this world", records[0].addedNodes instanceof NodeList);
+                report("MutationObserver observer is of this world", observer instanceof MutationObserver);
+                records.forEach(() => {});
+                records[0].addedNodes.forEach(() => {});
+            }).observe(target, { childList: true });
+            target.append(document.createElement("span"));
+
+            new IntersectionObserver((entries, observer) => {
+                report("IntersectionObserver entries are an Array of this world", entries.constructor === Array);
+                report("IntersectionObserver entry is of this world", entries[0] instanceof IntersectionObserverEntry);
+                report("IntersectionObserver observer is of this world", observer instanceof IntersectionObserver);
+                entries.forEach(() => {});
+                observer.disconnect();
+            }).observe(target);
+
+            new ResizeObserver((entries, observer) => {
+                report("ResizeObserver entries are an Array of this world", entries.constructor === Array);
+                report("ResizeObserver entry is of this world", entries[0] instanceof ResizeObserverEntry);
+                report("ResizeObserver observer is of this world", observer instanceof ResizeObserver);
+                entries.forEach(() => {});
+                observer.disconnect();
+            }).observe(target);
+
+            const request = navigator.locks.request("isolated", lock => {
+                report("Web Locks lock is a Lock of this world", lock instanceof Lock);
+            });
+            report("Web Locks request promise is of this world", request instanceof Promise);
+            navigator.locks.query().then(snapshot => {
+                report("Web Locks snapshot is of this world", snapshot.constructor === Object && snapshot.held.constructor === Array);
+            });
+
+            setTimeout(function () {
+                report("setTimeout this value is this world's window", this === window);
+            });
+
+            document.getElementById("canvas").toBlob(blob => {
+                report("toBlob blob is a Blob of this world", blob instanceof Blob);
+            });
+        `);
+
+        await new Promise(resolve => setTimeout(resolve, 200));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        for (const line of internals.evaluateInIsolatedWorld(1, "results.sort().join('\\n')").split("\n"))
+            println(line);
+        println(`page caught a function from the isolated world: ${caught.length !== 0}`);
+        done();
+    });
+</script>

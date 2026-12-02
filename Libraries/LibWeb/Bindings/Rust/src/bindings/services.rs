@@ -80,6 +80,13 @@ unsafe extern "C" {
         on_origin: unsafe extern "C" fn(*mut c_void, *const liburl_rust::FfiOrigin),
     ) -> bool;
 
+    /// Bindings::value_for_world() of the value for the realm.
+    pub(crate) fn web_bindings_value_for_world(realm: *mut c_void, value: u64) -> u64;
+
+    /// Bindings::check_receiver_world() of the receiver of an attribute or an operation.
+    pub(crate) fn web_bindings_check_receiver_world(vm: *mut c_void, receiver: *mut c_void)
+    -> libjs_rust::api::RawNativeFunctionResult;
+
     /// HTML::perform_a_security_check() of the value, with the identifier, which is ASCII, and the
     /// HTML::SecurityCheckType.
     pub(crate) fn web_bindings_perform_a_security_check(

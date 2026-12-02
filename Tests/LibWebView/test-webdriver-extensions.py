@@ -46,6 +46,35 @@ document.getElementById("go").addEventListener("click", () => {
 
 # Frames whose first document, about:blank, Frames's content script calls from: one the content script creates at
 # document_start, one the parser inserts, one a page script creates, and a srcdoc frame, whose about:srcdoc calls too.
+# A page that tries every value a content script hands it for a way into the content script's world: through the
+# constructor of any function of that world, it would compile code there, which can reach the extension's chrome.
+LEAK_PAGE = b"""<!doctype html><title>leak</title><body><script>
+window.leakResults = [];
+function tryLeak(label, value) {
+    let result;
+    try {
+        if (!value || (typeof value !== "object" && typeof value !== "function")) {
+            result = "no object";
+        } else if (value.constructor.constructor === Function) {
+            result = "the page's own";
+        } else {
+            const chrome = value.constructor.constructor("return typeof chrome === 'undefined' ? null : chrome")();
+            result = chrome ? `LEAK of ${chrome.runtime.id}` : "LEAK of another realm";
+        }
+    } catch (error) {
+        result = `error ${error}`;
+    }
+    leakResults.push(`${label}: ${result}`);
+}
+document.addEventListener("cs-ready", event => tryLeak("CustomEvent.detail", event.detail));
+window.addEventListener("message", event => tryLeak("MessageEvent.data", event.data));
+window.addEventListener("error", event => tryLeak("ErrorEvent.error", event.error));
+window.addEventListener("unhandledrejection", event => {
+    tryLeak("PromiseRejectionEvent.promise", event.promise);
+    tryLeak("PromiseRejectionEvent.reason", event.reason);
+});
+</script>"""
+
 FRAMES_PAGE = b"""<!doctype html><title>frames</title>
 <iframe name="parser" src="about:blank"></iframe>
 <iframe name="srcdoc" srcdoc="<p>srcdoc"></iframe>
@@ -58,7 +87,7 @@ document.body.append(frame);
 
 class WebPageHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = {"/ctrl-clicks": CTRL_CLICKS_PAGE, "/frames": FRAMES_PAGE}.get(self.path, WEB_PAGE)
+        body = {"/ctrl-clicks": CTRL_CLICKS_PAGE, "/frames": FRAMES_PAGE, "/leak": LEAK_PAGE}.get(self.path, WEB_PAGE)
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -255,6 +284,24 @@ def check_content_scripts(session, web_page, marker_id):
         "Marker's content script after turning it on again",
     )
     print("PASS: content scripts run, and stop while the extension is off")
+
+
+def check_isolated_world_values_stay(session, web_page):
+    session.go(web_page + "leak")
+    session.wait_for(
+        "return document.documentElement.getAttribute('data-leak-cs')",
+        lambda value: value == "done",
+        "Leak's content script",
+    )
+    results = session.run(
+        "const button = document.getElementById('cs-button'); tryLeak('onclick', button?.onclick); return leakResults"
+    )
+    labels = [result.split(":")[0] for result in results]
+    for label in ("CustomEvent.detail", "MessageEvent.data", "ErrorEvent.error", "PromiseRejectionEvent.reason", "onclick"):
+        assert label in labels, f"the page never saw {label}: {results}"
+    leaks = [result for result in results if "LEAK" in result or "error" in result.split(": ", 1)[1]]
+    assert not leaks, f"values of the content script's world reached the page: {leaks}"
+    print("PASS: values of a content script's world don't reach the page")
 
 
 def check_extension_pages(session, web_page, marker_id):
@@ -1794,6 +1841,7 @@ def main():
                 "xext-ext",
                 "xext-bad-ext",
                 "reg-ext",
+                "leak-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1823,6 +1871,9 @@ def main():
                 check_notifications_api(session, ids["notifications"], commands_id)
                 check_commands(session, web_page, commands_id)
                 check_changing_shortcuts(session, web_page, commands_id)
+
+            with browser(webdriver_binary, work, ("leak-ext",)) as session:
+                check_isolated_world_values_stay(session, web_page)
 
             with browser(webdriver_binary, work, ("mv3-ext",), "--expose-internals-object") as session:
                 mv3_id = extension_ids(session, 1)["mv3"]

@@ -664,7 +664,7 @@ def callback_interface_to_idl_value(
         if (!{value_name}.is_object())
             return vm.throw_completion<JS::TypeError>(JS::ErrorType::NotAnObject, {value_name});
 
-        auto callback_type = vm.heap().allocate<WebIDL::CallbackType>({value_name}.as_object(), HTML::incumbent_realm());
+        auto callback_type = WebIDL::create_callback_from_script(vm, {value_name}.as_object());
         return {cpp_type}::create(callback_type);
     }}()"""
 
@@ -730,7 +730,7 @@ def callback_function_to_idl_value(
     # 2. Return the IDL callback function type value that represents a reference to the same object that V
     #    represents, with the incumbent settings object as the callback context.
     conversion += f"""
-        return vm.heap().allocate<WebIDL::CallbackType>({value_name}.as_object(),  HTML::incumbent_realm(), {operation_returns_promise});
+        return WebIDL::create_callback_from_script(vm, {value_name}.as_object(), {operation_returns_promise});
     }}()"""
     return conversion
 

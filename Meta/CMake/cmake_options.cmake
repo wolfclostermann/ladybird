@@ -8,6 +8,7 @@ option(ENABLE_ALL_THE_DEBUG_MACROS "Enable all debug macros to validate they sti
 
 option(INCLUDE_WASM_SPEC_TESTS "Download and include the WebAssembly spec testsuite" OFF)
 option(BUILD_BROWSER_TESTS_ONLY "Only build the tests that run the browser's own executables" OFF)
+option(LIBWEB_STRICT_CROSS_WORLD "Crash when LibWeb hands script a value that holds values of another wrapper world" OFF)
 
 # The optimizing JIT for JavaScript generates code for x86-64 and AArch64 on Linux and macOS, and for x86-64 on Windows.
 # Elsewhere, LibJS runs JavaScript in its interpreter alone.

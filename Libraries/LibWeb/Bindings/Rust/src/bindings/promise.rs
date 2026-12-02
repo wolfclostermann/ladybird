@@ -17,6 +17,7 @@ use libjs_rust::api::{
     safe_promise_resolve,
 };
 
+use crate::bindings::cross_world::value_for_world;
 use crate::bindings::interface::{with_temporary_execution_context, with_temporary_execution_context_and_callbacks};
 use crate::bindings::{CallContext, Exception, WebIdlResult};
 
@@ -177,12 +178,17 @@ pub(crate) fn resolve_promise(vm: &Vm, promise: WebIdlPromise, value: Value) {
     // 3. Perform ! Call(p.[[Resolve]], undefined, « value »).
     // AD-HOC: We perform SafePromiseResolve instead, which never runs script.
     //         See https://github.com/whatwg/webidl/pull/1645
+    // AD-HOC: The value can be one that an object both worlds reach holds, which script of the promise's world must not
+    //         get if it is of another wrapper world.
+    let value = value_for_world(&CallContext::new(vm, promise_realm(promise)), value);
     safe_promise_resolve(vm, promise, value).must();
 }
 
 /// Rejects the promise with the reason, https://webidl.spec.whatwg.org/#reject
 pub(crate) fn reject_promise(vm: &Vm, promise: WebIdlPromise, reason: Value) {
     // 1. Perform ! Call(p.[[Reject]], undefined, « r »).
+    // AD-HOC: As for resolve_promise(), the reason is passed through the cross-world gate.
+    let reason = value_for_world(&CallContext::new(vm, promise_realm(promise)), reason);
     call(
         vm,
         Value::from_object(promise.reject().upcast::<Object>()),

@@ -57,7 +57,8 @@ GC::Ref<WebIDL::CallbackType> create_lazy_load_intersection_observer_callback(DO
 void invoke_intersection_observer_callback(IntersectionObserver& observer, Vector<GC::Root<IntersectionObserverEntry>>& queue)
 {
     auto& callback = observer.callback();
-    auto& callback_realm = callback.callback_context->realm();
+    // NB: The arguments are made in the callback's own realm, which for a content script's observer is its isolated world.
+    auto& callback_realm = *callback.callback_realm;
 
     auto wrapped_queue = MUST(JS::Array::create(callback_realm, 0));
     auto& wrapper_world = Bindings::host_defined_wrapper_world(callback_realm);

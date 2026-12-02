@@ -1,0 +1,33 @@
+== From the isolated world to the page ==
+primitives: 42 text
+a wrapper becomes the page's own: true
+a Rust-implemented wrapper becomes the page's own: true
+the WindowProxy becomes the page's own: true
+a child WindowProxy becomes the page's own: true
+a function becomes null: true
+a plain object is copied: true
+its nested wrappers become the page's own: true
+its nested functions are dropped: true
+its nested objects and arrays are the page's: true
+a cycle is kept: true
+getters are not run: true
+a Date is cloned: true
+a Map is cloned: true
+an Error is cloned: true
+a typed array is cloned: true
+a proxy becomes null: true
+what can't be cloned becomes null: true
+a promise becomes the page's own: true
+it is the same promise each time: true
+it settles with a value passed through the gate: true
+a rejection is passed through the gate: true
+a pending promise follows its source: true
+nothing reached the isolated world: true
+== From the page to the isolated world ==
+a wrapper becomes the world's own: true
+a function becomes null: true
+a plain object is copied: true
+a promise becomes the world's own: true
+it settles with the world's own WindowProxy: true
+== Within a world ==
+a value that comes back is the page's again, as a copy: true

@@ -30,6 +30,7 @@ from Generators.libweb_bindings.security_checks import window_member_is_cross_or
 from Generators.libweb_bindings.to_idl_value import argument_with_string_to_idl_value
 from Generators.libweb_bindings.to_idl_value import string_argument_to_idl_value
 from Generators.libweb_bindings.to_idl_value import to_idl_value
+from Generators.libweb_bindings.to_js_value import cross_world_value
 from Generators.libweb_bindings.to_js_value import to_javascript_value
 from Utils.webidl_parser import Attribute
 from Utils.webidl_parser import IDLParameterizedType
@@ -598,7 +599,7 @@ def write_attribute_getter(
         return js_value;
     }}()"""
     return_value = (
-        "R"
+        cross_world_value("R", includes, getter_realm_argument)
         if "ReturnsJSValue" in attribute.extended_attributes
         else to_javascript_value(attribute.type, "R", includes, context, getter_realm_argument)
     )

@@ -47,3 +47,23 @@ Current `[NeedsCallerRealm]` opt-out categories:
 For `WindowProxy` receivers, `this_object_realm` is the proxy's own realm:
 main-world proxies follow their `[[Window]]` realm, while non-main-world
 proxies stay in their own realm.
+
+## Cross-world values
+
+A realm belongs to a wrapper world: the main world, or an isolated world such
+as an extension's content scripts. The worlds share the DOM but never JS
+values. A function of another world compiles code in that world's realm
+through its constructor, so one value that crosses is a way into the world.
+
+- Members check their receiver: calling a member of one world on a wrapper of
+  another throws a `TypeError` (`Bindings::check_receiver_world`, in the
+  generated `impl_from`).
+- Values should be created in the realm of the script that sees them: the
+  receiver realm above, or for a callback, `CallbackType::callback_realm`.
+- Every JS-typed value the bindings return (`any`, `object`, callbacks,
+  promises, buffer sources, and these nested in sequences, records,
+  dictionaries and unions, plus `[ReturnsJSValue]`) passes through
+  `Bindings::value_for_world(realm, value)` (`Bindings/CrossWorld.h`). It
+  rewraps wrappers, follows promises, drops functions and copies the rest for
+  the target world. It is a backstop for values stored in shared objects; it
+  costs a flag check for pages without isolated worlds.

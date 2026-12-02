@@ -637,14 +637,23 @@ void HTMLVideoElement::run_the_video_frame_request_callbacks(HighResolutionTime:
 
     auto& realm = relevant_realm(*this);
     auto& global = relevant_global_object(*this);
-    auto metadata = JS::Object::create(realm, realm.intrinsics().object_prototype());
     auto presentation_time = HighResolutionTime::relative_high_resolution_time(presented_frame->presentation_time.to_seconds_f64() * 1000.0, global);
-    MUST(metadata->create_data_property_or_throw("presentationTime"_utf16_fly_string, JS::Value(max(0.0, presentation_time))));
-    MUST(metadata->create_data_property_or_throw("expectedDisplayTime"_utf16_fly_string, JS::Value(now + document().page().client().rendering_frame_interval_in_milliseconds())));
-    MUST(metadata->create_data_property_or_throw("width"_utf16_fly_string, JS::Value(presented_frame->width)));
-    MUST(metadata->create_data_property_or_throw("height"_utf16_fly_string, JS::Value(presented_frame->height)));
-    MUST(metadata->create_data_property_or_throw("mediaTime"_utf16_fly_string, JS::Value(presented_frame->media_time.to_seconds_f64())));
-    MUST(metadata->create_data_property_or_throw("presentedFrames"_utf16_fly_string, JS::Value(static_cast<double>(presented_frames))));
+    auto expected_display_time = now + document().page().client().rendering_frame_interval_in_milliseconds();
+    // AD-HOC: The callbacks of one world share one metadata object, made in that world's realm, so that a content
+    //         script's callback never gets the page's object, nor the page a content script's.
+    HashMap<JS::Realm const*, GC::Root<JS::Object>> metadata_by_realm;
+    auto metadata_for = [&](JS::Realm& callback_realm) -> JS::Value {
+        return metadata_by_realm.ensure(&callback_realm, [&] {
+            auto metadata = JS::Object::create(callback_realm, callback_realm.intrinsics().object_prototype());
+            MUST(metadata->create_data_property_or_throw("presentationTime"_utf16_fly_string, JS::Value(max(0.0, presentation_time))));
+            MUST(metadata->create_data_property_or_throw("expectedDisplayTime"_utf16_fly_string, JS::Value(expected_display_time)));
+            MUST(metadata->create_data_property_or_throw("width"_utf16_fly_string, JS::Value(presented_frame->width)));
+            MUST(metadata->create_data_property_or_throw("height"_utf16_fly_string, JS::Value(presented_frame->height)));
+            MUST(metadata->create_data_property_or_throw("mediaTime"_utf16_fly_string, JS::Value(presented_frame->media_time.to_seconds_f64())));
+            MUST(metadata->create_data_property_or_throw("presentedFrames"_utf16_fly_string, JS::Value(static_cast<double>(presented_frames))));
+            return GC::make_root(metadata);
+        }).ptr();
+    };
 
     // 6. Let callbacks be the list of video frame request callbacks.
     // 7. Set video's list of video frame request callbacks to be empty.
@@ -663,7 +672,7 @@ void HTMLVideoElement::run_the_video_frame_request_callbacks(HighResolutionTime:
             continue;
 
         // 2. Invoke entry with « now, metadata » and "report".
-        auto result = WebIDL::invoke_callback(*callback, {}, { { JS::Value(now), metadata } });
+        auto result = WebIDL::invoke_callback(*callback, {}, { { JS::Value(now), metadata_for(*callback->callback_realm) } });
         if (result.is_error())
             report_exception(result, realm);
     }

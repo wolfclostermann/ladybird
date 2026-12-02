@@ -1,0 +1,8 @@
+ErrorEvent.error is not the isolated world's: true
+ErrorEvent.error is a copy with the page's wrappers: true
+PromiseRejectionEvent.promise is not the isolated world's: true
+PromiseRejectionEvent.reason is not the isolated world's: true
+the page's promise rejects with: 1
+onclick set by the isolated world is not its function: true
+the page's own ErrorEvent.error is unchanged: true
+the page's own onclick is unchanged: true

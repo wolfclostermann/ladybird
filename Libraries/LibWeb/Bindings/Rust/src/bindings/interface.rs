@@ -32,8 +32,8 @@ use crate::bindings::CallContext;
 use crate::bindings::conversions::implements_cpp_interface;
 use crate::bindings::realm_data::wrapper_world_of;
 use crate::bindings::services::{
-    web_bindings_define_unforgeable_attributes, web_bindings_ensure_web_constructor, web_bindings_ensure_web_prototype,
-    web_bindings_perform_a_security_check, web_bindings_realm_is_secure_context, web_bindings_realm_is_window,
+    web_bindings_check_receiver_world, web_bindings_define_unforgeable_attributes, web_bindings_ensure_web_constructor,
+    web_bindings_ensure_web_prototype, web_bindings_perform_a_security_check, web_bindings_realm_is_secure_context, web_bindings_realm_is_window,
     web_bindings_report_an_exception, web_bindings_rust_wrapper_for, web_bindings_set_rust_wrapper,
     web_bindings_with_temporary_execution_context,
 };
@@ -257,6 +257,19 @@ pub(crate) fn perform_a_security_check(
     .map(|_| ())
 }
 
+/// Refuses a receiver of another wrapper world than the current realm's, as Bindings::check_receiver_world() does for
+/// the bindings in C++: a member of one world's prototype must not read another world's values.
+fn check_receiver_world(vm: &Vm, object: Gc<Object>) -> ThrowCompletionOr<()> {
+    let realm = object.shape().realm();
+    if vm.current_realm().is_some_and(|current_realm| current_realm.as_ptr() == realm.as_ptr()) {
+        return Ok(());
+    }
+    // SAFETY: The VM and the object are live while the native function runs.
+    unsafe { web_bindings_check_receiver_world(core::ptr::from_ref(vm).cast_mut().cast(), object.as_ptr().cast()) }
+        .into_completion()
+        .map(|_| ())
+}
+
 /// The object an attribute or an operation of an interface runs on, if it is a wrapper of the interface or of an
 /// interface that inherits from it, with the object's realm. A nullish this value stands for the global object of
 /// the current realm. https://webidl.spec.whatwg.org/#implementation-check-an-object
@@ -275,6 +288,7 @@ pub(crate) fn this_object(
     if this_value.is_object() {
         let object = this_value.as_object();
         if is_host_instance_of(&object, wrapper_class) {
+            check_receiver_world(vm, object)?;
             return Ok((object, object.shape().realm()));
         }
     }
@@ -302,6 +316,7 @@ pub(crate) fn this_cpp_object(
     if this_value.is_object() {
         let object = this_value.as_object();
         if implements_cpp_interface(object, interface_name) {
+            check_receiver_world(vm, object)?;
             return Ok((object, object.shape().realm()));
         }
     }
