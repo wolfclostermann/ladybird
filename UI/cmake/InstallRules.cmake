@@ -71,27 +71,15 @@ list(REMOVE_DUPLICATES all_required_lagom_libraries)
 list(REMOVE_ITEM all_required_lagom_libraries ladybird)
 
 if (APPLE)
-    # Fixup the app bundle and copy:
-    #   - Shared libraries from lib/ to Ladybird.app/Contents/lib
-    # Static libraries are linked into the executables, so nothing loads them from the bundle.
     # CMake strips every executable it installs except the one inside an application bundle, so strip that one here.
     # Remove the symlink we created at build time for the lib directory first
     install(CODE "
     set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Ladybird.app/Contents)
     file(REMOVE \${contents_dir}/lib)
-    set(lib_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR})
-    if (IS_ABSOLUTE ${CMAKE_INSTALL_LIBDIR})
-      set(lib_dir \$ENV{DESTDIR}${CMAKE_INSTALL_LIBDIR})
-    endif()
 
     if (CMAKE_INSTALL_DO_STRIP)
       execute_process(COMMAND \"${CMAKE_STRIP}\" -u -r \${contents_dir}/MacOS/$<TARGET_FILE_NAME:ladybird>
         COMMAND_ERROR_IS_FATAL ANY)
-    endif()
-
-    file(GLOB shared_libraries \${lib_dir}/*.dylib)
-    if (shared_libraries)
-      file(COPY \${shared_libraries} DESTINATION \${contents_dir}/lib)
     endif()
   "
             COMPONENT ladybird_Runtime)
@@ -113,6 +101,24 @@ install(TARGETS ${all_required_lagom_libraries}
   FILE_SET ladybird
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
+
+if (APPLE)
+    # The executables in the bundle look for shared libraries in Ladybird.app/Contents/lib, so copy the Lagom libraries
+    # there once they are installed. Static builds install none, since the executables contain them.
+    install(CODE "
+    set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Ladybird.app/Contents)
+    set(lib_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR})
+    if (IS_ABSOLUTE ${CMAKE_INSTALL_LIBDIR})
+      set(lib_dir \$ENV{DESTDIR}${CMAKE_INSTALL_LIBDIR})
+    endif()
+
+    file(GLOB shared_libraries \${lib_dir}/*.dylib)
+    if (shared_libraries)
+      file(COPY \${shared_libraries} DESTINATION \${contents_dir}/lib)
+    endif()
+  "
+            COMPONENT ladybird_Runtime)
+endif()
 
 if (vcpkg_runtime_dependencies)
     set(vcpkg_library_install_dir ${CMAKE_INSTALL_LIBDIR})
