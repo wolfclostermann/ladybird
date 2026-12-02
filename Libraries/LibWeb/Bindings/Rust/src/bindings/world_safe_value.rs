@@ -57,7 +57,13 @@ impl WorldSafeValue {
         }
         let state = self.state.as_ref().map_or(null_mut(), CppCell::as_ptr);
         // SAFETY: The realm, the value and the state are live, and LibWeb returns a live value.
-        unsafe { Value::from_raw(web_bindings_world_safe_value_get(realm.as_ptr().cast(), self.value.to_raw(), state)) }
+        unsafe {
+            Value::from_raw(web_bindings_world_safe_value_get(
+                realm.as_ptr().cast(),
+                self.value.to_raw(),
+                state,
+            ))
+        }
     }
 
     /// The value itself, for steps of the implementation that never hand it to script.

@@ -12,8 +12,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use libjs_rust::api::{
-    ErrorKind, ErrorType, ForeignCellSlot, Gc, RawNativeFunctionResult, Realm, ThrowCompletionOr, Trace, Value,
-    Vm,
+    ErrorKind, ErrorType, ForeignCellSlot, Gc, RawNativeFunctionResult, Realm, ThrowCompletionOr, Trace, Value, Vm,
 };
 
 use crate::bindings::promise::{WebIdlPromise, promise_from_abi};
