@@ -49,6 +49,7 @@ void WrapperWorld::detach()
     m_preserved_wrappables.clear();
     m_wrappers.clear();
     m_rust_wrappers.clear();
+    m_derived_promises.clear();
 }
 
 void WrapperWorld::register_preserved_wrappable(GCAllocatedWrappable& wrappable)
@@ -104,6 +105,20 @@ void WrapperWorld::clear_wrapper(Wrappable& wrappable, JS::HostObject const& wra
         VERIFY(existing == &wrapper);
         m_wrappers.remove(wrappable);
     }
+}
+
+GC::Ptr<JS::Object> WrapperWorld::derived_promise_for(JS::Object const& source_promise, JS::Realm const& realm) const
+{
+    auto const* derived_promise = m_derived_promises.get(source_promise);
+    // NB: The main world spans the realms of its agent, and each has promises of its own.
+    if (!derived_promise || &derived_promise->shape().realm() != &realm)
+        return nullptr;
+    return const_cast<JS::Object*>(derived_promise);
+}
+
+void WrapperWorld::set_derived_promise(JS::Object& source_promise, JS::Object& derived_promise)
+{
+    m_derived_promises.set(source_promise, derived_promise);
 }
 
 GC::Ptr<JS::HostObject> WrapperWorld::rust_wrapper_for(RustInterfaceCell const& cell, JS::Realm& realm) const

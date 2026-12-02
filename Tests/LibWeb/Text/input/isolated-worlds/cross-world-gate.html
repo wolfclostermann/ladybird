@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<iframe srcdoc="<p>child</p>"></iframe>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        const pass = (source, name) => internals.passValueFromIsolatedWorld(1, source, name);
+        const reachesIsolatedWorld = value => {
+            // Any function of the isolated world compiles code there through its constructor.
+            try {
+                return typeof value === "function" && value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+        evaluate("globalThis.__iso = 'SECRET'");
+
+        println("== From the isolated world to the page ==");
+        pass("42", "number");
+        pass("'text'", "string");
+        println(`primitives: ${number} ${string}`);
+
+        pass("document.body", "body");
+        println(`a wrapper becomes the page's own: ${body === document.body}`);
+        pass("new CustomEvent('x', { detail: 1 })", "event");
+        println(`a Rust-implemented wrapper becomes the page's own: ${event instanceof CustomEvent && Object.getPrototypeOf(event) === CustomEvent.prototype && event.detail === 1}`);
+        pass("window", "isoWindow");
+        println(`the WindowProxy becomes the page's own: ${isoWindow === window}`);
+        pass("frames[0] ?? document.querySelector('iframe').contentWindow", "childWindow");
+        println(`a child WindowProxy becomes the page's own: ${childWindow === document.querySelector("iframe").contentWindow}`);
+
+        pass("() => globalThis.__iso", "fn");
+        println(`a function becomes null: ${fn === null}`);
+
+        pass("({ n: 1, s: 'a', nested: { body: document.body, fn() {}, list: [1, document.documentElement] } })", "plain");
+        println(`a plain object is copied: ${Object.getPrototypeOf(plain) === Object.prototype && plain.n === 1 && plain.s === "a"}`);
+        println(`its nested wrappers become the page's own: ${plain.nested.body === document.body && plain.nested.list[1] === document.documentElement}`);
+        println(`its nested functions are dropped: ${plain.nested.fn === null}`);
+        println(`its nested objects and arrays are the page's: ${Object.getPrototypeOf(plain.nested) === Object.prototype && Array.isArray(plain.nested.list) && Object.getPrototypeOf(plain.nested.list) === Array.prototype}`);
+
+        pass("const cyclic = { name: 'cyclic' }; cyclic.self = cyclic; cyclic", "cyclic");
+        println(`a cycle is kept: ${cyclic.self === cyclic && cyclic.name === "cyclic"}`);
+
+        pass("({ get secret() { return () => globalThis.__iso; }, visible: 1 })", "withGetter");
+        println(`getters are not run: ${!("secret" in withGetter) && withGetter.visible === 1}`);
+
+        pass("new Date(0)", "date");
+        println(`a Date is cloned: ${date instanceof Date && date.getTime() === 0}`);
+        pass("new Map([[1, 'one']])", "map");
+        println(`a Map is cloned: ${map instanceof Map && map.get(1) === "one"}`);
+        pass("new Error('boom')", "error");
+        println(`an Error is cloned: ${error instanceof Error && error.message === "boom"}`);
+        pass("new Uint8Array([1, 2, 3])", "bytes");
+        println(`a typed array is cloned: ${bytes instanceof Uint8Array && bytes.join() === "1,2,3"}`);
+        pass("new Proxy({}, {})", "proxy");
+        println(`a proxy becomes null: ${proxy === null}`);
+        pass("({ map: new Map([[1, () => {}]]) })", "uncloneable");
+        println(`what can't be cloned becomes null: ${uncloneable.map === null}`);
+
+        evaluate("globalThis.__promise = Promise.resolve({ body: document.body, fn() {} }); __promise.then = () => { throw new Error('then() of the isolated world ran'); }; __promise.constructor = function () {};");
+        pass("__promise", "promise");
+        pass("__promise", "samePromise");
+        println(`a promise becomes the page's own: ${promise instanceof Promise && Object.getPrototypeOf(promise) === Promise.prototype && promise.constructor === Promise}`);
+        println(`it is the same promise each time: ${promise === samePromise}`);
+        const settled = await promise;
+        println(`it settles with a value passed through the gate: ${settled.body === document.body && settled.fn === null}`);
+
+        pass("Promise.reject(new TypeError('nope'))", "rejected");
+        try {
+            await rejected;
+            println("a rejection: not rejected");
+        } catch (reason) {
+            println(`a rejection is passed through the gate: ${reason instanceof TypeError && reason.message === "nope"}`);
+        }
+
+        pass("globalThis.__pending = new Promise(resolve => globalThis.__resolve = resolve); __pending", "pending");
+        evaluate("__resolve([document.head])");
+        const pendingValue = await pending;
+        println(`a pending promise follows its source: ${pendingValue[0] === document.head}`);
+
+        println(`nothing reached the isolated world: ${![number, string, body, event, isoWindow, fn, plain, plain.nested.fn, cyclic, settled.fn].some(reachesIsolatedWorld)}`);
+
+        println("== From the page to the isolated world ==");
+        globalThis.__page = "PAGE";
+        const toWorld = (value, name) => internals.passValueToIsolatedWorld(1, value, name);
+        toWorld(document.body, "pageBody");
+        println(`a wrapper becomes the world's own: ${evaluate("pageBody === document.body")}`);
+        toWorld(() => globalThis.__page, "pageFunction");
+        println(`a function becomes null: ${evaluate("pageFunction === null")}`);
+        toWorld({ list: [document.body], fn() {} }, "pageObject");
+        println(`a plain object is copied: ${evaluate("Object.getPrototypeOf(pageObject) === Object.prototype && pageObject.list[0] === document.body && pageObject.fn === null")}`);
+        toWorld(Promise.resolve(window), "pagePromise");
+        println(`a promise becomes the world's own: ${evaluate("pagePromise instanceof Promise")}`);
+        evaluate("pagePromise.then(value => globalThis.__settledWindow = value === window)");
+        await new Promise(resolve => setTimeout(resolve, 0));
+        println(`it settles with the world's own WindowProxy: ${evaluate("__settledWindow")}`);
+
+        println("== Within a world ==");
+        const own = { a: 1 };
+        toWorld(own, "own");
+        pass("own", "ownBack");
+        println(`a value that comes back is the page's again, as a copy: ${ownBack !== own && ownBack.a === 1}`);
+
+        done();
+    });
+</script>

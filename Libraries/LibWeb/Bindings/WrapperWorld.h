@@ -72,6 +72,11 @@ public:
     [[nodiscard]] GC::Ptr<JS::HostObject> rust_wrapper_for(RustInterfaceCell const&, JS::Realm&) const;
     void set_rust_wrapper(RustInterfaceCell&, JS::HostObject&);
 
+    // The promises of this world that follow promises of other worlds, which the cross-world gate hands out in their
+    // place (see CrossWorld.h), so that a promise is the same promise each time it crosses to the same realm.
+    [[nodiscard]] GC::Ptr<JS::Object> derived_promise_for(JS::Object const& source_promise, JS::Realm const&) const;
+    void set_derived_promise(JS::Object& source_promise, JS::Object& derived_promise);
+
 private:
     virtual void finalize() override;
 
@@ -84,6 +89,9 @@ private:
     // are weak; the cache cannot keep either implementation or wrapper alive.
     GC::WeakHashMap<Wrappable, JS::HostObject> m_wrappers;
     GC::WeakHashMap<RustInterfaceCell, JS::HostObject> m_rust_wrappers;
+    // NB: A pending promise keeps the promise that follows it alive through its reactions, so the derived promise
+    //     only goes away once nothing can observe it.
+    GC::WeakHashMap<JS::Object, JS::Object> m_derived_promises;
     GC::WeakHashSet<GCAllocatedWrappable> m_preserved_wrappables;
 };
 

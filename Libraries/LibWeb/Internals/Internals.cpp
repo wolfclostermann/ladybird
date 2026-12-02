@@ -39,6 +39,7 @@
 #include <LibWeb/ARIA/AriaData.h>
 #include <LibWeb/ARIA/StateAndProperties.h>
 #include <LibWeb/Animations/RecordHandles.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/Bindings/Internals.h>
 #include <LibWeb/Bindings/Intrinsics.h>
 #include <LibWeb/Bindings/IsolatedWorld.h>
@@ -467,6 +468,26 @@ WebIDL::ExceptionOr<void> Internals::leak_value_from_isolated_world_for_testing(
     auto& page_global = window().principal_realm().global_object();
     MUST(page_global.create_data_property(Utf16FlyString::from_utf16(property_name.utf16_view()), result.value()));
     return {};
+}
+
+WebIDL::ExceptionOr<void> Internals::pass_value_from_isolated_world(WebIDL::UnsignedLong world_id, Utf16String const& source, Utf16String const& property_name)
+{
+    auto& realm = isolated_world_for_testing(world_id);
+    auto result = run_in_isolated_world(realm, world_id, source);
+    if (result.is_error())
+        return WebIDL::OperationError::create("The script in the isolated world threw"_utf16);
+    auto& page_realm = window().principal_realm();
+    auto value = Bindings::value_for_world(page_realm, result.value());
+    MUST(page_realm.global_object().create_data_property(Utf16FlyString::from_utf16(property_name.utf16_view()), value));
+    return {};
+}
+
+void Internals::pass_value_to_isolated_world(WebIDL::UnsignedLong world_id, JS::Value value, Utf16String const& property_name)
+{
+    auto& realm = isolated_world_for_testing(world_id);
+    HTML::TemporaryExecutionContext execution_context { realm };
+    auto world_value = Bindings::value_for_world(realm, value);
+    MUST(realm.global_object().create_data_property(Utf16FlyString::from_utf16(property_name.utf16_view()), world_value));
 }
 
 u32 Internals::worker_agent_count() const

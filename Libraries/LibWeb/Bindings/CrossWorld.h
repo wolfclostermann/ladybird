@@ -43,4 +43,26 @@ ALWAYS_INLINE JS::ThrowCompletionOr<void> check_receiver_world(JS::VM& vm, JS::O
     return throw_for_receiver_of_another_world(vm);
 }
 
+WEB_API JS::Value value_for_world_slow(JS::Realm& target_realm, JS::Value);
+
+// The gate for a JS value that LibWeb hands to script of the target realm: the value itself if it is a primitive or
+// belongs to the target realm's world, and otherwise what script of that world may see in its place.
+//
+// - A WindowProxy or the wrapper of a platform object becomes the target world's wrapper of the same object.
+// - A promise becomes a promise of the target realm that settles as it does, with its value passed through the gate.
+//   It follows the promise through internal reactions, never through a then() that script could replace.
+// - A function, or anything else that can't be copied, becomes null: a function of another world is exactly what
+//   the worlds must not share.
+// - An array or a plain object becomes a copy of its own enumerable data properties, each passed through the gate, so
+//   that the wrappers it holds are the target world's. Other objects, such as a Date or a Map, are structured cloned.
+//
+// Values should be created in the world that sees them in the first place (see REALM_POLICY.md). This is the backstop.
+// It costs a flag check when no isolated world exists, and a realm compare for an object of the target realm.
+ALWAYS_INLINE JS::Value value_for_world(JS::Realm& target_realm, JS::Value value)
+{
+    if (!value.is_object() || !isolated_worlds_exist()) [[likely]]
+        return value;
+    return value_for_world_slow(target_realm, value);
+}
+
 }
