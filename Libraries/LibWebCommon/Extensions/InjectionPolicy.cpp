@@ -41,8 +41,12 @@ ExtensionAccess ExtensionAccess::from(String extension_id, JsonObject const& man
 
 // NB: Host permissions name no extension pages, so an extension has no host access to any, its own included: its own
 //     pages have its APIs, and its scripts are kept out of them.
+// https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns#file-urls
+// As in Chromium, no pattern reaches a local file until the user lets the extension, whatever its manifest asks for.
 bool ExtensionAccess::has_host_access(URL::URL const& url) const
 {
+    if (url.scheme() == "file"sv && !file_access)
+        return false;
     return host_permissions.matches(url);
 }
 
@@ -142,6 +146,8 @@ bool content_script_matches(ContentScriptMatcher const& matcher, ExtensionAccess
         return false;
     if (!target.url_for_matching.has_value())
         return false;
+    if (target.url_for_matching->scheme() == "file"sv && !access.file_access)
+        return false;
     // A script registered with chrome.scripting runs only where the extension has host access, unlike one in its
     // manifest, whose patterns the user saw as it was installed. Otherwise it could register a script for any page.
     if (matcher.source == ContentScriptSource::Dynamic && !access.has_host_access(*target.url_for_matching))
@@ -154,6 +160,8 @@ bool may_inject_programmatically(ExtensionAccess const& access, InjectionTarget 
     if (is_restricted_for_injection(target, access.extension_id))
         return false;
     if (!target.url_for_matching.has_value())
+        return false;
+    if (target.url_for_matching->scheme() == "file"sv && !access.file_access)
         return false;
     return access.has_host_access(*target.url_for_matching) || has_active_tab_grant;
 }

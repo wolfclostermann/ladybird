@@ -25,7 +25,7 @@ struct WEBCOMMON_API ExtensionAccess {
     String extension_id;
     // Manifest V3's host_permissions, the patterns among Manifest V2's permissions, and those the user granted since.
     MatchPatternSet host_permissions;
-    // FIXME: Whether the user let the extension reach file: URLs, which nothing asks yet.
+    // Whether the user let the extension reach file: URLs, which no pattern does without it.
     bool file_access { false };
 
     static ExtensionAccess from(String extension_id, JsonObject const& manifest, ReadonlySpan<String> granted_origins, bool file_access = false);
@@ -92,8 +92,7 @@ WEBCOMMON_API Optional<URL::URL> url_for_matching(FrameInfo const& self, bool ma
 WEBCOMMON_API bool is_restricted_for_injection(InjectionTarget const&, StringView extension_id);
 
 // Whether a content script runs in target. One registered with chrome.scripting runs only where the extension has host
-// access.
-// FIXME: Hold file: URLs to file_access.
+// access. A file: URL needs the user to have let the extension reach local files.
 WEBCOMMON_API bool content_script_matches(ContentScriptMatcher const&, ExtensionAccess const&, InjectionTarget const&);
 
 // Whether chrome.scripting may inject into target, for an extension with access, and an activeTab grant for the

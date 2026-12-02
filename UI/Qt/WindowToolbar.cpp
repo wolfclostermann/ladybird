@@ -2462,14 +2462,20 @@ static QIcon extension_icon(Optional<String> const& png_base64, StringView name,
 
 void WindowToolbar::update_extension_buttons()
 {
-    auto const& actions = Application::the().extension_actions();
+    // A private window shows the buttons only of the extensions the user allowed in private browsing.
+    Vector<JsonObject const*> actions;
+    Application::the().extension_actions().for_each([&](JsonValue const& action) {
+        if (!action.is_object())
+            return;
+        if (m_is_private == WebView::IsPrivate::Yes && !action.as_object().get_bool("allowedInPrivate"sv).value_or(false))
+            return;
+        actions.append(&action.as_object());
+    });
 
     // The buttons are made again only when extensions come or go, so that their state otherwise carries over.
     Vector<String> extension_ids;
-    actions.for_each([&](JsonValue const& action) {
-        if (action.is_object())
-            extension_ids.append(action.as_object().get_string("extensionId"sv).value_or({}));
-    });
+    for (auto const* action : actions)
+        extension_ids.append(action->get_string("extensionId"sv).value_or({}));
     bool buttons_match = extension_ids.size() == m_extension_buttons.size();
     for (size_t i = 0; buttons_match && i < extension_ids.size(); ++i)
         buttons_match = m_extension_buttons[i]->extension_id() == extension_ids[i];
@@ -2506,7 +2512,7 @@ void WindowToolbar::update_extension_buttons()
 
     auto palette = Theme::chrome_palette(*this);
     for (size_t i = 0; i < m_extension_buttons.size(); ++i) {
-        auto const& action = actions.at(i).as_object();
+        auto const& action = *actions[i];
         auto defaults = action.get_object("defaults"sv).value_or({});
         Optional<JsonObject const&> tab;
         if (tab_key.has_value()) {

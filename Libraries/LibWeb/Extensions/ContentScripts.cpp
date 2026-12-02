@@ -38,6 +38,7 @@
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/Page/Page.h>
+#include <LibWebCommon/Extensions/DocumentTarget.h>
 #include <LibWebCommon/Extensions/WebAccessibleResources.h>
 
 namespace Web::Extensions {
@@ -189,7 +190,7 @@ ErrorOr<void> set_extensions_from_json(StringView json)
             }
         }
 
-        extension.access = ExtensionAccess::from(extension.id, extension.manifest, strings_of(extension_object, "granted_origins"sv));
+        extension.access = ExtensionAccess::from(extension.id, extension.manifest, strings_of(extension_object, "granted_origins"sv), extension_object.get_bool("file_access"sv).value_or(false));
         extension.messages_json = extension_object.get_string("messages"sv).value_or("{}"_string);
         extension.ui_locale = extension_object.get_string("ui_locale"sv).value_or("en"_string);
 
@@ -442,6 +443,14 @@ struct InjectionResults : RefCounted<InjectionResults> {
                 result.set("result"sv, value.release_value());
         }
         results.must_append(move(result));
+        did_finish_one();
+    }
+
+    // A document that is no longer the one the UI process checked is not injected into, and has no result.
+    void skip() { did_finish_one(); }
+
+    void did_finish_one()
+    {
         if (--remaining == 0 && on_complete) {
             auto function = move(on_complete);
             function(results.serialized());
@@ -449,9 +458,16 @@ struct InjectionResults : RefCounted<InjectionResults> {
     }
 };
 
-static void inject_into_document(DOM::Document& document, Extension const& extension, JsonObject const& details, NonnullRefPtr<InjectionResults> results)
+// Whether the document is still the active document of its frame, and fully active, as it was when the UI process
+// checked it.
+static bool is_still_the_checked_document(DOM::Document const& document)
 {
-    auto frame_id = frame_id_of(document);
+    auto navigable = document.navigable();
+    return navigable && navigable->active_document().ptr() == &document && document.is_fully_active();
+}
+
+static void inject_into_document(DOM::Document& document, u64 frame_id, Extension const& extension, JsonObject const& details, NonnullRefPtr<InjectionResults> results)
+{
     auto kind = details.get_string("kind"sv).value_or({});
 
     if (!may_inject_into(document, extension)) {
@@ -530,25 +546,33 @@ void inject_into_frames(Page& page, String const& extension_id, String const& ta
         return;
     }
 
-    auto all_frames = target.value().as_object().get_bool("allFrames"sv).value_or(false);
-    Optional<Vector<u64>> frame_ids;
-    if (auto ids = target.value().as_object().get_array("frameIds"sv); ids.has_value()) {
-        frame_ids = Vector<u64> {};
-        for (auto const& id : ids->values()) {
-            if (auto number = id.get_integer<u64>(); number.has_value())
-                frame_ids->append(*number);
+    // The UI process names each frame with the document it checked the extension may access there. A frame that shows
+    // another document by now, as one that navigated since, is left out: the extension may not access that one.
+    Vector<DocumentTarget> targets;
+    if (auto frames = target.value().as_object().get_array("frames"sv); frames.has_value()) {
+        for (auto const& frame : frames->values()) {
+            if (!frame.is_object())
+                continue;
+            auto frame_id = frame.as_object().get_integer<u64>("frameId"sv);
+            auto document_id = frame.as_object().get_string("documentId"sv).map([](auto const& id) { return parse_document_id(id); }).value_or({});
+            if (frame_id.has_value() && document_id.has_value())
+                targets.append({ .frame_id = *frame_id, .document_id = *document_id });
         }
     }
 
+    // NB: The results name each frame by the ID it had when the injection came, which the UI process sent.
     Vector<GC::Root<DOM::Document>> documents;
+    Vector<u64> document_frame_ids;
     for (auto const& navigable : page.hosted_navigables()) {
         auto document = navigable->active_document();
         if (!document || !may_inject_into(*document, *extension))
             continue;
         auto frame_id = frame_id_of(*document);
-        if (frame_ids.has_value() ? !frame_ids->contains_slow(frame_id) : (!all_frames && frame_id != 0))
+        auto target_for_frame = targets.find_if([&](auto const& target) { return target.frame_id == frame_id; });
+        if (target_for_frame == targets.end() || target_for_frame->document_id != document->id() || !is_still_the_checked_document(*document))
             continue;
         documents.append(GC::make_root(*document));
+        document_frame_ids.append(frame_id);
     }
 
     if (documents.is_empty()) {
@@ -560,15 +584,17 @@ void inject_into_frames(Page& page, String const& extension_id, String const& ta
     results->remaining = documents.size();
     results->on_complete = move(on_complete);
 
-    for (auto& document : documents) {
-        HTML::queue_global_task(HTML::Task::Source::DOMManipulation, HTML::relevant_realm(*document->window()).global_object(), GC::create_function<void()>(document->heap(), GC::captures(document, results, extension_id, details_json), [](auto& document, auto& results, auto& extension_id, auto& details_json) {
+    for (size_t i = 0; i < documents.size(); ++i) {
+        auto& document = documents[i];
+        auto frame_id = document_frame_ids[i];
+        HTML::queue_global_task(HTML::Task::Source::DOMManipulation, HTML::relevant_realm(*document->window()).global_object(), GC::create_function<void()>(document->heap(), GC::captures(document, frame_id, results, extension_id, details_json), [](auto& document, auto& frame_id, auto& results, auto& extension_id, auto& details_json) {
             auto const* extension = extension_with_id(extension_id);
             auto details = JsonParser::parse(details_json);
-            if (!extension || !document->window() || !document->navigable()) {
-                results->add(frame_id_of(*document), {});
+            if (!extension || !document->window() || !is_still_the_checked_document(*document)) {
+                results->skip();
                 return;
             }
-            inject_into_document(*document, *extension, details.value().as_object(), results);
+            inject_into_document(*document, frame_id, *extension, details.value().as_object(), results);
         }));
     }
 }

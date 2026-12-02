@@ -14,10 +14,10 @@
 #include <LibCore/StandardPaths.h>
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
-#include <LibUnicode/CharacterTypes.h>
-#include <LibUnicode/Segmenter.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
+#include <LibUnicode/CharacterTypes.h>
+#include <LibUnicode/Segmenter.h>
 #include <LibWebCommon/Extensions/MatchPattern.h>
 #include <LibWebCommon/Extensions/WebAccessibleResources.h>
 #include <LibWebView/ExtensionPackage.h>
@@ -673,6 +673,11 @@ ErrorOr<IPC::File> file_with_contents(ReadonlyBytes contents)
     return IPC::File::adopt_fd(fds[0]);
 }
 
+bool manifest_keeps_out_of_private_browsing(LoadedExtension const& extension)
+{
+    return extension.manifest.get_string("incognito"sv) == "not_allowed"sv;
+}
+
 bool extension_has_permission(LoadedExtension const& extension, StringView permission)
 {
     return strings_of(extension.manifest, "permissions"sv).contains_slow(permission) || extension.granted_permissions.contains_slow(permission);
@@ -876,7 +881,7 @@ String extension_display_text(StringView text, size_t maximum_length, StringView
 
 Web::Extensions::ExtensionAccess extension_access_of(LoadedExtension const& extension)
 {
-    return Web::Extensions::ExtensionAccess::from(extension.id, extension.manifest, extension.granted_origins);
+    return Web::Extensions::ExtensionAccess::from(extension.id, extension.manifest, extension.granted_origins, extension.file_access);
 }
 
 bool extension_has_host_access(LoadedExtension const& extension, URL::URL const& url, HostAccess access)
@@ -884,7 +889,7 @@ bool extension_has_host_access(LoadedExtension const& extension, URL::URL const&
     if (extension_access_of(extension).has_host_access(url))
         return true;
 
-    if (access == HostAccess::IncludingContentScripts) {
+    if (access == HostAccess::IncludingContentScripts && (url.scheme() != "file"sv || extension.file_access)) {
         for (auto const& content_script : extension.content_scripts.values()) {
             if (content_script.is_object() && Web::Extensions::MatchPatternSet::parse_valid(strings_of(content_script.as_object(), "matches"sv), Web::Extensions::MatchPatternKind::ContentScript).matches(url))
                 return true;
@@ -973,6 +978,7 @@ String serialize_extensions_for_web_content(Vector<LoadedExtension> const& exten
         }
         object.set("content_scripts"sv, move(content_scripts));
         object.set("granted_origins"sv, strings_as_json(extension.granted_origins));
+        object.set("file_access"sv, extension.file_access);
         object.set("messages"sv, extension.messages_json);
         object.set("ui_locale"sv, extension.ui_locale);
         array.must_append(move(object));

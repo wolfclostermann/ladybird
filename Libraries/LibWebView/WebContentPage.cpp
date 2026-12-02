@@ -28,6 +28,7 @@
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/CanonicalWindow.h>
 #include <LibWebView/CookieJar.h>
+#include <LibWebView/ExtensionHost.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/MicrophoneAuthorizer.h>
 #include <LibWebView/NavigationLoader.h>
@@ -691,6 +692,9 @@ void WebContentPage::close()
     }
     PictureInPictureManager::the().close_window(*this);
     NotificationManager::the().page_did_close(*this);
+    // NB: Pages close as the application goes, after its extension host may have.
+    if (Application::is_initialized())
+        Application::the().extension_host().page_did_close(*this);
     m_is_open = false;
     // NB: The process can outlive the page, for the shared workers it runs, or for other pages.
     if (m_client) {

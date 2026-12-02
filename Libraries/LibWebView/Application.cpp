@@ -994,8 +994,10 @@ ErrorOr<LoadedExtension> Application::load_extension_from(StringView path, Optio
     extension.location = location.has_value() ? *location : infer_extension_location(extension, extension_packages_path());
     localize_extension(extension, settings().languages());
 
-    // It keeps the optional permissions the user granted it, of those its manifest still asks for.
+    // It keeps the optional permissions the user granted it, of those its manifest still asks for, and the access to
+    // local files the user gave it.
     if (auto record = m_extensions_state.extensions.get(extension.id); record.has_value()) {
+        extension.file_access = record->settings.file_access;
         auto const& granted = record->granted;
         auto optional = optional_permissions_of(extension);
         for (auto const& permission : granted.permissions) {
@@ -1302,12 +1304,6 @@ void Application::save_extensions_state()
         warnln("Unable to save the state of extensions: {}", result.error());
 }
 
-// https://developer.chrome.com/docs/extensions/reference/manifest/incognito
-static bool manifest_keeps_out_of_private_browsing(LoadedExtension const& extension)
-{
-    return extension.manifest.get_string("incognito"sv) == "not_allowed"sv;
-}
-
 bool Application::is_extension_allowed_in_private(StringView id) const
 {
     auto record = m_extensions_state.extensions.get(id);
@@ -1353,6 +1349,26 @@ ErrorOr<void> Application::set_extension_allowed_in_private(StringView id, bool 
 
     m_extensions_state.record_for(id).settings.allowed_in_private = allowed;
     save_extensions_state();
+    extensions_did_change();
+    return {};
+}
+
+// https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns#file-urls
+ErrorOr<void> Application::set_extension_file_access(StringView id, bool allowed)
+{
+    if (!installed_extension_with_id(id))
+        return Error::from_string_literal("No such extension");
+    for (auto* extensions : { &m_extensions, &m_disabled_extensions }) {
+        for (auto& extension : *extensions) {
+            if (extension.id == id)
+                extension.file_access = allowed;
+        }
+    }
+    if (m_extensions_state.record_for(id).settings.file_access == allowed)
+        return {};
+    m_extensions_state.record_for(id).settings.file_access = allowed;
+    save_extensions_state();
+    // NB: The renderers learn whether the extension's content scripts may run in local files.
     extensions_did_change();
     return {};
 }
@@ -1900,6 +1916,15 @@ void Application::open_extension_options_page(StringView id)
     auto url = URL::Parser::basic_parse(MUST(String::formatted("chrome-extension://{}/{}", extension->id, path->bytes_as_string_view().trim("/"sv, TrimMode::Left))));
     if (!url.has_value())
         return;
+
+    // An extension's pages belong to the regular session, as in Chromium, so its options page opens in a tab of the
+    // regular session, whichever window the user asked from. A private tab would show nothing.
+    auto active_view = active_web_view();
+    if (active_view.has_value() && active_view->is_private() == IsPrivate::Yes) {
+        // NB: The UI opens the page in a window of the session, as it opens the page of a notification.
+        open_url_in_new_tab_from_notification(*url, {}, nullptr, IsPrivate::No);
+        return;
+    }
     open_url_in_new_tab(*url, Web::HTML::ActivateTab::Yes);
 }
 
@@ -2093,7 +2118,7 @@ ErrorOr<IPC::File> Application::open_favicon_for_extension(LoadedExtension const
         return Error::from_errno(EINVAL);
 
     // FIXME: Chromium serves a default icon for a page without a favicon.
-    auto png = m_extension_host.favicon_png_for_page(*page_url, size);
+    auto png = m_extension_host.favicon_png_for_page(extension, *page_url, size);
     if (!png.has_value())
         return Error::from_errno(ENOENT);
     return file_with_contents(png->bytes());

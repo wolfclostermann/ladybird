@@ -97,6 +97,14 @@
                 overflow-wrap: anywhere;
             }
 
+            /* The access the user gives the extension, which it has none of until they do. */
+            .extension-setting {
+                grid-column: 2 / span 2;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+
             .extension-description:empty {
                 display: none;
             }
@@ -683,12 +691,46 @@
                     element("div", "extension-description", extension.description),
                     element("div", "extension-source", extension.source)
                 );
+                row.append(
+                    renderSetting(extension, "file-access", "Allow access to file URLs", extension.fileAccess, "setExtensionFileAccess")
+                );
+                // An extension runs in private windows only once the user allows it there, unless it says it never may.
+                if (extension.keptOutOfPrivate)
+                    row.append(element("div", "extension-setting", "Not allowed in private windows by its developer"));
+                else
+                    row.append(
+                        renderSetting(
+                            extension,
+                            "allowed-in-private",
+                            "Allow in private windows",
+                            extension.allowedInPrivate,
+                            "setExtensionAllowedInPrivate"
+                        )
+                    );
                 for (const warning of extension.warnings ?? []) row.append(element("div", "extension-warning", warning));
                 if (extension.update) row.append(renderUpdate(extension));
                 if (failure && failure.id === extension.id)
                     row.append(element("div", "extension-failure", failure.error));
                 row.append(renderDetails(extension));
                 return row;
+            }
+
+            // A switch for access the user gives the extension, which the browser takes only from the user's own click.
+            function renderSetting(extension, name, label, checked, action) {
+                const setting = element("label", "extension-setting");
+                setting.dataset.setting = name;
+                const toggle = element("input");
+                toggle.type = "checkbox";
+                toggle.setAttribute("switch", "");
+                toggle.checked = checked;
+                toggle.setAttribute("aria-label", `${label} for ${extension.name}`);
+                toggle.addEventListener("change", () => {
+                    // The list is drawn again once the browser has done it, or failed to.
+                    toggle.disabled = true;
+                    sendAction(action, { id: extension.id, allowed: toggle.checked });
+                });
+                setting.append(toggle, element("span", null, label));
+                return setting;
             }
 
             // An update that waits until the extension is idle, or until the user agrees to what it asks for.

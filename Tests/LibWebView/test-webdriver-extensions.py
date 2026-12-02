@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 
 from pathlib import Path
 
@@ -85,9 +86,16 @@ document.body.append(frame);
 </script>"""
 
 
+# A page that frames each URL its query names as src.
+def embedding_page(query):
+    frames = "".join(f'<iframe src="{src}"></iframe>' for src in urllib.parse.parse_qs(query).get("src", []))
+    return f"<!doctype html><title>embeds</title>{frames}".encode()
+
+
 class WebPageHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = {"/ctrl-clicks": CTRL_CLICKS_PAGE, "/frames": FRAMES_PAGE, "/leak": LEAK_PAGE}.get(self.path, WEB_PAGE)
+        path, _, query = self.path.partition("?")
+        body = embedding_page(query) if path == "/embed" else {"/ctrl-clicks": CTRL_CLICKS_PAGE, "/frames": FRAMES_PAGE, "/leak": LEAK_PAGE}.get(self.path, WEB_PAGE)
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -466,13 +474,84 @@ def set_enabled(session, extension_id, enabled):
     session.wait_for(
         f"return document.querySelector(`{row}`) !== null", lambda found: found, "the extension on about:extensions"
     )
-    if session.run(f"return document.querySelector(`{row} input[switch]`).checked") != enabled:
-        session.user_run(f"document.querySelector(`{row} input[switch]`).click()")
+    if session.run(f"return document.querySelector(`{row} .extension-actions input[switch]`).checked") != enabled:
+        session.user_run(f"document.querySelector(`{row} .extension-actions input[switch]`).click()")
     session.wait_for(
         f"return document.querySelector(`{row}`).classList.contains('disabled')",
         lambda disabled: disabled is not enabled,
         f"the extension to be turned {'on' if enabled else 'off'}",
     )
+
+
+# The switch of an access the user gives an extension on about:extensions: whether it is on, once the page shows it.
+def extension_setting(session, extension_id, setting):
+    session.go("about:extensions")
+    switch = f".extension[data-id='{extension_id}'] [data-setting='{setting}'] input"
+    return session.wait_for(f"return document.querySelector(`{switch}`)?.checked", lambda checked: checked is not None, f"the {setting} switch")
+
+
+# Flips the switch with a click of the user's own, as the browser takes the change only from one.
+def set_extension_setting(session, extension_id, setting, on):
+    if extension_setting(session, extension_id, setting) != on:
+        session.click(f".extension[data-id='{extension_id}'] [data-setting='{setting}'] input")
+    wait_until(lambda: extension_setting(session, extension_id, setting), lambda checked: checked == on, f"the {setting} switch to turn {'on' if on else 'off'}")
+
+
+def local_page(work):
+    page = work / "local.html"
+    page.write_text("<!doctype html><title>local file</title><p>A local file.")
+    return page.as_uri()
+
+
+def marker_on_local_file(session, work):
+    session.go(local_page(work))
+    return session.run("return document.documentElement.getAttribute('data-marker')")
+
+
+# As in Chromium, no extension reaches local files until the user lets it on about:extensions, whatever its manifest
+# asks for, and only the user's own click there does.
+def check_file_access_opt_in(session, marker_id, work):
+    assert extension_setting(session, marker_id, "file-access") is False
+    assert marker_on_local_file(session, work) is None, "Marker's <all_urls> content script ran in a local file without the user's leave"
+
+    # The page's own script, with no click of the user's, changes nothing.
+    extension_setting(session, marker_id, "file-access")
+    session.run("ladybird.sendMessage('setExtensionFileAccess', { id: arguments[0], allowed: true })", marker_id)
+    time.sleep(1)
+    assert extension_setting(session, marker_id, "file-access") is False, "A script of about:extensions let an extension reach local files"
+    assert marker_on_local_file(session, work) is None
+
+    set_extension_setting(session, marker_id, "file-access", True)
+    assert marker_on_local_file(session, work) == "on", "Marker's content script didn't run in a local file the user let it reach"
+    set_extension_setting(session, marker_id, "file-access", False)
+    assert marker_on_local_file(session, work) is None, "Marker's content script ran in a local file after the user took its access away"
+    print("PASS: an extension reaches local files only once the user lets it, with a click on about:extensions")
+
+    # It stays allowed after a restart, which check_state_after_restart() checks.
+    set_extension_setting(session, marker_id, "file-access", True)
+
+
+# As in Chromium and Firefox, no extension runs in private windows until the user allows it there on about:extensions,
+# and only the user's own click there does. The choice is kept with the extension's record.
+def check_private_browsing_opt_in(session, marker_id, work):
+    def allowed_in_private():
+        record = json.loads(extensions_state(work).read_text())["extensions"].get(marker_id, {})
+        return record.get("allowed_in_private", False)
+
+    assert extension_setting(session, marker_id, "allowed-in-private") is False
+    assert not allowed_in_private()
+
+    # The page's own script, with no click of the user's, changes nothing.
+    session.run("ladybird.sendMessage('setExtensionAllowedInPrivate', { id: arguments[0], allowed: true })", marker_id)
+    time.sleep(1)
+    assert extension_setting(session, marker_id, "allowed-in-private") is False, "A script of about:extensions let an extension into private windows"
+    assert not allowed_in_private()
+
+    set_extension_setting(session, marker_id, "allowed-in-private", True)
+    assert allowed_in_private(), "The user's click didn't let the extension into private windows"
+    set_extension_setting(session, marker_id, "allowed-in-private", False)
+    assert not allowed_in_private(), "The user's click didn't keep the extension out of private windows"
+    print("PASS: an extension runs in private windows only once the user allows it, with a click on about:extensions")
 
 
 def marker_on(session, web_page):
@@ -495,7 +574,7 @@ def click_row_button(session, extension_id, text):
     )
 
 
-def check_state_after_restart(session, web_page, marker_id):
+def check_state_after_restart(session, web_page, work, marker_id):
     session.go("about:extensions")
     disabled = session.wait_for(
         f"return document.querySelector(`.extension[data-id='{marker_id}']`)?.classList.contains('disabled')",
@@ -506,6 +585,10 @@ def check_state_after_restart(session, web_page, marker_id):
     assert marker_on(session, web_page) is None, "Marker's content script ran after a restart while it was off"
     set_enabled(session, marker_id, True)
     print("PASS: an extension turned off stays off after a restart")
+    assert extension_setting(session, marker_id, "file-access") is True, "Marker's access to local files was gone after a restart"
+    assert marker_on_local_file(session, work) == "on", "Marker's content script didn't run in a local file after a restart"
+    set_extension_setting(session, marker_id, "file-access", False)
+    print("PASS: the user's leave to reach local files stays after a restart")
 
 
 def check_reload_and_remove(session, web_page, work, marker_id):
@@ -748,6 +831,26 @@ def check_commands(session, web_page, commands_id):
     assert f"command mark-tab {web_page} marked" in lines, lines
     assert f"action {web_page}" in lines, lines
     print("PASS: shortcuts run an extension's commands, and the page doesn't see their keys")
+
+
+# As in Chromium, activeTab gives an extension a local file only once the user lets it reach local files.
+def check_active_tab_on_local_files(session, work, commands_id):
+    def mark_local_file():
+        before = len(commands_log(session, commands_id))
+        url = local_page(work)
+        session.go(url)
+        press(session, "K")
+        lines = wait_until(lambda: commands_log(session, commands_id), lambda lines: len(lines) > before, "the command on the local file")
+        return lines[-1], url
+
+    # NB: Without access to the file, the extension isn't told the tab's URL either.
+    line, url = mark_local_file()
+    assert line.startswith("command mark-tab (no url) not marked"), line
+    set_extension_setting(session, commands_id, "file-access", True)
+    line, url = mark_local_file()
+    assert line == f"command mark-tab {url} marked", line
+    set_extension_setting(session, commands_id, "file-access", False)
+    print("PASS: activeTab gives an extension a local file only once the user lets it reach local files")
 
 
 def shortcut_field(session, commands_id, command):
@@ -1036,7 +1139,9 @@ def check_context_menu(session, web_page, mv3_id):
 WINDOWS = """
 const [url, done] = arguments;
 (async () => {
+    const createdEvent = new Promise(resolve => chrome.windows.onCreated.addListener(resolve));
     const created = await chrome.windows.create({ url, type: "popup", width: 400, height: 300 });
+    const event = await createdEvent;
     const all = await chrome.windows.getAll({ populate: true });
     const popup = all.find(w => w.id === created.id);
     await chrome.windows.remove(created.id);
@@ -1045,7 +1150,8 @@ const [url, done] = arguments;
     const removed = (await chrome.storage.local.get("removedWindow")).removedWindow;
     const main = await chrome.windows.remove(1).catch(error => error.message);
     done({ type: created.type, distinct: created.id !== 1, tabs: popup?.tabs?.map(t => [t.index, t.windowId === created.id]),
-           removed: removed === created.id, left: (await chrome.windows.getAll()).some(w => w.id === created.id), main });
+           removed: removed === created.id, left: (await chrome.windows.getAll()).some(w => w.id === created.id), main,
+           event: { id: event.id === created.id, tabs: "tabs" in event } });
 })().catch(error => done(String(error)));
 """
 
@@ -1058,6 +1164,37 @@ def check_windows(session, web_page, mv3_id):
     assert results["removed"] and not results["left"], results
     assert isinstance(results["main"], str), results
     print("PASS: an extension opens a popup window, finds its tab in it, and closes it")
+    # As in Chromium, windows.onCreated tells of the window without its tabs, and so without their URLs.
+    assert results["event"] == {"id": True, "tabs": False}, results
+    print("PASS: windows.onCreated tells of the new window without its tabs")
+
+
+INVALID_URL_PATTERNS = """
+const done = arguments[0];
+(async () => {
+    const outcome = promise => promise.then(() => "ok", error => error.message);
+    const created = id => new Promise(resolve => chrome.contextMenus.create({ id, title: id, documentUrlPatterns: ["about:*"] }, () => resolve(chrome.runtime.lastError?.message ?? "ok")));
+    done({
+        query: await outcome(chrome.tabs.query({ url: "about:*" })),
+        queryList: await outcome(chrome.tabs.query({ url: ["https://example.com/*", "nope"] })),
+        valid: await outcome(chrome.tabs.query({ url: "*://*/*" })),
+        menu: await created("invalid-pattern"),
+    });
+})().catch(error => done(String(error)));
+"""
+
+
+# As in Chromium, a URL filter that is no match pattern is an error, and not a filter that matches nothing.
+def check_invalid_url_patterns(session, mv3_id):
+    session.go(f"chrome-extension://{mv3_id}/page.html")
+    results = session.run_async(INVALID_URL_PATTERNS)
+    assert results == {
+        "query": "Invalid url pattern 'about:*'",
+        "queryList": "Invalid url pattern 'nope'",
+        "valid": "ok",
+        "menu": "Invalid url pattern 'about:*'",
+    }, results
+    print("PASS: tabs.query and contextMenus.create reject URL patterns that are no match patterns")
 
 
 def check_shortcuts_after_restart(session, commands_id):
@@ -1291,16 +1428,21 @@ def extension_events_received(session):
     return json.loads(session.run("return internals.extensionEventsReceivedForTesting()"))
 
 
-# Waits for the browser to log that it killed a renderer for a message it sent, and returns the log line.
-def expect_kill(log, message_name):
+# Waits for the browser to log that it killed a renderer for a message it sent, the count-th time it did, and returns
+# the log line.
+def expect_kill(log, message_name, count=1):
     pattern = re.compile(rf"terminating helper process \d+: {re.escape(message_name)} rejected: [^\n]*")
     deadline = time.monotonic() + helpers["EVENT_TIMEOUT_SECONDS"]
     while True:
-        if match := pattern.search(Path(log).read_text(errors="replace")):
-            return match.group(0)
+        if len(matches := pattern.findall(Path(log).read_text(errors="replace"))) >= count:
+            return matches[count - 1]
         if time.monotonic() >= deadline:
-            raise AssertionError(f"The browser killed no renderer for {message_name}")
+            raise AssertionError(f"The browser killed no renderer for {message_name} (kill {count})")
         time.sleep(0.1)
+
+
+def kills_for(log, message_name):
+    return len(re.findall(rf"terminating helper process \d+: {re.escape(message_name)} rejected", Path(log).read_text(errors="replace")))
 
 
 def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
@@ -1324,7 +1466,6 @@ def check_ipc_harness(session, web_page, other_site_page, log, trust_id):
 
     # The other messages are sent as asked, which the checks to come decide on.
     assert send_extension_ipc(session, "finalize_same_document", url=other_site_page + "#harness") == "undefined"
-    assert send_extension_ipc(session, "did_finish_extension_event", dispatch_id=str(2**62), has_response=False) == "undefined"
     assert send_extension_ipc(session, "unknown_message").startswith("error")
 
     # The browser's log says when it kills a renderer for a message it sent.
@@ -1445,6 +1586,47 @@ def check_injected_scripts_stay_with_their_document(session, other_site_page, tr
     print("PASS: a script an extension injects may call it from that document, and not from the next one")
 
 
+# The browser sends a script an extension injects with the document it checked the extension may reach, and the
+# renderer runs it only in that document. A document is committed in its renderer before the browser hears of it, so a
+# script injected as the browser tells of the commit runs in the new document, whether it comes from the same process,
+# another one, or the session history.
+def check_injections_follow_commits(session, web_page, other_site_page, commit_id):
+    def injections():
+        entries = session.run_async("const done = arguments[0]; chrome.storage.local.get('injections').then(items => done(items.injections ?? []))")
+        return [entry for entry in entries if entry["committed"].startswith("http")]
+
+    def committed(url):
+        session.wait_for("return location.href", lambda value: value == url, url)
+
+    tab = session.request("GET", "/window")
+    session.new_tab()
+    extension_tab = session.request("GET", "/window")
+    session.switch_to(tab)
+
+    first, second, other = web_page + "commit-first", web_page + "commit-second", other_site_page + "commit-other"
+    for url in (first, second, other):
+        session.go(url)
+        committed(url)
+    session.request("POST", "/back", {})
+    committed(second)
+    session.request("POST", "/back", {})
+    committed(first)
+    expected = [first, second, other, second, first]
+
+    session.switch_to(extension_tab)
+    session.go(f"chrome-extension://{commit_id}/page.html")
+    deadline = time.monotonic() + helpers["EVENT_TIMEOUT_SECONDS"]
+    while len(entries := injections()) < len(expected) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert [entry["committed"] for entry in entries] == expected, entries
+    for entry in entries:
+        assert "error" not in entry, entry
+        assert len(entry["ran"]) == 1 and entry["ran"][0]["url"] == entry["committed"], f"An injection ran in another document than the one that committed: {entry}"
+    session.request("DELETE", "/window")
+    session.switch_to(tab)
+    print("PASS: a script injected as a document commits runs in that document, from any process or the history")
+
+
 # A content script runs in a frame's first document before the frame has loaded anything, and may call the extension at
 # once, as Vimium's do. The renderer tells the browser of the frame before that, so the browser knows the frame each call
 # comes from and the document it shows.
@@ -1474,6 +1656,282 @@ def check_calls_from_new_frames(session, web_page, log):
     text = Path(log).read_text(errors="replace")
     assert "shows no document the page hosts" not in text, "A call came from a frame the browser didn't know of"
     print("PASS: calls from the first document of a new frame come from a frame the browser knows")
+
+
+
+# Sends Trust's background page a message from the extension page in the current tab, and returns the answer.
+def to_trust_background(session, message):
+    answer = session.run_async(SEND_MESSAGE, message)
+    assert not (isinstance(answer, str) and answer.startswith("error")), f"{message}: {answer}"
+    return answer
+
+
+# Runs script in the index-th frame of the current page.
+def run_in_frame(session, index, script):
+    session.request("POST", "/frame", {"id": index})
+    try:
+        return session.run(script)
+    finally:
+        session.request("POST", "/frame/parent", {})
+
+
+def trust_events(records, trust_id, event=None):
+    return [r for r in records if r["message"] == "dispatch_extension_event" and r["extensionId"] == trust_id and (event is None or r["event"] == event)]
+
+
+# The browser sends an extension's events only to the processes hosting the contexts that may receive them: its pages,
+# and its content scripts for the events of storage and the messages sent to their tab. A process hosting none of them
+# hears nothing.
+def check_event_recipients(session, web_page, other_site_page, trust_id, war_id):
+    # A page of 127.0.0.1, where Trust's content script runs, framing a page of Trust, one of War and one of another site.
+    web_tab = session.request("GET", "/window")
+    query = urllib.parse.urlencode([("src", f"chrome-extension://{trust_id}/frame.html"), ("src", f"chrome-extension://{war_id}/allowed.html"), ("src", other_site_page + "inner")], doseq=True)
+    session.go(web_page + "embed?" + query)
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+    trust_frame_id = int(wait_until(lambda: run_in_frame(session, 0, "return document.documentElement.dataset.frameId"), lambda value: value is not None, "Trust's frame"))
+    answer = json.loads(send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="runtime.sendMessage", arguments='["where"]'))
+    tab_id = answer["tabId"]
+
+    def web_page_events(event=None):
+        session.switch_to(web_tab)
+        return trust_events(extension_events_received(session), trust_id, event)
+
+    def frame_events(index):
+        session.switch_to(web_tab)
+        session.request("POST", "/frame", {"id": index})
+        try:
+            return trust_events(extension_events_received(session), trust_id)
+        finally:
+            session.request("POST", "/frame/parent", {})
+
+    def frame_received(index=0):
+        session.switch_to(web_tab)
+        return json.loads(run_in_frame(session, index, "return document.documentElement.dataset.received ?? '[]'"))
+
+    # A page of Trust in a tab of its own, framing a page of another site.
+    session.new_tab()
+    extension_tab = session.request("GET", "/window")
+    session.go(f"chrome-extension://{trust_id}/page.html#{other_site_page}framed-by-extension")
+    session.wait_for("return typeof chrome?.runtime?.sendMessage", lambda value: value == "function", "chrome.runtime")
+
+    # runtime.sendMessage from a page of the extension goes to its pages, among them its frame in the web page, and not
+    # to the web page's process.
+    before = len(web_page_events("runtime.onMessage"))
+    session.switch_to(extension_tab)
+    to_trust_background(session, {"forFrames": "every page"})
+    session.wait_for("return 1", lambda _: {"forFrames": "every page"} in frame_received(), "the message in Trust's frame")
+    assert len(web_page_events("runtime.onMessage")) == before, "The web page's process was sent a message between the extension's pages"
+    print("PASS: runtime.sendMessage reaches the extension's frame in a web page, and not the web page's process")
+
+    # tabs.sendMessage goes to the extension's contexts in the tab: its content script, and its own frame, as in Chromium.
+    session.switch_to(extension_tab)
+    to_trust_background(session, {"toTab": tab_id, "message": {"ping": "all"}})
+    session.switch_to(web_tab)
+    session.wait_for("return document.documentElement.dataset.trustReceived ?? '[]'", lambda value: {"ping": "all"} in json.loads(value), "the message in the content script")
+    session.wait_for("return 1", lambda _: {"ping": "all"} in frame_received(), "the message in Trust's frame")
+    # One frame of the tab gets it alone.
+    session.switch_to(extension_tab)
+    answer = to_trust_background(session, {"toTab": tab_id, "message": {"ping": "frame"}, "options": {"frameId": trust_frame_id}})
+    assert answer == {"answer": {"from": "extension frame"}}, answer
+    session.switch_to(web_tab)
+    assert {"ping": "frame"} not in json.loads(session.run("return document.documentElement.dataset.trustReceived")), "A message for Trust's frame reached the content script"
+    # Neither the frame of another site, nor that of another extension, is sent anything of Trust's.
+    assert frame_events(2) == [], f"The frame of another site was sent Trust's events: {frame_events(2)}"
+    assert frame_events(1) == [], f"War's frame was sent Trust's events: {frame_events(1)}"
+    print("PASS: tabs.sendMessage reaches the extension's content scripts and frames in the tab, and no other process")
+
+    # The content script gets no change of session storage while the extension keeps it from content scripts (poc8).
+    session.switch_to(extension_tab)
+    to_trust_background(session, {"session": "secret"})
+    to_trust_background(session, {"set": "after the secret"})
+    session.switch_to(web_tab)
+    session.wait_for("return document.documentElement.dataset.trustStorage", lambda value: value == 'local "after the secret"', "storage.onChanged of local storage")
+    areas = session.run("return document.documentElement.dataset.trustStorageAreas").split()
+    assert "session" not in areas, f"The content script heard of a change to session storage: {areas}"
+    assert web_page_events("storage.session.onChanged") == [], "The web page's process was sent a change of session storage"
+    # Once the extension opens session storage to content scripts, they hear of its changes.
+    session.switch_to(extension_tab)
+    to_trust_background(session, {"accessLevel": "TRUSTED_AND_UNTRUSTED_CONTEXTS"})
+    to_trust_background(session, {"session": "shared"})
+    session.switch_to(web_tab)
+    session.wait_for("return document.documentElement.dataset.trustStorage", lambda value: value == 'session "shared"', "storage.onChanged of session storage")
+    session.switch_to(extension_tab)
+    to_trust_background(session, {"accessLevel": "TRUSTED_CONTEXTS"})
+    print("PASS: content scripts hear of changes to session storage only while the extension lets them use it")
+
+    # The events of tabs go to the extension's pages, and not to the processes of the frames in them.
+    session.switch_to(extension_tab)
+    session.wait_for("return document.documentElement.dataset.updates ?? 0", lambda value: int(value) > 0, "tabs.onUpdated in Trust's page")
+    session.request("POST", "/frame", {"id": 0})
+    try:
+        framed_events = trust_events(extension_events_received(session), trust_id)
+    finally:
+        session.request("POST", "/frame/parent", {})
+    assert framed_events == [], f"A web page framed by the extension's page was sent its events: {framed_events}"
+
+    # A tab of another site, with nothing of Trust's, is sent nothing either, whatever the extension does.
+    session.new_tab()
+    session.go(other_site_page + "plain")
+    session.switch_to(extension_tab)
+    to_trust_background(session, {"set": "for every page"})
+    session.go(f"chrome-extension://{trust_id}/page.html#{other_site_page}framed-again")
+    session.wait_for("return typeof chrome?.runtime?.sendMessage", lambda value: value == "function", "chrome.runtime")
+    for handle in session.handles():
+        if handle in (web_tab, extension_tab):
+            continue
+        session.switch_to(handle)
+        # NB: The extension's background page is a window too.
+        if session.run("return location.protocol") == "chrome-extension:":
+            continue
+        records = trust_events(extension_events_received(session), trust_id)
+        assert records == [], f"A tab with nothing of Trust's was sent its events: {records}"
+    session.switch_to(web_tab)
+    print("PASS: the processes of web pages that host none of the extension's contexts are sent none of its events")
+
+
+# A renderer answers only the events and injections it was sent, for the frames it was sent them for. The browser
+# kills one that answers another's, or for another frame.
+def check_event_replies(session, web_page, other_site_page, log, trust_id):
+    message = "did_finish_extension_event"
+    kills = kills_for(log, message)
+
+    web_tab = session.request("GET", "/window")
+    session.go(web_page + "replies")
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+    tab_id = json.loads(send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="runtime.sendMessage", arguments='["where"]'))["tabId"]
+
+    session.new_tab()
+    extension_tab = session.request("GET", "/window")
+    session.go(f"chrome-extension://{trust_id}/frame.html")
+    session.wait_for("return typeof chrome?.runtime?.sendMessage", lambda value: value == "function", "chrome.runtime")
+
+    def forge_from_other_site(**fields):
+        session.new_tab()
+        session.go(other_site_page + "forger")
+        # NB: The renderer may die while it runs the script, so the command may fail.
+        helpers["request"](session.port, "POST", f"/session/{session.id}/execute/async", {"script": SEND_EXTENSION_IPC, "args": [message, fields]})
+
+    # An answer to an event the browser never sent.
+    forge_from_other_site(dispatch_id=str(2**62), has_response=False)
+    expect_kill(log, message, kills := kills + 1)
+    print("PASS: the browser kills a renderer that answers an event it never sent")
+
+    # An answer to an event sent to another page: the content script holds its answer, which the sender still gets.
+    session.switch_to(web_tab)
+    before = len(trust_events(extension_events_received(session), trust_id, "runtime.onMessage"))
+    session.switch_to(extension_tab)
+    session.run(f"window.answer = undefined; chrome.runtime.sendMessage({{ toTab: {tab_id}, message: {{ hold: 2000 }} }}).then(answer => window.answer = answer)")
+    session.switch_to(web_tab)
+    # NB: The browser sends the message only to the tab's content script here, the one runtime.onMessage this process gets.
+    held = wait_until(lambda: trust_events(extension_events_received(session), trust_id, "runtime.onMessage"), lambda records: len(records) > before, "the held message")
+    dispatch_id = held[-1]["dispatchId"]
+    forge_from_other_site(dispatch_id=dispatch_id, has_response=True, response_json='{"from": "forger"}')
+    expect_kill(log, message, kills := kills + 1)
+    session.switch_to(extension_tab)
+    answer = session.wait_for("return window.answer", lambda value: value is not None, "the held answer")
+    assert answer == {"answer": {"from": "content script", "held": True}}, answer
+    print("PASS: the browser kills a renderer that answers an event sent to another page, and takes the answer of the one sent it")
+
+    # The results of an injection, for a frame the page was not sent it for.
+    session.new_tab()
+    inject_tab = session.request("GET", "/window")
+    session.go(other_site_page + "injected-late")
+    session.switch_to(extension_tab)
+    session.run(f"chrome.runtime.sendMessage({{ injectWithDelay: {json.dumps(other_site_page + 'injected-late')}, delay: 5000 }})")
+    session.switch_to(inject_tab)
+    records = session.wait_for("return internals.extensionEventsReceivedForTesting()", lambda value: '"inject_into_extension_frames"' in value, "the injection")
+    dispatch_id = [r for r in json.loads(records) if r["message"] == "inject_into_extension_frames"][-1]["dispatchId"]
+    helpers["request"](session.port, "POST", f"/session/{session.id}/execute/async", {"script": SEND_EXTENSION_IPC, "args": [message, {"dispatch_id": dispatch_id, "has_response": True, "response_json": '[{"frameId": 987654321, "result": "forged"}]'}]})
+    expect_kill(log, message, kills := kills + 1)
+    print("PASS: the browser kills a renderer that reports injection results for a frame it was not sent the injection for")
+
+    # The frames that took a port, naming a frame the page was not offered it for. The page's own script answers before
+    # its content script can, as it polls for the offer.
+    session.switch_to(web_tab)
+    session.run("""
+        const channel = new MessageChannel();
+        const seen = new Set(JSON.parse(internals.extensionEventsReceivedForTesting()).filter(r => r.event === "runtime.onConnect").map(r => r.dispatchId));
+        channel.port1.onmessage = () => {
+            const offer = JSON.parse(internals.extensionEventsReceivedForTesting()).find(r => r.event === "runtime.onConnect" && !seen.has(r.dispatchId));
+            if (!offer)
+                return channel.port2.postMessage(0);
+            internals.sendExtensionIpcForTesting("did_finish_extension_event", JSON.stringify({ dispatch_id: offer.dispatchId, has_response: true, response_json: "[987654321]" }));
+        };
+        channel.port2.postMessage(0);
+    """)
+    session.switch_to(extension_tab)
+    session.run(f"chrome.runtime.sendMessage({{ connectToTab: {tab_id} }})")
+    expect_kill(log, message, kills := kills + 1)
+    print("PASS: the browser kills a renderer that says a port was taken in a frame it wasn't offered it for")
+
+# A port's ends are the documents that opened and took it. No other process may use it, even naming the frame and
+# document of an end, and the next document of an end's frame may not either.
+def check_ports_bound_to_documents(session, web_page, other_site_page, trust_id):
+    # A page of 127.0.0.1, where Trust's content script runs, framing a page of another site.
+    session.go(web_page + "embed?" + urllib.parse.urlencode({"src": other_site_page + "port-forger"}))
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+    port_id = "5" * 32
+
+    def port_call(api, arguments, **context):
+        return send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api=api, arguments=json.dumps(arguments), context=context)
+
+    def from_frame(function):
+        session.request("POST", "/frame", {"id": 0})
+        try:
+            return function()
+        finally:
+            session.request("POST", "/frame/parent", {})
+
+    # The content script opens a port to the background page, which echoes what it is sent.
+    assert not port_call("runtime.connect", [port_id, "bound"]).startswith("error")
+    assert not port_call("runtime.port.postMessage", [port_id, "hello"]).startswith("error")
+
+    def echoes():
+        return [r for r in trust_events(extension_events_received(session), trust_id, "runtime.port.onMessage") if port_id in r["arguments"]]
+
+    end = json.loads(wait_until(echoes, lambda records: records, "the echo")[-1]["target"])["frames"][0]
+
+    # The process of the frame of another site may not post on the port, even naming the frame and document of the end.
+    for context in ({}, {"frameId": end["frameId"], "documentId": end["documentId"], "contextType": "content_script"}):
+        result = from_frame(lambda: port_call("runtime.port.postMessage", [port_id, "forged"], **context))
+        assert isinstance(result, str) and result.startswith("error"), f"{context}: {result}"
+    print("PASS: a process that hosts no end of a port may not post on it")
+
+    # The tab's next document may not use the port its old document opened.
+    session.go(web_page + "port-next")
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script in the next document")
+    for context in ({}, {"documentId": end["documentId"]}):
+        result = port_call("runtime.port.postMessage", [port_id, "after"], **context)
+        assert isinstance(result, str) and result.startswith("error"), f"{context}: {result}"
+    print("PASS: the next document of a frame may not use the port its old document opened")
+
+
+# A page that closes, as its process crashes, answers nothing it was sent. The browser gives up on it at once, and the
+# sender hears so, as in Chromium.
+def check_closed_page_forgets_dispatches(session, web_page, trust_id):
+    web_tab = session.request("GET", "/window")
+    session.go(web_page + "crashes")
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+    tab_id = json.loads(send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="runtime.sendMessage", arguments='["where"]'))["tabId"]
+
+    session.new_tab()
+    extension_tab = session.request("GET", "/window")
+    session.go(f"chrome-extension://{trust_id}/frame.html")
+    session.wait_for("return typeof chrome?.runtime?.sendMessage", lambda value: value == "function", "chrome.runtime")
+    session.run(f"window.answer = undefined; chrome.runtime.sendMessage({{ toTab: {tab_id}, message: {{ hold: 60000 }} }}).then(answer => {{ window.answer = answer; window.answeredAt = Date.now(); }})")
+
+    # The content script holds its answer, and its process crashes.
+    session.switch_to(web_tab)
+    session.wait_for("return document.documentElement.dataset.trustReceived ?? '[]'", lambda value: {"hold": 60000} in json.loads(value), "the held message")
+    crashed_at = time.time() * 1000
+    # NB: The renderer dies while it runs the script, so the command fails.
+    helpers["request"](session.port, "POST", f"/session/{session.id}/execute/sync", {"script": "internals.sendBadIpcMessageForTesting('cookie-request-unknown-page-id')", "args": []})
+
+    session.switch_to(extension_tab)
+    answer = session.wait_for("return [window.answer, window.answeredAt]", lambda value: value[0] is not None, "the answer after the crash")
+    assert "error" in answer[0], f"The sender got an answer from a page that crashed: {answer[0]}"
+    assert answer[1] - crashed_at < 1000, f"The sender heard of the crash {answer[1] - crashed_at:.0f} ms after it"
+    print("PASS: a message to a page that closes while it holds the answer fails at once")
 
 
 # A click gives the page one press, which opens one link in a new tab however many clicks its script dispatches. That
@@ -1842,6 +2300,7 @@ def main():
                 "xext-bad-ext",
                 "reg-ext",
                 "leak-ext",
+                "commit-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -1857,10 +2316,12 @@ def main():
                 check_content_scripts(session, web_page, ids["marker"])
                 check_extension_pages(session, web_page, ids["marker"])
                 check_messaging(session, ids["message"])
+                check_file_access_opt_in(session, ids["marker"], work)
+                check_private_browsing_opt_in(session, ids["marker"], work)
                 set_enabled(session, ids["marker"], False)
 
             with browser(webdriver_binary, work, ("mark-ext", "msg-ext", "second-ext")) as session:
-                check_state_after_restart(session, web_page, ids["marker"])
+                check_state_after_restart(session, web_page, work, ids["marker"])
                 check_reload_and_remove(session, web_page, work, ids["marker"])
                 check_try_again(session, broken, good_manifest)
 
@@ -1870,6 +2331,7 @@ def main():
                 commands_id = ids["commands"]
                 check_notifications_api(session, ids["notifications"], commands_id)
                 check_commands(session, web_page, commands_id)
+                check_active_tab_on_local_files(session, work, commands_id)
                 check_changing_shortcuts(session, web_page, commands_id)
 
             with browser(webdriver_binary, work, ("leak-ext",)) as session:
@@ -1880,6 +2342,7 @@ def main():
                 check_mv3_apis(session, web_page, mv3_id)
                 check_context_menu(session, web_page, mv3_id)
                 check_windows(session, web_page, mv3_id)
+                check_invalid_url_patterns(session, mv3_id)
                 check_webauthn_interfaces(session, web_page)
 
             # Trust's content script runs on 127.0.0.1 only, so localhost is a page of another site that hosts none.
@@ -1891,6 +2354,17 @@ def main():
                 check_ipc_harness(session, web_page, other_site_page, log, trust_id)
                 check_same_document_urls(session, web_page, other_site_page, log, trust_id)
                 check_injected_scripts_stay_with_their_document(session, other_site_page, trust_id)
+                check_ports_bound_to_documents(session, web_page, other_site_page, trust_id)
+
+            log = work / "recipients.log"
+            with browser(webdriver_binary, work, ("trust-ext", "war-ext"), "--expose-internals-object", log=log) as session:
+                ids = extension_ids(session, 2)
+                check_event_recipients(session, web_page, other_site_page, ids["trust"], ids["war"])
+                check_event_replies(session, web_page, other_site_page, log, ids["trust"])
+                check_closed_page_forgets_dispatches(session, web_page, ids["trust"])
+
+            with browser(webdriver_binary, work, ("commit-ext",)) as session:
+                check_injections_follow_commits(session, web_page, other_site_page, extension_ids(session, 1)["committer"])
 
             log = work / "frames.log"
             with browser(webdriver_binary, work, ("frames-ext",), log=log) as session:

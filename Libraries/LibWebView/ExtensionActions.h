@@ -54,7 +54,8 @@ public:
 
     // The buttons of the extensions that have one, as JSON for the UI: for each, what it shows in every tab, what it
     // shows instead in particular tabs, and whether it is pinned. The pinned buttons come first, in the order given.
-    String serialized(ReadonlySpan<LoadedExtension>, ReadonlySpan<String> pinned_extension_ids);
+    // NB: Private windows show the buttons only of the extensions allowed in private browsing.
+    String serialized(ReadonlySpan<LoadedExtension>, ReadonlySpan<String> pinned_extension_ids, ReadonlySpan<String> allowed_in_private_ids = {});
 
     // Called whenever what a button shows changes, once for each change or run of changes.
     Function<void()> on_change;

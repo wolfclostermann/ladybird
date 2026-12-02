@@ -53,6 +53,12 @@ void ExtensionsUI::register_interfaces()
     register_interface("setExtensionEnabled"_string, WebUIActivation::Consumed, [this](auto const& data) {
         set_extension_enabled(data);
     });
+    register_interface("setExtensionFileAccess"_string, WebUIActivation::Consumed, [this](auto const& data) {
+        set_extension_file_access(data);
+    });
+    register_interface("setExtensionAllowedInPrivate"_string, WebUIActivation::Consumed, [this](auto const& data) {
+        set_extension_allowed_in_private(data);
+    });
     register_interface("removeExtension"_string, WebUIActivation::Consumed, [this](auto const& data) {
         remove_extension(data);
     });
@@ -151,6 +157,9 @@ static JsonObject serialize_extension(LoadedExtension const& extension, bool ena
     JsonObject serialized;
     serialized.set("id"sv, extension.id);
     serialized.set("enabled"sv, enabled);
+    serialized.set("fileAccess"sv, extension.file_access);
+    serialized.set("allowedInPrivate"sv, Application::the().is_extension_allowed_in_private(extension.id));
+    serialized.set("keptOutOfPrivate"sv, manifest_keeps_out_of_private_browsing(extension));
     serialized.set("name"sv, extension_display_text(extension.name, maximum_extension_name_length, extension.id));
     serialized.set("version"sv, extension.version);
     serialized.set("description"sv, extension_display_text(manifest.get_string("description"sv).value_or({}), maximum_extension_description_length));
@@ -301,6 +310,34 @@ void ExtensionsUI::set_extension_enabled(JsonValue const& data)
 
     if (auto result = Application::the().set_extension_enabled(*id, *enabled); result.is_error())
         report_failure(*enabled ? "turn on"sv : "turn off"sv, *id, result.error());
+    load_extensions();
+}
+
+void ExtensionsUI::set_extension_file_access(JsonValue const& data)
+{
+    if (!data.is_object())
+        return;
+    auto id = data.as_object().get_string("id"sv);
+    auto allowed = data.as_object().get_bool("allowed"sv);
+    if (!id.has_value() || !allowed.has_value())
+        return;
+
+    if (auto result = Application::the().set_extension_file_access(*id, *allowed); result.is_error())
+        report_failure(*allowed ? "allow access to file URLs for"sv : "take access to file URLs from"sv, *id, result.error());
+    load_extensions();
+}
+
+void ExtensionsUI::set_extension_allowed_in_private(JsonValue const& data)
+{
+    if (!data.is_object())
+        return;
+    auto id = data.as_object().get_string("id"sv);
+    auto allowed = data.as_object().get_bool("allowed"sv);
+    if (!id.has_value() || !allowed.has_value())
+        return;
+
+    if (auto result = Application::the().set_extension_allowed_in_private(*id, *allowed); result.is_error())
+        report_failure(*allowed ? "allow private browsing for"sv : "take private browsing from"sv, *id, result.error());
     load_extensions();
 }
 

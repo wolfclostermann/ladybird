@@ -94,6 +94,13 @@ Optional<String> ExtensionContextMenus::apply_properties(Item& item, JsonObject 
     strings("targetUrlPatterns"sv, item.target_url_patterns);
     if (error.has_value())
         return error;
+    // As in Chromium, a URL pattern that is not one is an error, rather than one that matches nothing.
+    for (auto const* patterns : { &item.document_url_patterns, &item.target_url_patterns }) {
+        for (auto const& pattern : *patterns) {
+            if (Web::Extensions::MatchPattern::parse(pattern, Web::Extensions::MatchPatternKind::Filter).is_error())
+                return MUST(String::formatted("Invalid url pattern '{}'", pattern));
+        }
+    }
 
     if (item.type != "separator"sv && item.title.is_empty())
         return "Menu items other than separators need a title"_string;

@@ -881,18 +881,30 @@ void complete_api_call(u64 call_id, bool is_error, String const& payload)
     }));
 }
 
+// The UI process names the contexts an event is for, as {"frames": [{"frameId", "documentId", "contextType"}]}: each a
+// frame's document and what it is to the extension, as the UI process knows them. A context whose document the frame
+// no longer shows is passed over.
 void dispatch_event(Page& page, String const& extension_id, String const& target_json, String const& event, String const& arguments_json, Function<void(Optional<String>)> on_complete)
 {
-    Optional<String> context_type;
-    Optional<u64> frame_id;
-    Optional<u64> excluded_frame_id;
+    struct Wanted {
+        u64 frame_id { 0 };
+        String document_id;
+        ExtensionContext::Type type;
+    };
+    Vector<Wanted> wanted;
     if (auto target = JsonParser::parse(target_json); !target.is_error() && target.value().is_object()) {
-        auto const& object = target.value().as_object();
-        if (auto type = object.get_string("contextType"sv); type.has_value())
-            context_type = *type;
-        frame_id = object.get_integer<u64>("frameId"sv);
-        // The frame that sent a message doesn't receive it.
-        excluded_frame_id = object.get_integer<u64>("excludeFrameId"sv);
+        if (auto frames = target.value().as_object().get_array("frames"sv); frames.has_value()) {
+            frames->for_each([&](JsonValue const& frame) {
+                if (!frame.is_object())
+                    return;
+                auto frame_id = frame.as_object().get_integer<u64>("frameId"sv);
+                auto document_id = frame.as_object().get_string("documentId"sv);
+                auto type = frame.as_object().get_string("contextType"sv);
+                if (!frame_id.has_value() || !document_id.has_value() || !type.has_value())
+                    return;
+                wanted.append({ *frame_id, *document_id, *type == "content_script"sv ? ExtensionContext::Type::ContentScript : ExtensionContext::Type::ExtensionPage });
+            });
+        }
     }
 
     Vector<GC::Root<ExtensionContext>> contexts;
@@ -904,12 +916,12 @@ void dispatch_event(Page& page, String const& extension_id, String const& target
         auto context = document->extension_context(extension_id);
         if (!context)
             continue;
-        if (context_type.has_value() && *context_type != (context->type() == ExtensionContext::Type::ContentScript ? "content_script"sv : "extension_page"sv))
-            continue;
         auto document_frame_id = frame_id_of(*document);
-        if (frame_id.has_value() && *frame_id != document_frame_id)
-            continue;
-        if (excluded_frame_id.has_value() && *excluded_frame_id == document_frame_id)
+        auto document_id = serialize_document_id(document->id());
+        auto is_wanted = any_of(wanted, [&](auto const& entry) {
+            return entry.frame_id == document_frame_id && entry.document_id == document_id && entry.type == context->type();
+        });
+        if (!is_wanted)
             continue;
         contexts.append(GC::make_root(*context));
         frame_ids.append(document_frame_id);
