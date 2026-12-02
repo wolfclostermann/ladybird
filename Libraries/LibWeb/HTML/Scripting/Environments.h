@@ -226,6 +226,7 @@ bool is_scripting_disabled(EnvironmentSettingsObject const&);
 void prepare_to_run_script(EnvironmentSettingsObject&);
 void clean_up_after_running_script(EnvironmentSettingsObject const&);
 WEB_API void prepare_to_run_callback(EnvironmentSettingsObject&);
+WEB_API JS::ExecutionContext* top_most_script_having_execution_context(JS::VM&);
 WEB_API void clean_up_after_running_callback(EnvironmentSettingsObject const&);
 WEB_API bool module_type_allowed(EnvironmentSettingsObject const&, Utf16View module_type);
 

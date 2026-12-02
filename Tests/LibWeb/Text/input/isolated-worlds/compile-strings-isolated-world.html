@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        removeTestErrorHandler();
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        // A function of the isolated world, leaked on purpose: its constructor's constructor is the isolated world's
+        // Function, and from that, its eval and the other dynamic function constructors.
+        internals.leakValueFromIsolatedWorldForTesting(1, "(() => {})", "isoFunction");
+        internals.leakValueFromIsolatedWorldForTesting(1, "eval", "isoEval");
+        internals.leakValueFromIsolatedWorldForTesting(1, "JSON", "isoJSON");
+        internals.leakValueFromIsolatedWorldForTesting(1, "(async () => {})", "isoAsyncFunction");
+        const IsoFunction = isoFunction.constructor;
+        const code = "return globalThis.__iso";
+        const attempt = (name, steps) => {
+            try {
+                const result = steps();
+                println(`${name}: ${typeof result === "function" ? `compiled, returns ${result()}` : result}`);
+            } catch (e) {
+                println(`${name}: ${e.name}`);
+            }
+        };
+
+        attempt("Function", () => IsoFunction(code));
+        attempt("new Function", () => new IsoFunction(code));
+        attempt("AsyncFunction", () => new isoAsyncFunction.constructor(code));
+        attempt("eval", () => isoEval("globalThis.__iso"));
+        // NB: A reviver is called with the key, which is empty, and the value: Function("", code).
+        attempt("through the page's JSON.parse", () => JSON.parse(JSON.stringify(code), IsoFunction));
+        attempt("through the isolated world's JSON.parse", () => isoJSON.parse(JSON.stringify(code), IsoFunction));
+        attempt("through Reflect.apply", () => Reflect.apply(IsoFunction, null, [code]));
+        let viaPromise;
+        try {
+            viaPromise = await Promise.resolve(code).then(IsoFunction);
+            println(`through a promise job: compiled, returns ${viaPromise()}`);
+        } catch (e) {
+            println(`through a promise job: ${e.name}`);
+        }
+
+        // The isolated world compiles its own code, and the page its own.
+        println(`the isolated world's own new Function: ${evaluate("new Function('return 1 + 1')()")}`);
+        println(`the isolated world's own eval: ${evaluate("eval('2 + 2')")}`);
+        println(`the page's own new Function: ${new Function("return 3")()}`);
+        done();
+    });
+</script>
