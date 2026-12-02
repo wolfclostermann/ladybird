@@ -1,6 +1,8 @@
 self-hosted-runner:
   labels:
     - blacksmith-*
+    # A GitHub-hosted preview image that actionlint does not know yet: https://github.com/actions/runner-images/issues/14404
+    - xcode-27
 paths:
   .github/workflows/backport.yml:
     ignore:
