@@ -131,6 +131,16 @@ def row_text(session, extension_id):
     return session.run(f"return document.querySelector(`.extension[data-id='{extension_id}']`)?.textContent ?? ''")
 
 
+# about:extensions draws its rows once the browser answers the page's loadExtensions message, which it sends after the
+# page has loaded, so a navigation to it can finish before they are there.
+def shown_row_text(session, extension_id):
+    return session.wait_for(
+        f"return document.querySelector(`.extension[data-id='{extension_id}']`)?.textContent ?? ''",
+        lambda text: text != "",
+        f"the row of {extension_id} on about:extensions",
+    )
+
+
 def version_shown(session, extension_id):
     session.go("about:extensions")
     return session.wait_for(
@@ -323,7 +333,7 @@ def check_impostors(webdriver_binary, store, owner_key, other_key, extension_id)
             session.run("chrome.runtime.reload()")
             time.sleep(1)
             session.go("about:extensions")
-            assert "Impostor" in row_text(session, extension_id)
+            assert "Impostor" in shown_row_text(session, extension_id), row_text(session, extension_id)
             assert make_crx["extension_id"](make_crx["public_key_der"](str(other_key))) not in session.run(
                 "return [...document.querySelectorAll('.extension')].map(row => row.dataset.id).join()"
             )

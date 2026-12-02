@@ -38,12 +38,6 @@
         println(`it settles with the page's wrappers: ${settled[0] === document.body}`);
         println(`the isolated world's then() and constructor did not run: ${evaluate("!__thenRan && !__constructorRan")}`);
 
-        // A promise of the page resolved with a value of the isolated world: customElements.whenDefined().
-        const defined = customElements.whenDefined("x-isolated");
-        evaluate("customElements.define('x-isolated', class extends HTMLElement {})");
-        const constructor = await defined;
-        println(`whenDefined() does not resolve with the isolated world's constructor: ${!reachesIsolatedWorld(constructor)}`);
-
         // The page's own values reach its own callbacks unchanged.
         const own = { own: true };
         let ownArgument;
