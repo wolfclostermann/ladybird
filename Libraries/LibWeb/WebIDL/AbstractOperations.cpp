@@ -17,6 +17,7 @@
 #include <LibJS/Runtime/FunctionObject.h>
 #include <LibJS/Runtime/TypedArray.h>
 #include <LibJS/Runtime/ValueInlines.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -182,6 +183,31 @@ static JS::Completion refuse_callback_from_inactive_window(JS::Realm& realm)
 }
 
 // https://webidl.spec.whatwg.org/#call-a-user-objects-operation
+// AD-HOC: The this value and the arguments of a callback, as script of the callback's realm may see them. The caller
+//         makes them, often from values that an object both worlds reach holds, such as an ErrorEvent's error.
+//         Bindings::value_for_world() keeps values of another wrapper world from reaching the callback.
+class CallbackArgumentsForWorld {
+public:
+    CallbackArgumentsForWorld(JS::Realm& realm, Optional<JS::Value>& this_argument, ReadonlySpan<JS::Value> args)
+        : m_args(args)
+    {
+        if (!Bindings::isolated_worlds_exist()) [[likely]]
+            return;
+        if (this_argument.has_value())
+            this_argument = Bindings::value_for_world(realm, *this_argument);
+        m_adapted_args.ensure_capacity(args.size());
+        for (auto argument : args)
+            m_adapted_args.append(Bindings::value_for_world(realm, argument));
+        m_args = m_adapted_args.span();
+    }
+
+    ReadonlySpan<JS::Value> args() const { return m_args; }
+
+private:
+    ReadonlySpan<JS::Value> m_args;
+    GC::RootVector<JS::Value> m_adapted_args;
+};
+
 JS::Completion call_user_object_operation(CallbackType& callback, Utf16FlyString const& operation_name, Optional<JS::Value> this_argument, ReadonlySpan<JS::Value> args, RefuseCallbackFromInactiveWindow refuse_from_inactive_window)
 {
     // 1. Let completion be an uninitialized variable.
@@ -196,6 +222,8 @@ JS::Completion call_user_object_operation(CallbackType& callback, Utf16FlyString
 
     // 4. Let realm be O’s associated realm.
     auto& realm = callback.associated_realm();
+
+    CallbackArgumentsForWorld arguments_for_world { object->shape().realm(), this_argument, args };
 
     // 5. Let relevant settings be realm’s settings object.
     auto& relevant_settings = HTML::principal_realm_settings_object(realm);
@@ -245,7 +273,7 @@ JS::Completion call_user_object_operation(CallbackType& callback, Utf16FlyString
     //        For simplicity, we currently make the caller do this. However, this means we can't throw exceptions at this point like the spec wants us to.
 
     // 12. Let callResult be Call(X, thisArg, esArgs).
-    auto call_result = JS::call(object->vm(), as<JS::FunctionObject>(*actual_function_object), this_argument.value(), args);
+    auto call_result = JS::call(object->vm(), as<JS::FunctionObject>(*actual_function_object), this_argument.value(), arguments_for_world.args());
 
     // 13. If callResult is an abrupt completion, set completion to callResult and jump to the step labeled return.
     if (call_result.is_throw_completion()) {
@@ -341,9 +369,10 @@ static auto invoke_callback_impl(CallbackType& callback, Optional<JS::Value> thi
 
     // FIXME: 10. Let jsArgs be the result of converting args to a JavaScript arguments list.
     //            If this throws an exception, set completion to the completion value representing the thrown exception and jump to the step labeled return.
+    CallbackArgumentsForWorld arguments_for_world { realm, this_argument, args };
 
     // 11. Let callResult be Call(F, thisArg, jsArgs).
-    auto call_result = JS::call(function_object->vm(), as<JS::FunctionObject>(*function_object), this_argument.value(), args);
+    auto call_result = JS::call(function_object->vm(), as<JS::FunctionObject>(*function_object), this_argument.value(), arguments_for_world.args());
 
     // 12. If callResult is an abrupt completion, set completion to callResult and jump to the step labeled return.
     // 13. Set completion to the result of converting callResult.[[Value]] to an IDL value of the same type as callable’s
@@ -468,8 +497,11 @@ JS::Completion construct(CallbackType& callable, ReadonlySpan<JS::Value> args)
     // FIXME: 9. Let jsArgs be the result of converting args to a JavaScript arguments list. If this throws an exception, set completion to the completion value representing the thrown exception and jump to the step labeled return.
     //        For simplicity, we currently make the caller do this. However, this means we can't throw exceptions at this point like the spec wants us to.
 
+    Optional<JS::Value> no_this_argument;
+    CallbackArgumentsForWorld arguments_for_world { realm, no_this_argument, args };
+
     // 10. Let callResult be Completion(Construct(F, jsArgs)).
-    auto call_result = JS::construct(function_object->vm(), as<JS::FunctionObject>(*function_object), args);
+    auto call_result = JS::construct(function_object->vm(), as<JS::FunctionObject>(*function_object), arguments_for_world.args());
 
     // 11. If callResult is an abrupt completion, set completion to callResult and jump to the step labeled return.
     if (call_result.is_throw_completion()) {

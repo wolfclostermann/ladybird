@@ -12,6 +12,7 @@
 #include <LibJS/Runtime/PromiseCapability.h>
 #include <LibJS/Runtime/PromiseConstructor.h>
 #include <LibJS/Runtime/Realm.h>
+#include <LibWeb/Bindings/CrossWorld.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/ExceptionReporter.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
@@ -152,7 +153,9 @@ void resolve_promise(JS::Realm& realm, Promise const& promise, JS::Value value)
     // 3. Perform ! Call(p.[[Resolve]], undefined, « value »).
     // AD-HOC: We perform SafePromiseResolve instead, which never runs script.
     //         See https://github.com/whatwg/webidl/pull/1645
-    MUST(JS::safe_promise_resolve(vm, promise, value));
+    // AD-HOC: The value can be one that an object both worlds reach holds, such as a custom element's constructor, which
+    //         script of the promise's world must not get if it is of another wrapper world.
+    MUST(JS::safe_promise_resolve(vm, promise, Bindings::value_for_world(promise.promise()->shape().realm(), value)));
 }
 
 void resolve_promise(Promise const& promise, JS::Value value)
@@ -166,7 +169,8 @@ void reject_promise(JS::Realm& realm, Promise const& promise, JS::Value reason)
     auto& vm = realm.vm();
 
     // 1. Perform ! Call(p.[[Reject]], undefined, « r »).
-    MUST(JS::call(vm, *promise.reject(), JS::js_undefined(), reason));
+    // AD-HOC: As for resolve_promise(), the reason is passed through the cross-world gate.
+    MUST(JS::call(vm, *promise.reject(), JS::js_undefined(), Bindings::value_for_world(promise.promise()->shape().realm(), reason)));
 }
 
 void reject_promise(JS::Realm& realm, Promise const& promise, GC::Ref<DOMException> exception)

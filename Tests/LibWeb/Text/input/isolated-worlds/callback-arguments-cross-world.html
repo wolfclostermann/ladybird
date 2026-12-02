@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        // The isolated world's errors reach the page's error handlers in this test.
+        removeTestErrorHandler();
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        const reachesIsolatedWorld = value => {
+            try {
+                return value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+
+        // L2b: the fifth argument of window.onerror is passed to the handler outside the bindings.
+        let fifthArgument;
+        window.onerror = (message, source, line, column, error) => { fifthArgument = error; return true; };
+        evaluate("throw { body: document.body, fn() {} }");
+        window.onerror = null;
+        println(`onerror's error is not the isolated world's: ${!reachesIsolatedWorld(fifthArgument)}`);
+        println(`onerror's error is a copy with the page's wrappers: ${fifthArgument.body === document.body && fifthArgument.fn === null}`);
+
+        // A promise of the isolated world whose then() and constructor were replaced becomes a promise of the page that
+        // follows it without running either.
+        let thrownPromise;
+        window.onerror = (message, source, line, column, error) => { thrownPromise = error; return true; };
+        evaluate(`const promise = Promise.resolve([document.body]);
+            promise.then = () => { globalThis.__thenRan = true; };
+            promise.constructor = function () { globalThis.__constructorRan = true; };
+            globalThis.__thenRan = false;
+            globalThis.__constructorRan = false;
+            throw promise;`);
+        window.onerror = null;
+        println(`the promise is the page's: ${thrownPromise instanceof Promise && thrownPromise.constructor === Promise && !reachesIsolatedWorld(thrownPromise)}`);
+        const settled = await thrownPromise;
+        println(`it settles with the page's wrappers: ${settled[0] === document.body}`);
+        println(`the isolated world's then() and constructor did not run: ${evaluate("!__thenRan && !__constructorRan")}`);
+
+        // A promise of the page resolved with a value of the isolated world: customElements.whenDefined().
+        const defined = customElements.whenDefined("x-isolated");
+        evaluate("customElements.define('x-isolated', class extends HTMLElement {})");
+        const constructor = await defined;
+        println(`whenDefined() does not resolve with the isolated world's constructor: ${!reachesIsolatedWorld(constructor)}`);
+
+        // The page's own values reach its own callbacks unchanged.
+        const own = { own: true };
+        let ownArgument;
+        window.onerror = (message, source, line, column, error) => { ownArgument = error; return true; };
+        dispatchEvent(new ErrorEvent("error", { error: own }));
+        window.onerror = null;
+        println(`the page's own onerror error is unchanged: ${ownArgument === own}`);
+        const ownDefined = customElements.whenDefined("x-page");
+        class PageElement extends HTMLElement {}
+        customElements.define("x-page", PageElement);
+        println(`whenDefined() resolves with the page's own constructor: ${(await ownDefined) === PageElement}`);
+
+        done();
+    });
+</script>
