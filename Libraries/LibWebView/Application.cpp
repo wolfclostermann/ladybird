@@ -2115,7 +2115,7 @@ ErrorOr<IPC::File> Application::open_favicon_for_extension(LoadedExtension const
         return Error::from_errno(EINVAL);
 
     // FIXME: Chromium serves a default icon for a page without a favicon.
-    auto png = m_extension_host.favicon_png_for_page(*page_url, size);
+    auto png = m_extension_host.favicon_png_for_page(extension, *page_url, size);
     if (!png.has_value())
         return Error::from_errno(ENOENT);
     return file_with_contents(png->bytes());

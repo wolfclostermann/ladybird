@@ -24,6 +24,7 @@
 #include <LibWebCommon/Forward.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/Page/PageId.h>
+#include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/ExtensionBackgroundLifetimes.h>
 #include <LibWebView/Forward.h>
@@ -91,7 +92,7 @@ public:
 
     // The favicon of a page, as PNG no larger than size pixels on either side: what a tab showing the page shows, or
     // else what the history keeps.
-    Optional<ByteBuffer> favicon_png_for_page(URL::URL const&, int size);
+    Optional<ByteBuffer> favicon_png_for_page(LoadedExtension const&, URL::URL const&, int size);
 
     // The toolbar buttons of extensions, as JSON for the UI.
     String serialized_actions();
@@ -293,6 +294,10 @@ private:
     // Dispatches the event to the background page's own document, if it has loaded.
     void dispatch_event_to_background_document(String const& extension_id, StringView event, Function<void(Optional<String>)> on_complete = [](auto) { });
     void broadcast_to_extension_pages(StringView event, JsonArray const& arguments);
+    // Tells the extensions that may see a tab of the session of an event about the tab, each with the arguments it
+    // gives for the extension, if any.
+    void broadcast_about_tab(IsPrivate, StringView event, Function<Optional<JsonArray>(LoadedExtension const&)> const& arguments_for);
+    void send_event_to_extension_pages(LoadedExtension const&, StringView event, JsonArray const& arguments);
     void tab_did_update(ViewImplementation&, JsonObject change_info);
     void grant_active_tab(LoadedExtension const&, ViewImplementation&);
 
@@ -349,8 +354,9 @@ private:
     HashMap<String, u64> m_pending_permission_prompts;
     u64 m_next_permission_prompt { 0 };
 
-    // The tabs that extensions were told of, which they are told are gone once they are.
-    HashTable<u64> m_announced_tabs;
+    // The tabs that extensions were told of, which they are told are gone once they are, with their sessions, as the
+    // extensions that may see them are told.
+    HashMap<u64, IsPrivate> m_announced_tabs;
     // The tabs that tabs.move or tabs.update asked the UI to move, until it reports the new order.
     HashTable<u64> m_requested_tab_moves;
     // What the UI last reported of the tabs and windows the user may reopen, most recently closed first.
@@ -404,6 +410,6 @@ private:
 };
 
 // The tab object of a view, as the tabs API describes one: https://developer.chrome.com/docs/extensions/reference/api/tabs#type-Tab
-WEBVIEW_API JsonObject tab_object_for(ViewImplementation&, size_t index);
+WEBVIEW_API JsonObject tab_object_for(LoadedExtension const&, ViewImplementation&, size_t index);
 
 }

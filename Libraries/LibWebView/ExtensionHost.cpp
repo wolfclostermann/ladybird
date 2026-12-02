@@ -53,9 +53,18 @@ static i64 window_id_of_view(ViewImplementation const& view)
 
 static bool is_tab_view(ViewImplementation const&);
 
+// Whether the extension may see the view's tab: every extension sees the tabs of the regular session, and only those the
+// user allowed in private browsing see its tabs, as in Chromium and Firefox. Every API that tells of tabs, and every
+// event about one, goes by this.
+static bool extension_may_see_view(LoadedExtension const& extension, ViewImplementation const& view)
+{
+    return Application::the().extension_may_see_session(extension.id, view.is_private());
+}
+
 // The views that show tabs, in the order the extension APIs index them: the order of the UI's tab strips. Views the UI
 // hasn't placed yet follow, oldest first. Views without a window, such as those of background pages, are not tabs.
-static Vector<ViewImplementation&> tab_views()
+// NB: The extension APIs go by tab_views(extension), which leaves out the tabs an extension may not see.
+static Vector<ViewImplementation&> all_tab_views()
 {
     Vector<ViewImplementation&> views;
     auto tab_order = Application::the().tab_order();
@@ -76,9 +85,18 @@ static Vector<ViewImplementation&> tab_views()
     return views;
 }
 
-static Optional<ViewImplementation&> tab_view_with_id(i64 tab_id)
+// The tabs the extension may see, in that order. Their indices count only these, so a tab the extension may not see
+// shifts no index.
+static Vector<ViewImplementation&> tab_views(LoadedExtension const& extension)
 {
-    for (auto& view : tab_views()) {
+    auto views = all_tab_views();
+    views.remove_all_matching([&](auto const& view) { return !extension_may_see_view(extension, view); });
+    return views;
+}
+
+static Optional<ViewImplementation&> tab_view_with_id(LoadedExtension const& extension, i64 tab_id)
+{
+    for (auto& view : tab_views(extension)) {
         if (static_cast<i64>(view.view_id()) == tab_id)
             return view;
     }
@@ -100,10 +118,10 @@ static bool view_is_active(ViewImplementation& view)
 }
 
 // The tab that a call without a tab ID acts on: the active one, as Chromium picks in the current window.
-static Optional<ViewImplementation&> active_tab_view()
+static Optional<ViewImplementation&> active_tab_view(LoadedExtension const& extension)
 {
     Optional<ViewImplementation&> first_tab;
-    for (auto& view : tab_views()) {
+    for (auto& view : tab_views(extension)) {
         if (view_is_active(view))
             return view;
         if (!first_tab.has_value())
@@ -112,12 +130,12 @@ static Optional<ViewImplementation&> active_tab_view()
     return first_tab;
 }
 
-static Optional<ViewImplementation&> tab_view_for_argument(JsonValue const& tab_id)
+static Optional<ViewImplementation&> tab_view_for_argument(LoadedExtension const& extension, JsonValue const& tab_id)
 {
     if (tab_id.is_null())
-        return active_tab_view();
+        return active_tab_view(extension);
     if (auto id = tab_id.get_integer<i64>(); id.has_value())
-        return tab_view_with_id(*id);
+        return tab_view_with_id(extension, *id);
     return {};
 }
 
@@ -144,7 +162,7 @@ static JsonObject frame_details_for(CanonicalNavigable const& navigable)
     return frame;
 }
 
-JsonObject tab_object_for(ViewImplementation& view, size_t index)
+JsonObject tab_object_for(LoadedExtension const& extension, ViewImplementation& view, size_t index)
 {
     auto active = view_is_active(view);
     auto tab_window_id = window_id_of_view(view);
@@ -152,7 +170,7 @@ JsonObject tab_object_for(ViewImplementation& view, size_t index)
     // A tab's index counts the tabs before it in its window.
     if (Application::the().extension_host().window_ids().size() > 1) {
         index = 0;
-        for (auto& other : tab_views()) {
+        for (auto& other : tab_views(extension)) {
             if (&other == &view)
                 break;
             if (window_id_of_view(other) == tab_window_id)
@@ -181,18 +199,18 @@ JsonObject tab_object_for(ViewImplementation& view, size_t index)
     return tab;
 }
 
-static Optional<JsonObject> tab_object_with_id(i64 tab_id)
+static Optional<JsonObject> tab_object_with_id(LoadedExtension const& extension, i64 tab_id)
 {
-    auto views = tab_views();
+    auto views = tab_views(extension);
     for (size_t i = 0; i < views.size(); ++i) {
         if (static_cast<i64>(views[i].view_id()) == tab_id)
-            return tab_object_for(views[i], i);
+            return tab_object_for(extension, views[i], i);
     }
     return {};
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/windows#type-Window
-static Optional<JsonObject> window_object(i64 id, bool with_tabs)
+static Optional<JsonObject> window_object(LoadedExtension const& extension, i64 id, bool with_tabs)
 {
     auto& host = Application::the().extension_host();
     auto created = host.created_window(id);
@@ -210,10 +228,10 @@ static Optional<JsonObject> window_object(i64 id, bool with_tabs)
     window.set("state"sv, "normal"sv);
     if (with_tabs) {
         JsonArray tabs;
-        auto views = tab_views();
+        auto views = tab_views(extension);
         for (size_t i = 0; i < views.size(); ++i) {
             if (window_id_of_view(views[i]) == id)
-                tabs.must_append(tab_object_for(views[i], i));
+                tabs.must_append(tab_object_for(extension, views[i], i));
         }
         window.set("tabs"sv, move(tabs));
     }
@@ -235,7 +253,7 @@ static JsonArray extension_contexts(LoadedExtension const& extension, JsonObject
             auto value = context.get(context_key);
             return value.has_value() && any_of(wanted->values(), [&](auto const& candidate) { return candidate.serialized() == value->serialized(); });
         };
-        if (auto incognito = filter.get_bool("incognito"sv); incognito.has_value() && *incognito)
+        if (auto incognito = filter.get_bool("incognito"sv); incognito.has_value() && *incognito != context.get_bool("incognito"sv).value_or(false))
             return false;
         return matches("contextIds"sv, "contextId"sv) && matches("contextTypes"sv, "contextType"sv)
             && matches("documentIds"sv, "documentId"sv) && matches("documentOrigins"sv, "documentOrigin"sv)
@@ -244,15 +262,14 @@ static JsonArray extension_contexts(LoadedExtension const& extension, JsonObject
     };
 
     JsonArray contexts;
-    auto add = [&](JsonObject context) {
-        context.set("incognito"sv, false);
-        if (matches_filter(context))
-            contexts.must_append(move(context));
-    };
-
     ViewImplementation::for_each_view([&](ViewImplementation& view) {
-        if (!view.has_traversable())
+        if (!view.has_traversable() || !extension_may_see_view(extension, view))
             return IterationDecision::Continue;
+        auto add = [&](JsonObject context) {
+            context.set("incognito"sv, view.is_private() == IsPrivate::Yes);
+            if (matches_filter(context))
+                contexts.must_append(move(context));
+        };
 
         auto is_background = Application::the().is_extension_background_view(view);
         if (is_background && Application::the().extension_background_view(extension.id) != &view)
@@ -537,7 +554,9 @@ Vector<ExtensionHost::Recipient> ExtensionHost::recipients(LoadedExtension const
 {
     Vector<Recipient> recipients;
     auto add_recipients_in = [&](ViewImplementation& view) {
-        if (!view.has_traversable())
+        // NB: A view of private browsing hosts nothing of an extension the user didn't allow there, whatever its
+        //     renderer says.
+        if (!view.has_traversable() || !extension_may_see_view(extension, view))
             return;
         view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
             if (!navigable.active_session_history_entry())
@@ -877,7 +896,7 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
             }
         }
         JsonArray tabs;
-        auto views = tab_views();
+        auto views = tab_views(extension);
         for (size_t i = 0; i < views.size(); ++i) {
             auto& view = views[i];
             if (auto active = query.get_bool("active"sv); active.has_value() && *active != view_is_active(view))
@@ -909,13 +928,13 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
                     continue;
             }
 
-            tabs.must_append(tab_object_for(view, i));
+            tabs.must_append(tab_object_for(extension, view, i));
         }
         return complete(result(tabs));
     }
 
     if (api == "tabs.get"sv) {
-        auto tab = argument(0).get_integer<i64>().has_value() ? tab_object_with_id(*argument(0).get_integer<i64>()) : Optional<JsonObject> {};
+        auto tab = argument(0).get_integer<i64>().has_value() ? tab_object_with_id(extension, *argument(0).get_integer<i64>()) : Optional<JsonObject> {};
         if (!tab.has_value())
             return complete(error(MUST(String::formatted("No tab with id: {}", argument(0)))));
         return complete(result(*tab));
@@ -925,13 +944,13 @@ void ExtensionHost::call(WebContentPage& page, LoadedExtension const& extension,
         // Only an extension page shown in a tab is in one.
         if (Application::the().is_extension_background_view(page.view()))
             return complete(undefined_result());
-        auto tab = tab_object_with_id(static_cast<i64>(page.view().view_id()));
+        auto tab = tab_object_with_id(extension, static_cast<i64>(page.view().view_id()));
         return complete(tab.has_value() ? result(*tab) : undefined_result());
     }
 
     if (api == "webNavigation.getAllFrames"sv || api == "webNavigation.getFrame"sv) {
         auto details = argument(0).is_object() ? argument(0).as_object() : JsonObject {};
-        auto view = tab_view_with_id(details.get_integer<i64>("tabId"sv).value_or(-1));
+        auto view = tab_view_with_id(extension, details.get_integer<i64>("tabId"sv).value_or(-1));
         if (!view.has_value() || !view->has_traversable())
             return complete(api == "webNavigation.getFrame"sv ? result(JsonValue {}) : error("No tab with that id"sv));
 
@@ -1090,10 +1109,10 @@ JsonObject ExtensionHost::sender_for(WebContentPage& page, LoadedExtension const
 
     // A content script, or an extension page shown in a tab, is in that tab.
     if (!Application::the().is_extension_background_view(page.view())) {
-        auto views = tab_views();
+        auto views = tab_views(extension);
         for (size_t i = 0; i < views.size(); ++i) {
             if (&views[i] == &page.view()) {
-                sender.set("tab"sv, tab_as_seen_by(extension, tab_object_for(views[i], i)));
+                sender.set("tab"sv, tab_as_seen_by(extension, tab_object_for(extension, views[i], i)));
                 sender.set("frameId"sv, context.frame_id);
                 break;
             }
@@ -1454,7 +1473,7 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
         sender = sender_for(page, extension, context);
     } else {
         auto tab_id = argument(2).get_integer<i64>();
-        auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : Optional<ViewImplementation&> {};
+        auto view = tab_id.has_value() ? tab_view_with_id(extension, *tab_id) : Optional<ViewImplementation&> {};
         if (!view.has_value())
             return complete(error("Could not establish connection. Receiving end does not exist."sv));
         // As for tabs.sendMessage, the port is offered to the extension's contexts in the tab.
@@ -1654,7 +1673,7 @@ void ExtensionHost::close_ports_matching(Function<bool(Port const&, PortEnd cons
 void ExtensionHost::tabs_send_message(LoadedExtension const& extension, JsonArray const& arguments, Completion complete)
 {
     auto tab_id = arguments.is_empty() ? Optional<i64> {} : arguments.at(0).get_integer<i64>();
-    auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : Optional<ViewImplementation&> {};
+    auto view = tab_id.has_value() ? tab_view_with_id(extension, *tab_id) : Optional<ViewImplementation&> {};
     if (!view.has_value()) {
         complete(error("Could not establish connection. Receiving end does not exist."sv));
         return;
@@ -2070,7 +2089,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         return index < arguments.size() ? arguments.at(index) : JsonValue {};
     };
     auto tab_result = [&](ViewImplementation& view) {
-        auto tab = tab_object_with_id(static_cast<i64>(view.view_id()));
+        auto tab = tab_object_with_id(extension, static_cast<i64>(view.view_id()));
         return tab.has_value() ? result(*tab) : undefined_result();
     };
     auto no_tab = [&](JsonValue const& tab_id) {
@@ -2090,11 +2109,11 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         // The new tab goes with the tab it was opened from, as Chromium places it next to that tab.
         Optional<ViewImplementation&> source_view;
         if (auto opener = properties.get_integer<i64>("openerTabId"sv); opener.has_value())
-            source_view = tab_view_with_id(*opener);
+            source_view = tab_view_with_id(extension, *opener);
         if (!source_view.has_value())
             source_view = tab_view_of_page(page);
         if (!source_view.has_value())
-            source_view = active_tab_view();
+            source_view = active_tab_view(extension);
 
         auto const* source = source_view.has_value() ? &*source_view : nullptr;
         if (auto allowed = may_open_extension_navigation(extension, navigation.has_value() ? navigation->url() : URL::about_blank(), source); allowed.is_error())
@@ -2112,7 +2131,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
             }
         }
 
-        auto tab = tab_object_with_id(static_cast<i64>(view->view_id())).value_or(tab_object_for(*view, 0));
+        auto tab = tab_object_with_id(extension, static_cast<i64>(view->view_id())).value_or(tab_object_for(extension, *view, 0));
         if (navigation.has_value())
             tab.set("pendingUrl"sv, navigation->url().serialize());
         return complete(result(tab));
@@ -2127,7 +2146,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
     if (function == "remove"sv) {
         Vector<ViewImplementation*> views;
         auto add = [&](JsonValue const& id) {
-            auto view = tab_view_for_argument(id);
+            auto view = tab_view_for_argument(extension, id);
             if (view.has_value())
                 views.append(&*view);
             return view.has_value();
@@ -2150,7 +2169,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         auto ids = tab_id.is_array() ? tab_id.as_array().values() : Vector<JsonValue> { tab_id };
         for (auto const& id : ids) {
             auto id_value = id.get_integer<i64>();
-            auto view = id_value.has_value() ? tab_view_with_id(*id_value) : Optional<ViewImplementation&> {};
+            auto view = id_value.has_value() ? tab_view_with_id(extension, *id_value) : Optional<ViewImplementation&> {};
             if (!view.has_value())
                 return complete(no_tab(id));
             moving_views.append(&*view);
@@ -2164,7 +2183,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         // The tabs go to consecutive positions from the index, in the order given, where -1 is the end. The UI moves
         // them one after another, so each move names the tab whose place the tab takes once the earlier ones are done.
         Vector<ViewImplementation*> order;
-        for (auto& view : tab_views())
+        for (auto& view : tab_views(extension))
             order.append(&view);
         Vector<size_t> new_indices;
         for (size_t i = 0; i < moving_views.size(); ++i) {
@@ -2192,7 +2211,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         // The UI hasn't moved the tabs yet, so the tabs report the places they are about to have.
         JsonArray tabs;
         for (auto* view : moving_views) {
-            auto tab = tab_object_for(*view, order.find_first_index(view).value());
+            auto tab = tab_object_for(extension, *view, order.find_first_index(view).value());
             tabs.must_append(move(tab));
         }
         if (tab_id.is_array())
@@ -2200,7 +2219,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         return complete(result(tabs.at(0)));
     }
 
-    auto view = tab_view_for_argument(tab_id);
+    auto view = tab_view_for_argument(extension, tab_id);
     if (!view.has_value())
         return complete(no_tab(tab_id));
 
@@ -2227,7 +2246,7 @@ void ExtensionHost::tabs_call(WebContentPage& page, LoadedExtension const& exten
         }
 
         // The UI hasn't pinned or unpinned the tab yet, so the tab reports the state it is about to have.
-        auto tab = tab_object_with_id(static_cast<i64>(view->view_id()));
+        auto tab = tab_object_with_id(extension, static_cast<i64>(view->view_id()));
         if (!tab.has_value())
             return complete(undefined_result());
         if (pinned.has_value() && view->on_pin_tab)
@@ -2311,7 +2330,7 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
     if (disposition.has_value() && disposition->is_one_of("NEW_TAB"sv, "NEW_WINDOW"sv)) {
         Optional<ViewImplementation&> source_view = tab_view_of_page(page);
         if (!source_view.has_value())
-            source_view = active_tab_view();
+            source_view = active_tab_view(extension);
         auto const* source = source_view.has_value() ? &*source_view : nullptr;
         if (auto allowed = may_open_extension_navigation(extension, navigation.value().url(), source); allowed.is_error())
             return complete(error(allowed.release_error()));
@@ -2328,7 +2347,7 @@ void ExtensionHost::search_query(WebContentPage& page, LoadedExtension const& ex
     }
 
     // Otherwise the search is shown in the given tab, or the active one.
-    auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : active_tab_view();
+    auto view = tab_id.has_value() ? tab_view_with_id(extension, *tab_id) : active_tab_view(extension);
     if (!view.has_value())
         return complete(error(MUST(String::formatted("No tab with id: {}", tab_id.value_or(-1)))));
     if (auto opened = open_extension_navigation(extension, *view, navigation.value()); opened.is_error())
@@ -2503,7 +2522,7 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
     auto injection = arguments.is_empty() || !arguments.at(0).is_object() ? JsonObject {} : arguments.at(0).as_object();
     auto target = injection.get_object("target"sv).value_or({});
     auto tab_id = target.get_integer<i64>("tabId"sv);
-    auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : Optional<ViewImplementation&> {};
+    auto view = tab_id.has_value() ? tab_view_with_id(extension, *tab_id) : Optional<ViewImplementation&> {};
     if (!view.has_value()) {
         complete(error(MUST(String::formatted("No tab with id: {}", tab_id.value_or(-1)))));
         return;
@@ -2776,32 +2795,53 @@ static Optional<JsonArray> event_arguments_for(LoadedExtension const& extension,
     return {};
 }
 
+void ExtensionHost::send_event_to_extension_pages(LoadedExtension const& extension, StringView event, JsonArray const& arguments)
+{
+    auto extension_arguments = event_arguments_for(extension, event, arguments);
+    if (!extension_arguments.has_value())
+        return;
+
+    // NB: Which documents are the extension's pages is the UI process's to know, whatever URL a view shows.
+    auto const* background_view = Application::the().extension_background_view(extension.id);
+    auto query = RecipientQuery::pages({}, background_view ? background_view->view_id() : Optional<u64> {});
+    dispatch_to(recipients(extension, query), extension.id, event, *extension_arguments, [](Optional<String>) { });
+    dispatch_event_to_background_page(extension.id, event, *extension_arguments);
+}
+
 void ExtensionHost::broadcast_to_extension_pages(StringView event, JsonArray const& arguments)
 {
-    for (auto const& extension : Application::the().extensions()) {
-        auto extension_arguments = event_arguments_for(extension, event, arguments);
-        if (!extension_arguments.has_value())
-            continue;
+    for (auto const& extension : Application::the().extensions())
+        send_event_to_extension_pages(extension, event, arguments);
+}
 
-        // NB: Which documents are the extension's pages is the UI process's to know, whatever URL a view shows.
-        auto const* background_view = Application::the().extension_background_view(extension.id);
-        auto query = RecipientQuery::pages({}, background_view ? background_view->view_id() : Optional<u64> {});
-        dispatch_to(recipients(extension, query), extension.id, event, *extension_arguments, [](Optional<String>) { });
-        dispatch_event_to_background_page(extension.id, event, *extension_arguments);
+void ExtensionHost::broadcast_about_tab(IsPrivate is_private, StringView event, Function<Optional<JsonArray>(LoadedExtension const&)> const& arguments_for)
+{
+    for (auto const& extension : Application::the().extensions()) {
+        if (!Application::the().extension_may_see_session(extension.id, is_private))
+            continue;
+        if (auto arguments = arguments_for(extension); arguments.has_value())
+            send_event_to_extension_pages(extension, event, *arguments);
     }
+}
+
+static Function<Optional<JsonArray>(LoadedExtension const&)> the_same_for_every_extension(JsonArray arguments)
+{
+    return [arguments = move(arguments)](LoadedExtension const&) -> Optional<JsonArray> { return arguments; };
 }
 
 void ExtensionHost::tab_did_update(ViewImplementation& view, JsonObject change_info)
 {
-    auto tab = tab_object_with_id(static_cast<i64>(view.view_id()));
-    if (!tab.has_value())
-        return;
-
-    JsonArray arguments;
-    arguments.must_append(static_cast<i64>(view.view_id()));
-    arguments.must_append(move(change_info));
-    arguments.must_append(tab.release_value());
-    broadcast_to_extension_pages("tabs.onUpdated"sv, arguments);
+    // Each extension is told of the tab as it sees it, at its index among the tabs it may see.
+    broadcast_about_tab(view.is_private(), "tabs.onUpdated"sv, [&](LoadedExtension const& extension) -> Optional<JsonArray> {
+        auto tab = tab_object_with_id(extension, static_cast<i64>(view.view_id()));
+        if (!tab.has_value())
+            return {};
+        JsonArray arguments;
+        arguments.must_append(static_cast<i64>(view.view_id()));
+        arguments.must_append(change_info);
+        arguments.must_append(tab.release_value());
+        return arguments;
+    });
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/webNavigation#event-onCommitted
@@ -2852,12 +2892,15 @@ void ExtensionHost::navigable_did_commit(CanonicalNavigable const& navigable)
     auto tab_id = static_cast<i64>(view->view_id());
 
     if (navigable.is_top_level_traversable() && !m_announced_tabs.contains(view->view_id())) {
-        m_announced_tabs.set(view->view_id());
-        if (auto tab = tab_object_with_id(tab_id); tab.has_value()) {
+        m_announced_tabs.set(view->view_id(), view->is_private());
+        broadcast_about_tab(view->is_private(), "tabs.onCreated"sv, [&](LoadedExtension const& extension) -> Optional<JsonArray> {
+            auto tab = tab_object_with_id(extension, tab_id);
+            if (!tab.has_value())
+                return {};
             JsonArray arguments;
             arguments.must_append(tab.release_value());
-            broadcast_to_extension_pages("tabs.onCreated"sv, arguments);
-        }
+            return arguments;
+        });
     }
 
     auto details = frame_details_for(navigable);
@@ -2868,7 +2911,7 @@ void ExtensionHost::navigable_did_commit(CanonicalNavigable const& navigable)
     details.set("transitionQualifiers"sv, JsonArray {});
     JsonArray arguments;
     arguments.must_append(move(details));
-    broadcast_to_extension_pages("webNavigation.onCommitted"sv, arguments);
+    broadcast_about_tab(view->is_private(), "webNavigation.onCommitted"sv, the_same_for_every_extension(move(arguments)));
 
     if (navigable.is_top_level_traversable()) {
         JsonObject change_info;
@@ -2901,7 +2944,7 @@ void ExtensionHost::navigable_did_navigate_within_document(CanonicalNavigable co
     details.set("transitionQualifiers"sv, JsonArray {});
     JsonArray arguments;
     arguments.must_append(move(details));
-    broadcast_to_extension_pages(only_fragment_changed ? "webNavigation.onReferenceFragmentUpdated"sv : "webNavigation.onHistoryStateUpdated"sv, arguments);
+    broadcast_about_tab(view->is_private(), only_fragment_changed ? "webNavigation.onReferenceFragmentUpdated"sv : "webNavigation.onHistoryStateUpdated"sv, the_same_for_every_extension(move(arguments)));
 
     if (navigable.is_top_level_traversable()) {
         JsonObject change_info;
@@ -2931,7 +2974,7 @@ void ExtensionHost::view_did_finish_load(ViewImplementation& view)
         details.set("timeStamp"sv, milliseconds_since_epoch());
         JsonArray arguments;
         arguments.must_append(move(details));
-        broadcast_to_extension_pages("webNavigation.onCompleted"sv, arguments);
+        broadcast_about_tab(view.is_private(), "webNavigation.onCompleted"sv, the_same_for_every_extension(move(arguments)));
     }
 
     JsonObject change_info;
@@ -2970,6 +3013,10 @@ void ExtensionHost::tab_order_did_change(ReadonlySpan<u64> previous_order, Reado
         auto view = ViewImplementation::find_view_by_id(view_id);
         return view.has_value() && is_tab_view(*view);
     };
+    auto extension_may_see_tab = [&](LoadedExtension const& extension, u64 view_id) {
+        auto view = ViewImplementation::find_view_by_id(view_id);
+        return view.has_value() && extension_may_see_view(extension, *view);
+    };
     Vector<u64> before;
     for (auto view_id : previous_order) {
         if (order.contains_slow(view_id) && is_tab(view_id))
@@ -2983,19 +3030,25 @@ void ExtensionHost::tab_order_did_change(ReadonlySpan<u64> previous_order, Reado
     if (before == after)
         return;
 
-    auto tab_did_move = [&](u64 view_id, size_t from_index, size_t to_index) {
-        JsonObject move_info;
-        move_info.set("windowId"sv, window_id);
-        move_info.set("fromIndex"sv, static_cast<i64>(from_index));
-        move_info.set("toIndex"sv, static_cast<i64>(to_index));
-        JsonArray arguments;
-        arguments.must_append(static_cast<i64>(view_id));
-        arguments.must_append(move(move_info));
-        broadcast_to_extension_pages("tabs.onMoved"sv, arguments);
-    };
-
-    for (auto const& tab_move : tab_moves_between(before, after, requested_moves))
-        tab_did_move(tab_move.view_id, tab_move.from_index, tab_move.to_index);
+    // Each extension is told of the moves among the tabs it may see, by their indices among those.
+    for (auto const& extension : Application::the().extensions()) {
+        auto seen_before = before;
+        seen_before.remove_all_matching([&](u64 view_id) { return !extension_may_see_tab(extension, view_id); });
+        auto seen_after = after;
+        seen_after.remove_all_matching([&](u64 view_id) { return !extension_may_see_tab(extension, view_id); });
+        if (seen_before == seen_after)
+            continue;
+        for (auto const& tab_move : tab_moves_between(seen_before, seen_after, requested_moves)) {
+            JsonObject move_info;
+            move_info.set("windowId"sv, window_id);
+            move_info.set("fromIndex"sv, static_cast<i64>(tab_move.from_index));
+            move_info.set("toIndex"sv, static_cast<i64>(tab_move.to_index));
+            JsonArray arguments;
+            arguments.must_append(static_cast<i64>(tab_move.view_id));
+            arguments.must_append(move(move_info));
+            send_event_to_extension_pages(extension, "tabs.onMoved"sv, arguments);
+        }
+    }
 }
 
 // https://developer.chrome.com/docs/extensions/reference/api/tabs#event-onRemoved
@@ -3015,14 +3068,14 @@ void ExtensionHost::view_will_be_destroyed(u64 view_id)
         closed_window_id = tab_window_id;
     }
 
-    if (m_announced_tabs.remove(view_id) && dispatches_events()) {
+    if (auto announced_session = m_announced_tabs.take(view_id); announced_session.has_value() && dispatches_events()) {
         JsonObject remove_info;
         remove_info.set("windowId"sv, tab_window_id);
         remove_info.set("isWindowClosing"sv, closed_window_id.has_value());
         JsonArray arguments;
         arguments.must_append(static_cast<i64>(view_id));
         arguments.must_append(move(remove_info));
-        broadcast_to_extension_pages("tabs.onRemoved"sv, arguments);
+        broadcast_about_tab(*announced_session, "tabs.onRemoved"sv, the_same_for_every_extension(move(arguments)));
     }
 
     // https://developer.chrome.com/docs/extensions/reference/api/windows#event-onRemoved
@@ -3041,26 +3094,28 @@ void ExtensionHost::active_view_did_change(Optional<u64> view_id)
     auto previous_window_id = m_active_view_id.has_value() ? window_id_of(*m_active_view_id) : window_id;
     m_active_view_id = view_id;
 
-    // https://developer.chrome.com/docs/extensions/reference/api/windows#event-onFocusChanged
-    if (view_id.has_value() && dispatches_events()) {
-        if (auto focused_window_id = window_id_of(*view_id); focused_window_id != previous_window_id) {
-            JsonArray arguments;
-            arguments.must_append(focused_window_id);
-            broadcast_to_extension_pages("windows.onFocusChanged"sv, arguments);
-        }
-    }
     if (!view_id.has_value() || !dispatches_events())
         return;
-    auto view = tab_view_with_id(static_cast<i64>(*view_id));
-    if (!view.has_value())
+    auto view = ViewImplementation::find_view_by_id(*view_id);
+    if (!view.has_value() || !is_tab_view(*view))
         return;
+
+    // https://developer.chrome.com/docs/extensions/reference/api/windows#event-onFocusChanged
+    // As in Chromium, an extension that may not see the tab is told that no window it knows has focus.
+    if (auto focused_window_id = window_id_of(*view_id); focused_window_id != previous_window_id) {
+        for (auto const& extension : Application::the().extensions()) {
+            JsonArray arguments;
+            arguments.must_append(extension_may_see_view(extension, *view) ? focused_window_id : -1);
+            send_event_to_extension_pages(extension, "windows.onFocusChanged"sv, arguments);
+        }
+    }
 
     JsonObject active_info;
     active_info.set("tabId"sv, static_cast<i64>(*view_id));
     active_info.set("windowId"sv, window_id_of_view(*view));
     JsonArray arguments;
     arguments.must_append(move(active_info));
-    broadcast_to_extension_pages("tabs.onActivated"sv, arguments);
+    broadcast_about_tab(view->is_private(), "tabs.onActivated"sv, the_same_for_every_extension(move(arguments)));
 }
 
 i64 ExtensionHost::window_id_of(u64 view_id) const
@@ -3112,7 +3167,7 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         return options.is_object() && options.as_object().get_bool("populate"sv).value_or(false);
     };
     auto window_result = [&](i64 id, bool populate) {
-        auto window = window_object(id, populate);
+        auto window = window_object(extension, id, populate);
         if (!window.has_value())
             return error(MUST(String::formatted("No window with id: {}.", id)));
         return result(tabs_as_seen_by(extension, window.release_value()));
@@ -3135,7 +3190,7 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
             types = options.as_object().get_array("windowTypes"sv);
         JsonArray windows;
         for (auto id : window_ids()) {
-            auto window = window_object(id, populate_in(options));
+            auto window = window_object(extension, id, populate_in(options));
             auto type = window->get_string("type"sv).value();
             // Like Chromium, only normal and popup windows are listed unless other types are asked for.
             if (types.has_value() && !any_of(types->values(), [&](auto const& wanted) { return wanted.is_string() && wanted.as_string() == type; }))
@@ -3186,7 +3241,7 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
 
         auto source_view = tab_view_of_page(page);
         if (!source_view.has_value())
-            source_view = active_tab_view();
+            source_view = active_tab_view(extension);
         auto const* source = source_view.has_value() ? &*source_view : nullptr;
         if (navigations.is_empty())
             navigations.append(MUST(extension_navigation(extension, "about:blank"sv)));
@@ -3206,12 +3261,14 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         auto id = m_next_window_id++;
         m_created_windows.set(id, { view->view_id(), type });
 
-        auto window = window_object(id, true).release_value();
+        auto window = window_object(extension, id, true).release_value();
         // As in Chromium, windows.onCreated tells of the window without its tabs.
         if (dispatches_events()) {
-            JsonArray created_arguments;
-            created_arguments.must_append(window_object(id, false).release_value());
-            broadcast_to_extension_pages("windows.onCreated"sv, created_arguments);
+            broadcast_about_tab(view->is_private(), "windows.onCreated"sv, [&](LoadedExtension const& other_extension) -> Optional<JsonArray> {
+                JsonArray created_arguments;
+                created_arguments.must_append(window_object(other_extension, id, false).release_value());
+                return created_arguments;
+            });
         }
         return complete(result(tabs_as_seen_by(extension, move(window))));
     }
@@ -3221,7 +3278,7 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         auto id = argument(0).get_integer<i64>().value_or(-1);
         if (id == -2)
             id = current_window_id_for(page);
-        if (!window_object(id, false).has_value())
+        if (!window_object(extension, id, false).has_value())
             return complete(error(MUST(String::formatted("No window with id: {}.", id))));
         auto properties = argument(1).is_object() ? argument(1).as_object() : JsonObject {};
         if (properties.get_bool("focused"sv).value_or(false) || properties.get_bool("drawAttention"sv).value_or(false)) {
@@ -3365,10 +3422,10 @@ static Optional<Gfx::IntSize> png_dimensions(ReadonlyBytes png)
     return Gfx::IntSize { static_cast<int>(width), static_cast<int>(height) };
 }
 
-Optional<ByteBuffer> ExtensionHost::favicon_png_for_page(URL::URL const& page_url, int size)
+Optional<ByteBuffer> ExtensionHost::favicon_png_for_page(LoadedExtension const& extension, URL::URL const& page_url, int size)
 {
     RefPtr<Gfx::Bitmap const> favicon;
-    for (auto& view : tab_views()) {
+    for (auto& view : tab_views(extension)) {
         if (view.url() == page_url && view.favicon()) {
             favicon = view.favicon();
             break;
@@ -3821,7 +3878,7 @@ ExtensionHost::CallResult ExtensionHost::open_action_popup(LoadedExtension const
         }
     }
 
-    auto view = active_tab_view();
+    auto view = active_tab_view(extension);
     if (!view.has_value())
         return error("Could not find an active browser window."sv);
 
@@ -3842,7 +3899,7 @@ void ExtensionHost::action_clicked(String const& extension_id, u64 view_id)
     auto const* extension = Application::the().extension_with_id(extension_id);
     if (!extension || !action_of(*extension).has_value())
         return;
-    auto views = tab_views();
+    auto views = tab_views(*extension);
     Optional<size_t> index;
     for (size_t i = 0; i < views.size(); ++i) {
         if (views[i].view_id() == view_id)
@@ -3868,7 +3925,7 @@ void ExtensionHost::action_clicked(String const& extension_id, u64 view_id)
     if (!dispatches_events())
         return;
     JsonArray arguments;
-    arguments.must_append(tabs_as_seen_by(*extension, tab_object_for(views[*index], *index)));
+    arguments.must_append(tabs_as_seen_by(*extension, tab_object_for(*extension, views[*index], *index)));
     broadcast_event(extension->id, "action.onClicked"sv, arguments);
 }
 
@@ -4065,21 +4122,23 @@ bool ExtensionHost::handle_key_event_for_commands(ViewImplementation& view, Web:
         if (assignment.shortcut != pressed)
             continue;
 
-        auto views = tab_views();
+        auto const* extension = Application::the().extension_with_id(assignment.extension_id);
+        if (!extension)
+            return false;
+        auto views = tab_views(*extension);
         Optional<size_t> index;
         for (size_t i = 0; i < views.size(); ++i) {
             if (&views[i] == &view)
                 index = i;
         }
-        // Only tabs run commands; the key goes on to a popup or another view.
+        // Only tabs the extension may see run its commands; the key goes on to a popup, another view, or a tab of
+        // private browsing the extension wasn't allowed in.
         if (!index.has_value())
             return false;
 
         // A held key runs its command once.
-        if (!event.repeat) {
-            if (auto const* extension = Application::the().extension_with_id(assignment.extension_id))
-                run_command(*extension, assignment.command, views[*index], *index);
-        }
+        if (!event.repeat)
+            run_command(*extension, assignment.command, views[*index], *index);
         return true;
     }
     return false;
@@ -4141,7 +4200,7 @@ void ExtensionHost::context_menu_item_clicked(u64 view_id, String const& extensi
     if (!info.has_value())
         return;
 
-    auto views = tab_views();
+    auto views = tab_views(*extension);
     Optional<size_t> index;
     for (size_t i = 0; i < views.size(); ++i) {
         if (views[i].view_id() == view_id)
@@ -4154,7 +4213,7 @@ void ExtensionHost::context_menu_item_clicked(u64 view_id, String const& extensi
     // https://developer.chrome.com/docs/extensions/develop/concepts/activeTab#invoking-activeTab
     if (index.has_value()) {
         grant_active_tab(*extension, views[*index]);
-        arguments.must_append(tabs_as_seen_by(*extension, tab_object_for(views[*index], *index)));
+        arguments.must_append(tabs_as_seen_by(*extension, tab_object_for(*extension, views[*index], *index)));
     }
     if (dispatches_events())
         broadcast_event(extension_id, "contextMenus.onClicked"sv, arguments);
@@ -4175,7 +4234,7 @@ void ExtensionHost::run_command(LoadedExtension const& extension, StringView com
         return;
     JsonArray arguments;
     arguments.must_append(MUST(String::from_utf8(command)));
-    arguments.must_append(tabs_as_seen_by(extension, tab_object_for(view, tab_index)));
+    arguments.must_append(tabs_as_seen_by(extension, tab_object_for(extension, view, tab_index)));
     broadcast_event(extension.id, "commands.onCommand"sv, arguments);
 }
 
