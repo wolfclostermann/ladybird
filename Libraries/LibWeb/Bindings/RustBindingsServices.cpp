@@ -155,6 +155,7 @@ JSObject* web_bindings_window_proxy_object_in_realm(JSObject* object, void* real
 JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, FlatPtr message);
 JSCompletion web_bindings_perform_a_security_check(void* realm, JSValue platform_object, ReadonlyBytes identifier, u8 type);
 JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver);
+JSValue web_bindings_value_for_world(void* realm, JSValue value);
 bool web_bindings_extract_an_origin(JSObject* object, void* ctx, void (*on_origin)(void*, URL::FFI::FfiOrigin const*));
 
 void* web_css_wrap_object(void* realm, void* cell);
@@ -484,6 +485,11 @@ JSObject* web_bindings_create_dom_exception(void* realm, ReadonlyBytes name, Fla
     auto& js_realm = *static_cast<JS::Realm*>(realm);
     auto exception = WebIDL::DOMException::create(FlyString::from_utf8_without_validation(name), Utf16String::from_raw(message));
     return JS::HostABI::object_to_abi(wrap(host_defined_wrapper_world(js_realm), js_realm, exception).ptr());
+}
+
+JSValue web_bindings_value_for_world(void* realm, JSValue value)
+{
+    return JS::HostABI::value_to_abi(value_for_world(*static_cast<JS::Realm*>(realm), JS::HostABI::value_from_abi(value)));
 }
 
 JSCompletion web_bindings_check_receiver_world(JSVM* vm, JSObject* receiver)

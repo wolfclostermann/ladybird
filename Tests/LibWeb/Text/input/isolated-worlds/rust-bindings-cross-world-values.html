@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        globalThis.__page = "PAGE";
+        const reachesIsolatedWorld = value => {
+            try {
+                return value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+
+        // L1: CustomEvent.detail, an `any` attribute of an interface implemented in Rust.
+        let detail;
+        document.addEventListener("from-isolated-world", event => { detail = event.detail; }, { once: true });
+        evaluate("document.dispatchEvent(new CustomEvent('from-isolated-world', { detail: { body: document.body, fn() {} } }))");
+        println(`CustomEvent.detail is not the isolated world's: ${!reachesIsolatedWorld(detail)}`);
+        println(`CustomEvent.detail is a copy with the page's wrappers: ${detail.body === document.body && detail.fn === null}`);
+
+        // MessageEvent.data of a synthetic event.
+        let data;
+        window.addEventListener("message", event => { data = event.data; }, { once: true });
+        evaluate("dispatchEvent(new MessageEvent('message', { data: [document.body, () => {}] }))");
+        println(`MessageEvent.data is not the isolated world's: ${!reachesIsolatedWorld(data)}`);
+        println(`MessageEvent.data is a copy with the page's wrappers: ${data[0] === document.body && data[1] === null}`);
+
+        // The other way: the page's values don't reach the isolated world either.
+        evaluate(`document.addEventListener("from-page", event => {
+            const detail = event.detail;
+            let reachesPage;
+            try { reachesPage = detail.constructor.constructor("return globalThis.__page")() === "PAGE"; } catch { reachesPage = false; }
+            globalThis.__fromPage = !reachesPage && detail.body === document.body && detail.fn === null;
+        }, { once: true })`);
+        document.dispatchEvent(new CustomEvent("from-page", { detail: { body: document.body, fn() {} } }));
+        println(`the page's CustomEvent.detail is a copy in the isolated world: ${evaluate("__fromPage")}`);
+
+        // Each world's own values are its own.
+        const own = { fn() {} };
+        let ownDetail;
+        document.addEventListener("own", event => { ownDetail = event.detail; }, { once: true });
+        document.dispatchEvent(new CustomEvent("own", { detail: own }));
+        println(`the page's own CustomEvent.detail is unchanged: ${ownDetail === own}`);
+        println(`the isolated world's own CustomEvent.detail is unchanged: ${evaluate("const own = {}; new CustomEvent('x', { detail: own }).detail === own")}`);
+    });
+</script>

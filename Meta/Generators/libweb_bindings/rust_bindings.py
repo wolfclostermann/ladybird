@@ -1263,7 +1263,7 @@ def write_rust_attributes(
             write_rust_event_handler_attribute(out, attribute)
             continue
         conversion = (
-            "Ok(result)"
+            "Ok(crate::bindings::cross_world::value_for_world(&cx, result))"
             if attribute.returns_js_value
             else rust_to_js_value(attribute.attribute.type, "result", "&cx", context, f"{interface.name}.{name}")
         )
@@ -1673,7 +1673,7 @@ def write_rust_namespace(out: TextIO, context: GenerationContext, interface: Int
     for attribute in members.attributes:
         what = f"{interface.name}.{attribute.attribute.name}"
         conversion = (
-            "Ok(result)"
+            "Ok(crate::bindings::cross_world::value_for_world(&cx, result))"
             if attribute.returns_js_value
             else rust_to_js_value(attribute.attribute.type, "result", "&cx", context, what)
         )
@@ -2145,7 +2145,7 @@ def write_rust_static_attribute_getter(
     https://webidl.spec.whatwg.org/#dfn-attribute-getter"""
     what = f"{interface.name}.{attribute.attribute.name}"
     conversion = (
-        "Ok(result)"
+        "Ok(crate::bindings::cross_world::value_for_world(&cx, result))"
         if attribute.returns_js_value
         else rust_to_js_value(attribute.attribute.type, "result", "&cx", context, what)
     )
