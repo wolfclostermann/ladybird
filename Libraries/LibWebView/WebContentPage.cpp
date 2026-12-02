@@ -1129,7 +1129,7 @@ static Optional<Web::HTML::PreparedNavigationDescriptor> navigation_from_page(We
     return navigation;
 }
 
-void WebContentPage::did_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString target, unsigned modifiers)
+void WebContentPage::did_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString target, unsigned modifiers, Web::HTML::LinkClickSource source)
 {
     auto verified_navigation = navigation_from_page(client(), move(navigation));
     if (!verified_navigation.has_value())
@@ -1143,11 +1143,22 @@ void WebContentPage::did_click_link(Web::HTML::PreparedNavigationDescriptor navi
     auto open_in_background = modifiers == Web::UIEvents::Mod_PlatformCtrl;
     auto open_in_foreground = modifiers == (Web::UIEvents::Mod_PlatformCtrl | Web::UIEvents::Mod_Shift);
     if (open_in_background || open_in_foreground || target == "_blank"sv) {
-        // NB: The renderer sends a link to open in a new tab only for the user's own click, which the view delivered.
-        //     That click opens the link whatever activation the page used up for other things, such as a popup its
-        //     click handler opened.
+        // NB: Each press of the user's opens one link in a new tab, whether the user clicked the link or a script did
+        //     while the page had the press's activation. The user's own click opens the link whatever activation the
+        //     page used up for other things, such as a popup its click handler opened.
         if (!view().take_input_to_open_link_in_new_tab({}, *this))
             return;
+        if (source != Web::HTML::LinkClickSource::User) {
+            // A script's click used up the activation in the renderer, as window.open() does, and so it does here.
+            (void)consume_transient_user_activation();
+            // INTEROP: As in Chromium, a page's script opens a link in a new tab in the foreground, whatever modifiers
+            //          its click has, so that it can't open the tab behind the user's back and send the page the user
+            //          is looking at somewhere else (a "tab-under"). An extension's content script, such as Vimium's
+            //          link hints, may open it in the background as the user's own click would. A renderer could claim
+            //          either, but gets no more tabs for it than the user's presses allow.
+            if (source == Web::HTML::LinkClickSource::PageScript)
+                open_in_background = false;
+        }
         NavigationInitiator::Document initiator { verified_navigation->initiator_origin_snapshot, {} };
         view().open_navigation_in_new_tab(verified_navigation.release_value(), open_in_background ? Web::HTML::ActivateTab::No : Web::HTML::ActivateTab::Yes, move(initiator));
     } else {

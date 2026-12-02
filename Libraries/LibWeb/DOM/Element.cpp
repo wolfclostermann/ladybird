@@ -825,6 +825,20 @@ void Element::download_the_hyperlink(Optional<Utf16String> hyperlink_suffix, HTM
     controller_holder->set_controller(Fetch::Fetching::fetch(relevant_realm, request, Fetch::Infrastructure::FetchAlgorithms::create(move(fetch_algorithms_input))));
 }
 
+// The script that clicks the link is the topmost one on the stack: the listeners its click ran have returned by the time
+// the link's activation behavior runs. Script of an extension's isolated world may open the link as the user would;
+// any other script opens it in the foreground (see WebContentPage::did_click_link()).
+static HTML::LinkClickSource source_of_scripted_link_click(JS::VM& vm)
+{
+    auto const* context = HTML::top_most_script_having_execution_context(vm);
+    auto realm = context ? context->realm() : nullptr;
+    if (!realm || !realm->host_defined())
+        return HTML::LinkClickSource::PageScript;
+    if (Bindings::host_defined_wrapper_world(*realm).type() == Bindings::WrapperWorld::Type::Extension)
+        return HTML::LinkClickSource::IsolatedWorldScript;
+    return HTML::LinkClickSource::PageScript;
+}
+
 void Element::open_the_hyperlink_in_a_new_tab(UIEvents::MouseEvent const& mouse_event)
 {
     if (cannot_navigate())
@@ -859,7 +873,8 @@ void Element::open_the_hyperlink_in_a_new_tab(UIEvents::MouseEvent const& mouse_
     //     one activation opens one tab. The browser process hears of the consumption as it does for popups.
     window->consume_user_activation();
 
-    document().page().client().page_did_click_link(move(navigation), target.utf16_view().to_utf8_but_should_be_ported_to_utf16().to_byte_string(), modifiers);
+    auto source = source_of_scripted_link_click(vm());
+    document().page().client().page_did_click_link(move(navigation), target.utf16_view().to_utf8_but_should_be_ported_to_utf16().to_byte_string(), modifiers, source);
 }
 
 // https://html.spec.whatwg.org/multipage/links.html#links-created-by-a-and-area-elements
