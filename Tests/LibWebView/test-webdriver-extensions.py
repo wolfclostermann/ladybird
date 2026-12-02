@@ -1689,6 +1689,34 @@ def check_ports_bound_to_documents(session, web_page, other_site_page, trust_id)
     print("PASS: the next document of a frame may not use the port its old document opened")
 
 
+# A page that closes, as its process crashes, answers nothing it was sent. The browser gives up on it at once, and the
+# sender hears so, as in Chromium.
+def check_closed_page_forgets_dispatches(session, web_page, trust_id):
+    web_tab = session.request("GET", "/window")
+    session.go(web_page + "crashes")
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+    tab_id = json.loads(send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api="runtime.sendMessage", arguments='["where"]'))["tabId"]
+
+    session.new_tab()
+    extension_tab = session.request("GET", "/window")
+    session.go(f"chrome-extension://{trust_id}/frame.html")
+    session.wait_for("return typeof chrome?.runtime?.sendMessage", lambda value: value == "function", "chrome.runtime")
+    session.run(f"window.answer = undefined; chrome.runtime.sendMessage({{ toTab: {tab_id}, message: {{ hold: 60000 }} }}).then(answer => {{ window.answer = answer; window.answeredAt = Date.now(); }})")
+
+    # The content script holds its answer, and its process crashes.
+    session.switch_to(web_tab)
+    session.wait_for("return document.documentElement.dataset.trustReceived ?? '[]'", lambda value: {"hold": 60000} in json.loads(value), "the held message")
+    crashed_at = time.time() * 1000
+    # NB: The renderer dies while it runs the script, so the command fails.
+    helpers["request"](session.port, "POST", f"/session/{session.id}/execute/sync", {"script": "internals.sendBadIpcMessageForTesting('cookie-request-unknown-page-id')", "args": []})
+
+    session.switch_to(extension_tab)
+    answer = session.wait_for("return [window.answer, window.answeredAt]", lambda value: value[0] is not None, "the answer after the crash")
+    assert "error" in answer[0], f"The sender got an answer from a page that crashed: {answer[0]}"
+    assert answer[1] - crashed_at < 1000, f"The sender heard of the crash {answer[1] - crashed_at:.0f} ms after it"
+    print("PASS: a message to a page that closes while it holds the answer fails at once")
+
+
 # A click gives the page one press, which opens one link in a new tab however many clicks its script dispatches. That
 # holds for WebDriver's clicks as it does for the user's.
 def check_synthetic_ctrl_clicks(session, web_page):
@@ -2107,6 +2135,7 @@ def main():
                 ids = extension_ids(session, 2)
                 check_event_recipients(session, web_page, other_site_page, ids["trust"], ids["war"])
                 check_event_replies(session, web_page, other_site_page, log, ids["trust"])
+                check_closed_page_forgets_dispatches(session, web_page, ids["trust"])
 
             log = work / "frames.log"
             with browser(webdriver_binary, work, ("frames-ext",), log=log) as session:

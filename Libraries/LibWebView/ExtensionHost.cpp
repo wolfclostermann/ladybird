@@ -1303,15 +1303,7 @@ void ExtensionHost::stop_background_page(String const& extension_id)
     });
 
     // Listeners that never responded never will.
-    Vector<u64> abandoned;
-    for (auto const& [id, dispatch] : m_pending_dispatches) {
-        if (dispatch.view_id == view_id)
-            abandoned.append(id);
-    }
-    for (auto id : abandoned) {
-        auto on_complete = move(m_pending_dispatches.take(id)->on_complete);
-        on_complete({});
-    }
+    abandon_dispatches_matching([&](PendingDispatch const& dispatch) { return dispatch.view_id == view_id; });
 
     // NB: This may run while the view's own messages are handled, so the view goes once they have been.
     // An update that waited for the extension to go idle is installed now.
@@ -1556,6 +1548,44 @@ void ExtensionHost::close_port(String const& port_id, Optional<PortEnd> closed_b
         if (closed_by != receiver)
             send_to_port_end(port->extension_id, receiver, "runtime.port.onDisconnect"sv, arguments);
     }
+}
+
+void ExtensionHost::abandon_dispatches_matching(Function<bool(PendingDispatch const&)> matches)
+{
+    Vector<u64> abandoned;
+    for (auto const& [id, dispatch] : m_pending_dispatches) {
+        if (matches(dispatch))
+            abandoned.append(id);
+    }
+    for (auto id : abandoned) {
+        // NB: A dispatch completed by an earlier one's completion is gone already.
+        auto dispatch = m_pending_dispatches.take(id);
+        if (dispatch.has_value())
+            dispatch->on_complete({});
+    }
+}
+
+// As Chromium does when a frame goes, the browser gives up at once on what a page that closed was sent, whether it was
+// closed or its process ended, so that the sender of a message hears that nothing will answer.
+void ExtensionHost::page_did_close(WebContentPage& page)
+{
+    abandon_dispatches_matching([&](PendingDispatch const& dispatch) { return dispatch.page_id == page.id(); });
+
+    if (m_ports.is_empty())
+        return;
+    close_ports_matching([&](Port const&, PortEnd const& end) {
+        auto view = ViewImplementation::find_view_by_id(end.view_id);
+        if (!view.has_value() || !view->has_traversable())
+            return true;
+        bool is_on_page = false;
+        view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
+            if (!navigable.active_session_history_entry() || navigable.active_document().id() != end.document_id)
+                return IterationDecision::Continue;
+            is_on_page = navigable.active_document().host() == &page;
+            return IterationDecision::Break;
+        });
+        return is_on_page;
+    });
 }
 
 bool ExtensionHost::port_end_is_current(PortEnd const& end)

@@ -57,6 +57,8 @@ public:
 
     void handle_api_call(WebContentPage&, String const& extension_id, String const& context_json, String const& api, String const& arguments_json, u64 call_id);
     void did_finish_event(WebContentPage&, u64 dispatch_id, Optional<String> response_json);
+    // The page answers nothing it was sent now, and its documents are no ends of ports.
+    void page_did_close(WebContentPage&);
 
     // Dispatches an event to every context of an extension that may receive it, in every view.
     void broadcast_event(String const& extension_id, StringView event, JsonArray const& arguments);
@@ -327,6 +329,8 @@ private:
         Function<void(Optional<String>)> on_complete;
     };
     u64 send_to_page(WebContentPage&, Vector<u64> frame_ids, ReplyKind, Function<void(Optional<String>)> on_complete);
+    // Completes the dispatches matching with no answer, as their listeners will never answer.
+    void abandon_dispatches_matching(Function<bool(PendingDispatch const&)>);
     HashMap<u64, PendingDispatch> m_pending_dispatches;
 
     // The extensions whose session storage their content scripts may use, as storage.session.setAccessLevel allows.
