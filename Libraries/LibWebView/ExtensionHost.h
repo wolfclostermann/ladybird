@@ -20,6 +20,7 @@
 #include <LibDatabase/Forward.h>
 #include <LibURL/Forward.h>
 #include <LibURL/Origin.h>
+#include <LibWebCommon/Extensions/DocumentTarget.h>
 #include <LibWebCommon/Forward.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/Page/PageId.h>
@@ -270,7 +271,8 @@ private:
     HistoryStore* history_store();
 
     // Injects into the frames of the view, which the extension may access.
-    void inject(ViewImplementation&, LoadedExtension const&, Vector<u64> const& frame_ids, JsonObject const& details, Function<void(JsonArray)> on_complete);
+    // Injects into the documents the UI process checked the extension may access, each named with its frame.
+    void inject(ViewImplementation&, LoadedExtension const&, Vector<Web::Extensions::DocumentTarget> const&, JsonObject const& details, Function<void(JsonArray)> on_complete);
 
     bool dispatches_events() const;
     void background_page_did_load(LoadedExtension const&);

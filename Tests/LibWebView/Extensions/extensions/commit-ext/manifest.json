@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Committer",
+  "version": "1.0",
+  "description": "Injects a script into each top-level document as it commits, and keeps where the script ran.",
+  "permissions": ["storage", "scripting", "webNavigation"],
+  "host_permissions": ["http://*/*"],
+  "background": { "service_worker": "bg.js" },
+  "content_scripts": [{ "matches": ["http://*/*"], "js": ["cs.js"], "run_at": "document_start" }]
+}

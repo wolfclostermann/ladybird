@@ -26,12 +26,12 @@
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionAlarms.h>
-#include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/ExtensionBackgroundLifetimes.h>
 #include <LibWebView/ExtensionContextMenus.h>
 #include <LibWebView/ExtensionHost.h>
 #include <LibWebView/ExtensionIdle.h>
 #include <LibWebView/ExtensionNavigation.h>
+#include <LibWebView/ExtensionUpdater.h>
 #include <LibWebView/Extensions.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/NotificationManager.h>
@@ -2518,26 +2518,20 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
         return Web::Extensions::may_inject_programmatically(access, target, has_active_tab_grant);
     };
     HashMap<u64, bool> frame_access;
+    // The document each frame shows, which access is decided for, and which alone the injection may then enter.
+    HashMap<u64, Web::HTML::CrossProcessId> checked_documents;
     // NB: As in Chromium, the extension is told when it is kept out of another extension's page.
     HashTable<u64> frames_of_other_extensions;
     if (view->has_traversable()) {
         view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
             auto target = injection_target_for(navigable);
             frame_access.set(frame_id_of(navigable), target.has_value() && may_access(*target));
+            if (navigable.active_session_history_entry())
+                checked_documents.set(frame_id_of(navigable), navigable.active_document().id());
             if (target.has_value() && target->url.scheme() == "chrome-extension"sv && target->url.serialized_host() != extension.id.bytes_as_string_view())
                 frames_of_other_extensions.set(frame_id_of(navigable));
             return IterationDecision::Continue;
         });
-    } else {
-        auto const& url = view->url();
-        frame_access.set(0, may_access(Web::Extensions::InjectionTarget {
-                                .url = url,
-                                .origin = url.origin(),
-                                .url_for_matching = Web::Extensions::url_for_matching({ url, url.origin() }, true, [](size_t) { return Optional<Web::Extensions::FrameInfo> {}; }),
-                                .top_level_url = url,
-                                .top_level_origin = url.origin(),
-                                .is_top_level = true,
-                            }));
     }
     auto no_access = [&](u64 frame_id) {
         if (frames_of_other_extensions.contains(frame_id))
@@ -2644,41 +2638,45 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
         });
     }
 
+    // NB: A frame the UI process knows no document of yet shows none the extension could have been allowed into.
+    Vector<Web::Extensions::DocumentTarget> targets;
+    for (auto frame_id : targeted_frame_ids) {
+        if (auto document_id = checked_documents.get(frame_id); document_id.has_value())
+            targets.append({ .frame_id = frame_id, .document_id = *document_id });
+    }
+
     auto returns_results = function == "executeScript"sv;
-    inject(*view, extension, targeted_frame_ids, details, [complete = move(complete), returns_results](JsonArray results) mutable {
+    inject(*view, extension, targets, details, [complete = move(complete), returns_results](JsonArray results) mutable {
         complete(returns_results ? result(results) : undefined_result());
     });
 }
 
-void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& extension, Vector<u64> const& frame_ids, JsonObject const& details, Function<void(JsonArray)> on_complete)
+void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& extension, Vector<Web::Extensions::DocumentTarget> const& targets, JsonObject const& details, Function<void(JsonArray)> on_complete)
 {
-    // A frame is hosted by one page, but the frames of a tab may be hosted by several. Each page is sent only the
-    // frames it hosts.
+    // A document is hosted by one page, but the documents of a tab may be hosted by several. Each page is sent only the
+    // documents it hosts, each with its frame.
     struct PageInjection {
         NonnullRefPtr<WebContentPage> page;
-        Vector<u64> frame_ids;
+        Vector<Web::Extensions::DocumentTarget> targets;
     };
     Vector<PageInjection> injections;
-    auto add = [&](WebContentPage& page, u64 frame_id) {
-        auto existing = injections.find_if([&](auto const& injection) { return injection.page.ptr() == &page; });
-        if (existing == injections.end())
-            injections.append({ .page = page, .frame_ids = { frame_id } });
-        else
-            existing->frame_ids.append(frame_id);
-    };
     if (view.has_traversable()) {
         view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
-            auto frame_id = frame_id_of(navigable);
-            if (!frame_ids.contains_slow(frame_id) || !navigable.active_session_history_entry())
+            if (!navigable.active_session_history_entry())
                 return IterationDecision::Continue;
-            if (auto const& host = navigable.active_document().host(); host && host->is_open())
-                add(*host, frame_id);
+            auto const& document = navigable.active_document();
+            auto target = targets.find_if([&](auto const& target) { return target.frame_id == frame_id_of(navigable) && target.document_id == document.id(); });
+            auto const& host = document.host();
+            if (target == targets.end() || !host || !host->is_open())
+                return IterationDecision::Continue;
+            auto existing = injections.find_if([&](auto const& injection) { return injection.page.ptr() == host.ptr(); });
+            if (existing == injections.end())
+                injections.append({ .page = *host, .targets = { *target } });
+            else
+                existing->targets.append(*target);
             return IterationDecision::Continue;
         });
     }
-    // The view's own page hosts the top-level document, even before it has a session history entry.
-    if (injections.is_empty() && frame_ids.contains_slow(0))
-        add(view.page(), 0);
     if (injections.is_empty()) {
         on_complete({});
         return;
@@ -2695,14 +2693,20 @@ void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& exte
 
     auto serialized_details = details.serialized();
     for (auto& injection : injections) {
-        JsonArray target_frame_ids;
-        for (auto frame_id : injection.frame_ids)
-            target_frame_ids.must_append(frame_id);
+        JsonArray frames;
+        Vector<u64> frame_ids;
+        for (auto const& target : injection.targets) {
+            JsonObject frame;
+            frame.set("frameId"sv, target.frame_id);
+            frame.set("documentId"sv, Web::Extensions::serialize_document_id(target.document_id));
+            frames.must_append(move(frame));
+            frame_ids.append(target.frame_id);
+        }
         JsonObject target;
-        target.set("frameIds"sv, move(target_frame_ids));
+        target.set("frames"sv, move(frames));
 
         // NB: did_finish_event() checked that the page answered only for frames it was sent.
-        auto dispatch_id = send_to_page(injection.page, injection.frame_ids, ReplyKind::InjectionResults, [state](Optional<String> results_json) {
+        auto dispatch_id = send_to_page(injection.page, move(frame_ids), ReplyKind::InjectionResults, [state](Optional<String> results_json) {
             if (results_json.has_value()) {
                 if (auto results = JsonParser::parse(*results_json); !results.is_error() && results.value().is_array())
                     results.value().as_array().for_each([&](auto const& result) { state->results.must_append(result); });

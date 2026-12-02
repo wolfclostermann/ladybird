@@ -1516,6 +1516,47 @@ def check_injected_scripts_stay_with_their_document(session, other_site_page, tr
     print("PASS: a script an extension injects may call it from that document, and not from the next one")
 
 
+# The browser sends a script an extension injects with the document it checked the extension may reach, and the
+# renderer runs it only in that document. A document is committed in its renderer before the browser hears of it, so a
+# script injected as the browser tells of the commit runs in the new document, whether it comes from the same process,
+# another one, or the session history.
+def check_injections_follow_commits(session, web_page, other_site_page, commit_id):
+    def injections():
+        entries = session.run_async("const done = arguments[0]; chrome.storage.local.get('injections').then(items => done(items.injections ?? []))")
+        return [entry for entry in entries if entry["committed"].startswith("http")]
+
+    def committed(url):
+        session.wait_for("return location.href", lambda value: value == url, url)
+
+    tab = session.request("GET", "/window")
+    session.new_tab()
+    extension_tab = session.request("GET", "/window")
+    session.switch_to(tab)
+
+    first, second, other = web_page + "commit-first", web_page + "commit-second", other_site_page + "commit-other"
+    for url in (first, second, other):
+        session.go(url)
+        committed(url)
+    session.request("POST", "/back", {})
+    committed(second)
+    session.request("POST", "/back", {})
+    committed(first)
+    expected = [first, second, other, second, first]
+
+    session.switch_to(extension_tab)
+    session.go(f"chrome-extension://{commit_id}/page.html")
+    deadline = time.monotonic() + helpers["EVENT_TIMEOUT_SECONDS"]
+    while len(entries := injections()) < len(expected) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert [entry["committed"] for entry in entries] == expected, entries
+    for entry in entries:
+        assert "error" not in entry, entry
+        assert len(entry["ran"]) == 1 and entry["ran"][0]["url"] == entry["committed"], f"An injection ran in another document than the one that committed: {entry}"
+    session.request("DELETE", "/window")
+    session.switch_to(tab)
+    print("PASS: a script injected as a document commits runs in that document, from any process or the history")
+
+
 # A content script runs in a frame's first document before the frame has loaded anything, and may call the extension at
 # once, as Vimium's do. The renderer tells the browser of the frame before that, so the browser knows the frame each call
 # comes from and the document it shows.
@@ -2188,6 +2229,7 @@ def main():
                 "xext-ext",
                 "xext-bad-ext",
                 "reg-ext",
+                "commit-ext",
             ):
                 shutil.copytree(EXTENSIONS / name, work / name)
 
@@ -2245,6 +2287,9 @@ def main():
                 check_event_recipients(session, web_page, other_site_page, ids["trust"], ids["war"])
                 check_event_replies(session, web_page, other_site_page, log, ids["trust"])
                 check_closed_page_forgets_dispatches(session, web_page, ids["trust"])
+
+            with browser(webdriver_binary, work, ("commit-ext",)) as session:
+                check_injections_follow_commits(session, web_page, other_site_page, extension_ids(session, 1)["committer"])
 
             log = work / "frames.log"
             with browser(webdriver_binary, work, ("frames-ext",), log=log) as session:
