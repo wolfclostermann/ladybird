@@ -218,10 +218,11 @@ private:
     bool content_scripts_receive(LoadedExtension const&, StringView event, JsonArray const& arguments) const;
 
     // https://developer.chrome.com/docs/extensions/develop/concepts/messaging#connect
-    // One end of a port: a context in a frame of a view.
+    // One end of a port: a context of a document, shown by a frame of a view. The end goes with the document.
     struct PortEnd {
         u64 view_id { 0 };
         u64 frame_id { 0 };
+        Web::HTML::CrossProcessId document_id;
         Caller type { Caller::ExtensionPage };
 
         bool operator==(PortEnd const&) const = default;
@@ -246,6 +247,8 @@ private:
     // Closes the port, telling the ends that are not the one that closed it, with the error if there is one.
     void close_port(String const& port_id, Optional<PortEnd> closed_by, Optional<StringView> error = {});
     void close_ports_matching(Function<bool(Port const&, PortEnd const&)> end_is_gone);
+    // Whether the end's document is still the active document of its frame.
+    static bool port_end_is_current(PortEnd const&);
     void storage_call(LoadedExtension const&, StringView area, StringView function, JsonArray const& arguments, Completion);
 
     void tabs_call(WebContentPage&, LoadedExtension const&, StringView function, JsonArray const& arguments, Completion);

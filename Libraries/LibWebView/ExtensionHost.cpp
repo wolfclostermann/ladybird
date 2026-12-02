@@ -1377,11 +1377,12 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
     auto caller_view_id = page.view().view_id();
 
     if (api == "runtime.port.postMessage"sv || api == "runtime.port.disconnect"sv) {
-        // Only the contexts at the ends of a port may use it.
+        // Only the contexts at the ends of a port may use it: the documents that opened and took it, which the UI
+        // process found the caller to be, and not the next document of their frames.
         auto port = m_ports.get(port_id);
         if (!port.has_value() || port->extension_id != extension.id)
             return complete(error("Attempting to use a disconnected port object"sv));
-        PortEnd caller { .view_id = caller_view_id, .frame_id = context.frame_id, .type = context.type == "content_script"sv ? Caller::ContentScript : Caller::ExtensionPage };
+        PortEnd caller { .view_id = caller_view_id, .frame_id = context.frame_id, .document_id = *context.document_id, .type = context.type == "content_script"sv ? Caller::ContentScript : Caller::ExtensionPage };
         auto from_opener = port->opener == caller;
         auto receiver_index = port->receivers.find_first_index(caller);
         if (!from_opener && !receiver_index.has_value())
@@ -1426,7 +1427,7 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
     Port port {
         .extension_id = extension.id,
         .name = argument(1).is_string() ? argument(1).as_string() : String {},
-        .opener = { .view_id = caller_view_id, .frame_id = context.frame_id, .type = context.type == "content_script"sv ? Caller::ContentScript : Caller::ExtensionPage },
+        .opener = { .view_id = caller_view_id, .frame_id = context.frame_id, .document_id = *context.document_id, .type = context.type == "content_script"sv ? Caller::ContentScript : Caller::ExtensionPage },
         .offer = {},
         .receivers = {},
         .receivers_were_told = false,
@@ -1486,7 +1487,7 @@ void ExtensionHost::connect_port(String const& port_id, JsonObject sender)
     auto offers = recipients(*extension, port->offer);
     port->receivers.clear();
     for (auto const& offer : offers)
-        port->receivers.append({ .view_id = offer.view_id, .frame_id = offer.frame_id, .type = offer.type });
+        port->receivers.append({ .view_id = offer.view_id, .frame_id = offer.frame_id, .document_id = offer.document_id, .type = offer.type });
     port->receivers_were_told = true;
 
     // Each page answers with the frames whose contexts listen, and so have taken the port.
@@ -1498,7 +1499,7 @@ void ExtensionHost::connect_port(String const& port_id, JsonObject sender)
         Vector<PortEnd> receivers;
         for (auto const& reply : replies) {
             for (auto const& recipient : reply.recipients) {
-                PortEnd receiver { .view_id = recipient.view_id, .frame_id = recipient.frame_id, .type = recipient.type };
+                PortEnd receiver { .view_id = recipient.view_id, .frame_id = recipient.frame_id, .document_id = recipient.document_id, .type = recipient.type };
                 // NB: A context that let go of the port while it was offered no longer takes it.
                 if (port->receivers.contains_slow(receiver) && !receivers.contains_slow(receiver))
                     receivers.append(receiver);
@@ -1531,6 +1532,7 @@ void ExtensionHost::send_to_port_end(String const& extension_id, PortEnd const& 
     }
     auto query = RecipientQuery::in_view(end.view_id, end.frame_id, end.type == Caller::ContentScript);
     query.extension_pages = end.type == Caller::ExtensionPage;
+    query.document_id = end.document_id;
     auto to = recipients(*extension, query);
     dispatch_to(move(to), extension_id, event, arguments, move(on_complete));
 }
@@ -1556,7 +1558,22 @@ void ExtensionHost::close_port(String const& port_id, Optional<PortEnd> closed_b
     }
 }
 
-// Closes the ports with an end that is gone: its view closed, its frame navigated, or its extension went. A port with
+bool ExtensionHost::port_end_is_current(PortEnd const& end)
+{
+    auto view = ViewImplementation::find_view_by_id(end.view_id);
+    if (!view.has_value() || !view->has_traversable())
+        return false;
+    bool is_current = false;
+    view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
+        if (!navigable.active_session_history_entry() || frame_id_of(navigable) != end.frame_id)
+            return IterationDecision::Continue;
+        is_current = navigable.active_document().id() == end.document_id;
+        return IterationDecision::Break;
+    });
+    return is_current;
+}
+
+// Closes the ports with an end that is gone: its view closed, its document was replaced, or its extension went. A port with
 // several receivers stays open until the last goes.
 void ExtensionHost::close_ports_matching(Function<bool(Port const&, PortEnd const&)> end_is_gone)
 {
@@ -2748,10 +2765,8 @@ void ExtensionHost::navigable_did_commit(CanonicalNavigable const& navigable)
     // replaces every frame.
     if (!m_ports.is_empty()) {
         auto view_id = view->view_id();
-        auto frame_id = frame_id_of(navigable);
-        auto is_top_level = navigable.is_top_level_traversable();
         close_ports_matching([&](Port const&, PortEnd const& end) {
-            return end.view_id == view_id && (is_top_level || end.frame_id == frame_id);
+            return end.view_id == view_id && !port_end_is_current(end);
         });
     }
 

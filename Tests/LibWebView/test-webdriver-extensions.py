@@ -1647,6 +1647,48 @@ def check_event_replies(session, web_page, other_site_page, log, trust_id):
     expect_kill(log, message, kills := kills + 1)
     print("PASS: the browser kills a renderer that says a port was taken in a frame it wasn't offered it for")
 
+# A port's ends are the documents that opened and took it. No other process may use it, even naming the frame and
+# document of an end, and the next document of an end's frame may not either.
+def check_ports_bound_to_documents(session, web_page, other_site_page, trust_id):
+    # A page of 127.0.0.1, where Trust's content script runs, framing a page of another site.
+    session.go(web_page + "embed?" + urllib.parse.urlencode({"src": other_site_page + "port-forger"}))
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script")
+    port_id = "5" * 32
+
+    def port_call(api, arguments, **context):
+        return send_extension_ipc(session, "did_call_extension_api", extension_id=trust_id, api=api, arguments=json.dumps(arguments), context=context)
+
+    def from_frame(function):
+        session.request("POST", "/frame", {"id": 0})
+        try:
+            return function()
+        finally:
+            session.request("POST", "/frame/parent", {})
+
+    # The content script opens a port to the background page, which echoes what it is sent.
+    assert not port_call("runtime.connect", [port_id, "bound"]).startswith("error")
+    assert not port_call("runtime.port.postMessage", [port_id, "hello"]).startswith("error")
+
+    def echoes():
+        return [r for r in trust_events(extension_events_received(session), trust_id, "runtime.port.onMessage") if port_id in r["arguments"]]
+
+    end = json.loads(wait_until(echoes, lambda records: records, "the echo")[-1]["target"])["frames"][0]
+
+    # The process of the frame of another site may not post on the port, even naming the frame and document of the end.
+    for context in ({}, {"frameId": end["frameId"], "documentId": end["documentId"], "contextType": "content_script"}):
+        result = from_frame(lambda: port_call("runtime.port.postMessage", [port_id, "forged"], **context))
+        assert isinstance(result, str) and result.startswith("error"), f"{context}: {result}"
+    print("PASS: a process that hosts no end of a port may not post on it")
+
+    # The tab's next document may not use the port its old document opened.
+    session.go(web_page + "port-next")
+    session.wait_for("return document.documentElement.dataset.trust", lambda value: value == "content script ran", "Trust's content script in the next document")
+    for context in ({}, {"documentId": end["documentId"]}):
+        result = port_call("runtime.port.postMessage", [port_id, "after"], **context)
+        assert isinstance(result, str) and result.startswith("error"), f"{context}: {result}"
+    print("PASS: the next document of a frame may not use the port its old document opened")
+
+
 # A click gives the page one press, which opens one link in a new tab however many clicks its script dispatches. That
 # holds for WebDriver's clicks as it does for the user's.
 def check_synthetic_ctrl_clicks(session, web_page):
@@ -2058,6 +2100,7 @@ def main():
                 check_ipc_harness(session, web_page, other_site_page, log, trust_id)
                 check_same_document_urls(session, web_page, other_site_page, log, trust_id)
                 check_injected_scripts_stay_with_their_document(session, other_site_page, trust_id)
+                check_ports_bound_to_documents(session, web_page, other_site_page, trust_id)
 
             log = work / "recipients.log"
             with browser(webdriver_binary, work, ("trust-ext", "war-ext"), "--expose-internals-object", log=log) as session:
