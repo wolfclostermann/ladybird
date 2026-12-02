@@ -20,6 +20,7 @@
 #include <LibJS/Runtime/Value.h>
 #include <LibJS/ScriptCompilation.h>
 #include <LibWeb/Bindings/EventTarget.h>
+#include <LibWeb/Bindings/IsolatedWorld.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Bindings/WrapperWorld.h>
@@ -196,7 +197,8 @@ JS::Completion invoke_event_handler(WebIDL::CallbackType& callback, DOM::Event& 
         auto wrapped_colno = JS::Value(error_event.colno());
 
         auto this_value = current_target_wrapper(callback.associated_realm(), error_event);
-        return WebIDL::invoke_callback(callback, this_value.ptr(), { { wrapped_message, wrapped_filename, wrapped_lineno, wrapped_colno, error_event.error() } });
+        auto error = error_event.error(callback.callback_realm);
+        return WebIDL::invoke_callback(callback, this_value.ptr(), { { wrapped_message, wrapped_filename, wrapped_lineno, wrapped_colno, error } });
     }
 
     auto& callback_realm = callback.associated_realm();
@@ -233,7 +235,56 @@ void EventTarget::visit_edges(Cell::Visitor& visitor)
     if (auto const* data = m_data.ptr()) {
         visitor.visit(data->event_listener_list);
         visitor.visit(data->event_handler_map);
+        for (auto const& handlers : data->isolated_world_event_handlers) {
+            visitor.visit(handlers.world);
+            visitor.visit(handlers.event_handler_map);
+        }
     }
+}
+
+EventTarget::EventHandlerMap* EventTarget::event_handler_map_for(Bindings::WrapperWorld const* world)
+{
+    if (!m_data)
+        return nullptr;
+    if (!world)
+        return &m_data->event_handler_map;
+    for (auto& handlers : m_data->isolated_world_event_handlers) {
+        if (handlers.world.ptr() == world)
+            return &handlers.event_handler_map;
+    }
+    return nullptr;
+}
+
+EventTarget::EventHandlerMap& EventTarget::ensure_event_handler_map_for(Bindings::WrapperWorld* world)
+{
+    auto& data = ensure_data();
+    if (!world)
+        return data.event_handler_map;
+    if (auto* map = event_handler_map_for(world))
+        return *map;
+    data.isolated_world_event_handlers.append({ *world, {} });
+    return data.isolated_world_event_handlers.last().event_handler_map;
+}
+
+// The world whose event handlers script of the realm sees: null for the main world.
+static Bindings::WrapperWorld* event_handler_world_of(JS::Realm& realm)
+{
+    if (!realm.host_defined())
+        return nullptr;
+    auto& world = Bindings::host_defined_wrapper_world(realm);
+    if (world.is_main_world())
+        return nullptr;
+    return &world;
+}
+
+// The world of the script that is getting or setting an event handler IDL attribute. In the attribute's getter or
+// setter, that is the realm of the accessor itself, which is also the receiver's (see Bindings::check_receiver_world()).
+// The implementation, with no script running, uses the main world's.
+static Bindings::WrapperWorld* event_handler_world_of_caller(JS::VM& vm)
+{
+    if (!Bindings::isolated_worlds_exist() || !vm.has_running_execution_context())
+        return nullptr;
+    return event_handler_world_of(*vm.current_realm());
 }
 
 size_t EventTarget::external_memory_size() const
@@ -244,6 +295,9 @@ size_t EventTarget::external_memory_size() const
 
     size = JS::saturating_add_external_memory_size(size, JS::vector_external_memory_size(m_data->event_listener_list));
     size = JS::saturating_add_external_memory_size(size, JS::hash_map_external_memory_size(m_data->event_handler_map));
+    size = JS::saturating_add_external_memory_size(size, JS::vector_external_memory_size(m_data->isolated_world_event_handlers));
+    for (auto const& handlers : m_data->isolated_world_event_handlers)
+        size = JS::saturating_add_external_memory_size(size, JS::hash_map_external_memory_size(handlers.event_handler_map));
     return size;
 }
 
@@ -665,14 +719,17 @@ WebIDL::CallbackType* EventTarget::event_handler_attribute(Utf16FlyString const&
         return nullptr;
 
     // 3. Return the result of getting the current value of the event handler given eventTarget and name.
-    return target->get_current_value_of_event_handler(name);
+    return target->get_current_value_of_event_handler(name, event_handler_world_of_caller(vm()));
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler
-WebIDL::CallbackType* EventTarget::get_current_value_of_event_handler(Utf16FlyString const& name)
+WebIDL::CallbackType* EventTarget::get_current_value_of_event_handler(Utf16FlyString const& name, Bindings::WrapperWorld const* world)
 {
     // 1. Let handlerMap be eventTarget's event handler map. (NOTE: Not necessary)
-    auto& handler_map = ensure_data().event_handler_map;
+    auto* handler_map_pointer = event_handler_map_for(world);
+    if (!handler_map_pointer)
+        return nullptr;
+    auto& handler_map = *handler_map_pointer;
 
     // 2. Let eventHandler be handlerMap[name].
     auto event_handler_iterator = handler_map.find(name);
@@ -816,15 +873,19 @@ void EventTarget::set_event_handler_attribute(Utf16FlyString const& name, GC::Pt
     if (!event_target)
         return;
 
+    // AD-HOC: Each world sets its own event handlers (see EventTarget::Data). A callback is the world's whose script
+    //         passed it in.
+    auto* world = value ? event_handler_world_of(value->callback_realm) : event_handler_world_of_caller(vm());
+
     // 3. If the given value is null, then deactivate an event handler given eventTarget and name.
     if (!value) {
-        event_target->deactivate_event_handler(name);
+        event_target->deactivate_event_handler(name, world);
         return;
     }
 
     // 4. Otherwise:
     //  1. Let handlerMap be eventTarget's event handler map.
-    auto& handler_map = event_target->ensure_data().event_handler_map;
+    auto& handler_map = event_target->ensure_event_handler_map_for(world);
 
     //  2. Let eventHandler be handlerMap[name].
     auto event_handler_iterator = handler_map.find(name);
@@ -896,7 +957,8 @@ void EventTarget::activate_event_handler(Utf16FlyString const& name, HTML::Event
             auto* event = Bindings::event_from_callback_argument(vm);
             VERIFY(event);
 
-            TRY(event->current_target()->process_event_handler_for_event(event->type(), *event));
+            // NB: This function is the realm's of the event handler's world, which is the current realm while it runs.
+            TRY(event->current_target()->process_event_handler_for_event(event->type(), *event, event_handler_world_of(*vm.current_realm())));
             return JS::js_undefined();
         },
         0, Utf16FlyString {}, &realm);
@@ -916,10 +978,13 @@ void EventTarget::activate_event_handler(Utf16FlyString const& name, HTML::Event
     event_handler.listener = listener;
 }
 
-void EventTarget::deactivate_event_handler(Utf16FlyString const& name)
+void EventTarget::deactivate_event_handler(Utf16FlyString const& name, Bindings::WrapperWorld const* world)
 {
     // 1. Let handlerMap be eventTarget's event handler map.
-    auto& handler_map = ensure_data().event_handler_map;
+    auto* handler_map_pointer = event_handler_map_for(world);
+    if (!handler_map_pointer)
+        return;
+    auto& handler_map = *handler_map_pointer;
 
     // 2. Let eventHandler be handlerMap[name].
     auto event_handler_iterator = handler_map.find(name);
@@ -967,20 +1032,25 @@ void EventTarget::erase_all_event_listeners_and_handlers()
     //    associated event handler map, deactivate an event handler given eventTarget and name.
     // NB: Deactivating an event handler removes it from the map, so collect the names up front.
     for (auto const& name : m_data->event_handler_map.keys())
-        deactivate_event_handler(name);
+        deactivate_event_handler(name, nullptr);
+    for (auto const& handlers : m_data->isolated_world_event_handlers) {
+        for (auto const& name : handlers.event_handler_map.keys())
+            deactivate_event_handler(name, handlers.world.ptr());
+    }
+    m_data->isolated_world_event_handlers.clear();
 
     // 2. Remove all event listeners given eventTarget.
     remove_all_event_listeners();
 }
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#the-event-handler-processing-algorithm
-JS::ThrowCompletionOr<void> EventTarget::process_event_handler_for_event(Utf16FlyString const& name, Event& event)
+JS::ThrowCompletionOr<void> EventTarget::process_event_handler_for_event(Utf16FlyString const& name, Event& event, Bindings::WrapperWorld const* world)
 {
     // FIXME: 1. If the result of WebDriver BiDi scripting is enabled with eventTarget's relevant settings object is false,
     //           then return.
 
     // 2. Let callback be the result of getting the current value of the event handler given eventTarget and name.
-    auto* callback = get_current_value_of_event_handler(name);
+    auto* callback = get_current_value_of_event_handler(name, world);
 
     // 3. If callback is null, then return.
     if (!callback)
@@ -1064,8 +1134,9 @@ void EventTarget::element_event_handler_attribute_changed(Utf16FlyString const& 
         return;
 
     // 4. If value is null, then deactivate an event handler given eventTarget and localName.
+    // NB: Content attributes set the main world's event handlers.
     if (!value.has_value()) {
-        event_target->deactivate_event_handler(*event_name);
+        event_target->deactivate_event_handler(*event_name, nullptr);
         return;
     }
 
