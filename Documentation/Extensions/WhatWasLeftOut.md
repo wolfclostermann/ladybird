@@ -24,8 +24,11 @@ Some things were left out on purpose. Others just haven't been done yet. This pa
 * **A dedicated extension process type.** Background pages run in hidden views, in ordinary WebContent processes kept
   apart from web content, rather than in a separate kind of process.
 * **Several rules stricter than Chromium's.** They are listed in [Security](Security.md#stricter-than-chromium).
-* **Upstreaming.** None of this has been offered to upstream Ladybird. WebExtensions has no finished specification, and
-  the work touches core engine code (origins, CSP, Fetch, style), so it is kept as a fork-only feature.
+* **Upstreaming, so far.** None of this has been offered to upstream Ladybird. Upstream wants extensions too: it
+  opened a tracking issue in November 2026 ([#16223](https://github.com/LadybirdBrowser/ladybird/issues/16223)) whose
+  open questions include which of Chrome's and Firefox's APIs to support. This fork chose Chrome's alone, and its code
+  touches core engine code (origins, CSP, Fetch, style) in ways upstream may not want. See
+  [Upstream Ladybird's plans](README.md#upstream-ladybirds-plans).
 
 ## Not done yet
 
