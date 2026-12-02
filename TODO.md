@@ -122,9 +122,20 @@ Work on the `web-extensions` branch, which lets Ladybird load unpacked Chrome ex
         the web-accessible files, now fixed);
   - [x] `activeTab` (granted by clicking the toolbar button) and optional permissions (`permissions.request`, with a
         prompt) are supported. about:extensions lists granted optional permissions and can take them back.
-- [ ] Do an adversarial security review of all the extensions code added on this fork (IPC entry points, the
+- [x] Do an adversarial security review of all the extensions code added on this fork (IPC entry points, the
       `chrome-extension:` scheme, path handling, permission checks, process isolation, CRX parsing), looking for ways
-      a web page or a malicious extension could get past the fixes above.
+      a web page or a malicious extension could get past the fixes above. Done on 2026-12-01; its findings are fixed
+      or accepted, as listed in `EXTENSIONS_STATUS.md` section 4.2.
+- [ ] Close the known gaps in `EXTENSIONS_STATUS.md` section 4.4:
+  - [ ] keep tab IDs of private tabs out of what extensions that aren't allowed there can infer (separate ID spaces);
+  - [ ] keep frame IDs per document in a table the UI process owns, rather than deriving them from document IDs;
+  - [ ] deliver extension pages' Content-Security-Policy to workers once workers can load extension files;
+  - [ ] find why Bitwarden's vault list is sometimes still loading after unlock in the `autofill-shortcut` gate
+        (1 run in 8 to 1 in 4, with and without hiding `customElements` from isolated worlds);
+  - [ ] route WebDriver's key actions through the UI process, as its mouse actions are, so that they count as the
+        user's input for opening link tabs.
+- [ ] Do the checks in `EXTENSIONS_STATUS.md` section 4.5 with a person at the Qt UI (install and permission prompts,
+      toolbar button, ⌘⇧L, context menu, inline menu, how Qt draws isolated and informative text).
 
 ## Out of scope
 

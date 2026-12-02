@@ -252,10 +252,9 @@ All fixed. `TODO.md` is the live checklist.
 
 ### Housekeeping
 
-- Run `clang-format` on the new code (it has never been formatted).
-- Move the test extensions and test pages out of the session scratchpad into the repo, and add automated tests
-  (currently only match patterns have unit tests).
-- The security items in section 4.
+- The Vimium and Bitwarden gates live outside the repo (`~/.agent-handover/ladybird-security-review/`); moving them
+  in would need Vimium and a Vaultwarden server as test fixtures.
+- The known gaps in section 4.4, and the checks in section 4.5 that need a person at the Qt UI.
 
 ---
 
@@ -285,122 +284,184 @@ running third-party code in the browser. So this branch takes a direction upstre
 6. **Background pages run in hidden `HeadlessWebView`s**, rather than in a dedicated extension process type.
 7. **Script ctrl/cmd-clicks open new tabs** (`c836168a572`). Upstream deliberately leaves the ctrl/cmd click alone in
    the renderer so that only the browser process acts on the user's real clicks. The change lets any page script do
-   this too, but only while the page has transient user activation, which is what Chromium does.
+   this too, but only while the page has transient user activation, which is what Chromium does. Since `cc67012a3ac`,
+   `d81088c0362` and `811fd57d8fd` each press opens at most one such tab, the click uses up the activation, and a
+   page's own script opens the tab in the foreground (only the user and extensions such as Vimium get background
+   tabs).
 
 If the intent is ever to upstream this, expect resistance mainly on points 1, 3 and 4. Keeping it as a fork-only
 feature is the realistic assumption.
 
 ---
 
-## 4. Does any of it make the browser less secure?
+## 4. Security model and what is left
 
-**Short answer:** with no extension loaded, very little changes. Almost every new path checks `has_extensions()` or
-returns early. **With an extension loaded, there are real gaps**, several of which matter even if you trust the
-extension, because they let a *compromised web content process* or a *malicious web page* take advantage of the
-extension's privileges. The three high-severity items below are fixed, and the first two medium ones; the rest remain.
+**Short answer:** with no extension loaded, very little changes; almost every new path checks `has_extensions()` or
+returns early. With extensions loaded, the browser now treats the renderer, web pages and extensions as untrusted in
+the way Chromium does, apart from the gaps listed in 4.4.
 
-### High
+An earlier version of this section said "the three high-severity items are fixed". That was wrong: an adversarial
+review on 2026-12-01 at `9626dcea4b6` (findings in `~/.agent-handover/ladybird-security-review/FINDINGS.md`) found
+three critical, three high, five medium and about fifteen lower issues, several reproduced with proofs of concept.
+They were fixed by the commits after `9626dcea4b6` (up to the one that wrote this section), in the order of
+`~/.agent-handover/ladybird-security-review/plans/MASTER.md` (its §3 numbers are given as "M<n>" below), with the
+decisions in `plans/DECISIONS.md` (all recommendations accepted). Threat models: A = a malicious web page,
+B = a compromised WebContent process, C = a malicious extension, D = a malicious package or update server.
 
-1. **Fixed: the browser process trusted the renderer about which extension is calling.**
-   `ExtensionHost::handle_api_call` now works out who is calling from what the page hosts (`ExtensionHost::caller_for`),
-   not from the `extension_id` in the IPC message. A page hosting a document of the extension's own origin gets the
-   full API. A page whose documents the extension's content scripts match, or that the extension injected a script
-   into (`scripting.executeScript`, isolated world), counts as a content script: it may only message the extension and
-   use storage (session storage once `storage.session.setAccessLevel` allows it), and its frame ID and URL are taken
-   from the browser's own records. Any other page is refused. Answers to events are also accepted only from the page
-   the event went to. What remains is item 2: a web page that shares a process with an extension frame can still act
-   as that extension.
+### 4.1 The model
 
-2. **Fixed: extension frames could share a process with web content.** Site isolation (on by default) already put
-   cross-origin `chrome-extension:` frames, such as Vimium's HUD and Vomnibar, in processes of their own, but what a
-   process may do for an extension was decided by what it reported hosting, and file reads trusted every page of a
-   background view, so a web iframe inside a background page or popup could read all of the extension's files. Now the
-   UI process records which extension's documents it gave each process (`WebContentClient::note_hosted_extension`),
-   and `CanonicalNavigable::process_to_host` keeps them apart as it does WebUIs: a process that hosted an extension's
-   documents hosts only that extension's documents and about:blank documents nothing else can reach, and the
-   extension's documents go to no other process. Full API access and file reads go by
-   `WebContentClient::may_speak_for_extension`. Remaining: with site isolation off (only possible when debugging
-   WebContent), extension frames stay in the page's process, which may then act as the extension.
+Each of these is one piece of code that every caller goes through, so that a new API can't forget the check.
 
-3. **Fixed: no permission enforcement.** API namespaces that need a permission (`storage`, `history`, `bookmarks`,
-   `sessions`, `search`, `scripting`, `webNavigation`, ...) exist only with it, and the browser process refuses calls
-   without it. `scripting.*` needs host permissions for every frame it touches (`allFrames` skips the rest). Tab URLs,
-   titles and favicons are only shown with `tabs` or host access, in results, `sender.tab` and `tabs` events;
-   `webNavigation` events need their permission.
-   `activeTab`: clicking an extension's toolbar button gives it the tab's origin (http/https only) for scripting and
-   seeing the tab, until the tab goes to another origin or closes. Running one of its keyboard commands grants it too.
-   There are no context menu items yet, which also grant it in Chromium.
-   Optional permissions: `permissions.request` (needs user activation) asks the user in a Qt dialog, and grants persist
-   in `extensions.json` under `"granted"` until `permissions.remove` or removing the extension. `contains`/`getAll`
-   count them, `onAdded`/`onRemoved` fire. Without a UI (WebDriver) requests are declined. A requested host may be
-   narrower than the declared optional one (`https://www.example.org/*` under `https://*.example.org/*`), see
-   `match_pattern_covers`. about:extensions lists the granted ones under an extension's Details ("Granted by you"),
-   each with a Remove button that takes it back as `permissions.remove` would (`onRemoved` fires). Not yet: the
-   per-site "allow access to file URLs" switch Chromium has.
+- **The UI process knows which document called.** Every extension API call, event, reply, port and injection names
+  its frame and document by the UI-side document ID (`CrossProcessId`, `LibWebCommon/Extensions/DocumentTarget.h`).
+  The UI process looks the document up among those the calling page hosts, and decides what it is to the extension
+  from its own records (`ExtensionHost::context_type_of()`): one of the extension's pages only if it has the
+  extension's origin and the process may speak for the extension, a content script only if the extension's content
+  scripts match the document or the extension injected a script into that document. Injections are kept with the
+  document and end with it. Events go only to the contexts the UI picks, and only the recipient may answer
+  (M3, M4, M46–M51). A new child frame is announced before scripts run in it, so there is no about:blank fallback.
+- **Extension documents stay in processes of their own,** with or without site isolation (M52), and only such a
+  process may speak for the extension or read its files.
+- **The UI process says who started a navigation** (`NavigationInitiator`, M6). Code acting for an extension starts
+  navigations as the extension (`ViewImplementation::load_for_extension()`, M22), never as the browser's UI, after
+  `classify_extension_navigation()` has refused `javascript:`, WebUI (`about:settings`, `about:extensions` …),
+  external protocols and `file:` unless allowed (M17). `Meta/Linters/check_extension_navigations.py` keeps it so.
+  WebUI documents are committed only for browser-UI navigations and never run `javascript:` URLs (M18, M19); the UI
+  process reads `chrome-extension:`, `about:` and `file:` documents itself (M21).
+- **Privileged actions need the user's real input.** A per-document gesture stamped by the UI process for input it
+  delivered (`WebContentPage::has_user_gesture_for_privileged_action()`), never by `--expose-internals-object` or test
+  mode (M5). Every WebUI message is declared `NotNeeded`/`Needed`/`Consumed` (`WebUIActivation.h`, M20).
+  `permissions.request` is checked against it in the UI process (M65). A press opens at most one link tab and only
+  while it gives activation (M75, M76); a page's script opens link tabs in the foreground (M77).
+- **One match-pattern type and one injection gate** (`LibWebCommon/Extensions/MatchPattern.h`,
+  `InjectionPolicy.h`, M7–M9, M23, M24, M60, M61). Content scripts, `scripting`, host access and `activeTab` go
+  through `ExtensionAccess` (`LibWebView/Extensions.h`) and `content_script_matches()`/`is_restricted_for_injection()`
+  in both processes. Patterns
+  match only http, https, ws, wss and file (ftp parses but never matches); no extension's script runs in any
+  extension's page; registered scripts need host access; `file:` needs the user's per-extension switch.
+- **One extension file opener** (`open_extension_resource()` with a `ResourcePath`, M10–M13): no NUL bytes, no
+  encoded separators, no symlinks or hard links out of the folder, `_metadata` never readable, web-accessible checks
+  against the on-disk name; it serves each page with its Content-Security-Policy (manifest policy plus Chromium's
+  floor, sandbox pages in an opaque origin, M56–M58), and refuses private pages the files of extensions not allowed
+  there (M62).
+- **One install decision** (`decide_install()` in `ExtensionInstaller`, M14–M16, M53–M55, M71–M74) for every install,
+  update, reload, re-enable and Try Again: IDs come only from what proves them (a `.crx` signature, a fresh random ID
+  for a `.zip`, the path digest for Load Unpacked; a manifest `key` only for `--load-extension`), no downgrades, a
+  native prompt listing what the extension may do before any install or permission-growing update, update approvals
+  bound to version and hash, and atomic folder swaps.
+- **Values don't cross wrapper worlds** (`Bindings/CrossWorld.h`, `WorldSafeValue`, M25–M43). Callback arguments and
+  IDL results are made in the receiving world's realm, with `value_for_world()` as a backstop at every generated
+  binding (C++ and Rust): wrappers are rewrapped, promises are followed, functions become null, other objects are
+  copied. Event payloads, handlers, `window.event`, history state, navigate info, `opener` and child WindowProxies are
+  kept per world; code is compiled only for script of the same world; isolated worlds have no `customElements`.
+  `LIBWEB_STRICT_CROSS_WORLD=ON` turns a missed site into a `VERIFY`.
+- **Renderers are held to what they could honestly report:** URLs for history entries (killed if impossible, M44,
+  M45), WebDriver and test-only IPC gated on test mode, extension text cleaned in LibWebView and shown as plain text
+  in Qt (M68, M69, `Meta/Linters/check_extension_text_in_qt.py`).
+- **Private browsing is opt-in per extension** (M62–M64): processes of private tabs aren't told of other extensions,
+  their APIs don't list or act on private tabs, and extension pages are never private.
 
-### Medium
+### 4.2 What each finding became
 
-4. **Fixed: `web_accessible_resources` `matches` were not checked.** A WebContent process now says which origin made each
-   `chrome-extension:` request (`LoadRequest::origin`), and the browser process believes it only for the site whose
-   documents it gave that process (`WebContentClient::may_make_requests_for_origin`). A Manifest V3 entry's resources
-   then load only for origins its `matches` cover, or for the extensions its `extension_ids` name (`*` for all);
-   Manifest V2 entries stay open to every page, as in Chromium. Remaining: `use_dynamic_url` is ignored; an opaque
-   origin (a sandboxed frame) matches nothing, where Chromium goes by the origin it came from; and a process that has
-   hosted documents of several sites (only without site isolation) is believed for any origin.
+| Finding (FINDINGS.md) | Status | Commits |
+|---|---|---|
+| C1 `javascript:` and WebUI URLs from `tabs`/`windows` | Fixed | M6, M17–M22 (`1bfbc8884a2`, `80a8535794b`, `3f5e85a8683`, `2daf7a9cde3`, `92e230b888a`, `701bb2d6c07`) |
+| C2 isolated-world leaks through raw JS values | Fixed, plus channels the review missed (callback arguments, `onerror`, promise resolutions, `opener`, `frames[i]`, string compilation, `customElements`) | M25–M43 (`04ab6f90431` … `c5a0f31981a`) |
+| C3 `chrome-extension://*` patterns | Fixed | M7–M9, M23 (`bfcb4f02379`) |
+| H4 registered scripts ignore host permissions | Fixed | M24 (`8dcba326c89`) |
+| H5 events to every renderer, any recipient answers | Fixed | M46–M51 (`7c232600e10`, `3a6752ca2bf`, `c2f9e820ba3`, `1b3ee2971f3`, `cc6ef12a292`) |
+| H6 renderer-chosen same-document URLs | Fixed (dropped, then the renderer is killed) | M44, M45 (`403a4bf82b7`, `4cb79b603f2`) |
+| M7 `%00` past `web_accessible_resources` | Fixed | M10–M13 (`70a0d22de3d`) |
+| M8 no CSP for extension pages | Fixed | M56–M59 (`17497819e84`, `f7c16aad439`, `1815b7c35d1`) |
+| M9 `.zip` takes another extension's ID | Fixed | M53, M54 (`4ec3c3e1614`, `fa950c1d15e`) |
+| M10 `.crx` reinstall downgrades | Fixed | M54, M55 (`fa950c1d15e`, `d1ee8d2c903`) |
+| M11 extensions in private windows | Fixed (opt-in, D13) | M62–M64 (`fc668d66f36`, `c393f00b054`, `a52becbba22`, `c22409edae6`) |
+| `permissions.request` activation in extension JS | Fixed | M65 (`67a13f3ff03`) |
+| Frame-ID forging via about:blank fallback; injections never dropped | Fixed | M46, M47 (`dca3729d5f7`, `48b58c25ac9`, `7c232600e10`) |
+| executeScript TOCTOU | Fixed (bound to the checked document) | M66 (`2dfbefa4038`) |
+| Browser-started extension load readable by any page in the view | Fixed | M21, M22 |
+| Manifest files follow symlinks | Fixed | M13 |
+| Qt rich text from extension text | Fixed | M68, M69 (`bd557134940`, `9a61c7f0c74`) |
+| Update approval not bound to version | Fixed | M55, M72 |
+| `describe_extension_origin` (`file:///*`, `ws://*/*`) | Fixed | M70 (`95c84f8d71a`) |
+| No install confirmation | Fixed (native prompt; Load Unpacked prompts for new folders only, D10) | M71 (`76b390b038f`) |
+| `windows.onCreated` not scrubbed | Fixed | M51 |
+| `m_pending_dispatches` not cleared | Fixed | M50 |
+| Alarms not clamped | Fixed (Chromium's minimums and rate limit, D20) | M67 (`d094f2d5ea9`) |
+| Synthetic ctrl/cmd-click tabs | Fixed. The review's "unlimited tabs" was WebDriver's exemption; the real issues were banked presses, no consumption and tab-under | M75–M77 (`cc67012a3ac`, `d81088c0362`, `811fd57d8fd`) |
+| `[OnlyWithExtensions]` WebAuthn interfaces reveal that an extension is installed | **Accepted risk** (D8): kept as in `1b8333c05e7`, since exposing them without an authenticator breaks sites for everyone | — |
+| `exclude_matches` and a trailing-dot host | Fixed (hosts canonicalized; an invalid `exclude_matches` fails the load) | M8 (`9ac3ade0cbc`) |
 
-5. **Fixed: CSP bypass for all `chrome-extension:` URLs.** A page's Content Security Policy now leaves alone only
-   requests for files of a loaded extension that it makes web accessible to the request's origin
-   (`Extensions::request_bypasses_content_security_policy`), by the same rule the UI process applies
-   (`Web::Extensions::is_web_accessible_resource` in LibWebCommon). Chromium and Firefox exempt extension resources in
-   the same way. The policy governs every other `chrome-extension:` load.
+### 4.3 Deliberately stricter than Chromium
 
-6. **`chrome-extension:` origins are treated as secure contexts.** This is correct and matches other browsers, but
-   it means anything running at that origin (including in a shared process, item 2) gets the powerful APIs that
-   require secure contexts.
+- No content scripts or `executeScript` in `data:` frames (Chromium matches `executeScript` there by origin), and
+  the about:blank climb stops at an ancestor of another origin; an opaque about:blank (sandboxed) gets nothing (D21).
+- `scripting.executeScript`/`insertCSS` into the extension's own pages is refused (D1). Bitwarden's pop-out logs a
+  harmless error for it.
+- `file:` access is off for every source until the user turns it on, also for unpacked extensions, which Chromium
+  allows by default (D2).
+- A manifest `key` gives an unpacked folder its ID only with `--load-extension` (D14); a `.zip` gets a fresh ID on
+  every install (D15).
+- Opening `about:settings`/`about:extensions`, `mailto:`/`tel:` and other external protocols from the tabs API is
+  refused (D4, D6).
+- MV2 manifest policies lose unsafe sources with a warning rather than loading as written (D12).
+- A renderer that reports an impossible history URL, or sends extension IPC it could not honestly send, is killed.
 
-### Low or acceptable
+### 4.4 Known gaps and accepted risks
 
-7. **Isolated worlds.** Content scripts get their own JS globals, so the page cannot directly reach `chrome.*` or
-   `nativeCall`. While their script runs, the page's Trusted Types and inline-style rules don't apply to what they do
-   to the DOM (`Extensions::is_running_in_an_isolated_world`), as in Chromium; inline scripts they insert are still
-   subject to the page's policy. This matches Chrome's model. The `MAIN` world option of `scripting.executeScript` deliberately runs
-   in the page's world, as in Chrome; such code must not be given privileged objects.
+- **Tab IDs are global.** An extension that isn't allowed in private browsing can't list, query or act on private
+  tabs, but tab IDs count across both sessions, so a gap in the IDs it sees tells it that private tabs were opened.
+  Chromium keeps separate ID spaces only per profile, so this is close to its behaviour, but not the same.
+- **M66's optional extras were not done:** frame IDs are still derived from `CrossProcessId`s rather than kept per
+  document in a table the UI owns, and `getAllFrames` reports what the UI knows at call time.
+- **No CSP for extension workers:** workers can't load an extension's files yet, so no policy is delivered to them.
+  When they can, the opener must add the policy there too.
+- **M42 and Bitwarden's polyfill:** isolated worlds have no `customElements` (Blink behaviour), so Bitwarden installs
+  its bundled custom-elements polyfill in its content scripts. The inline menu works. The Bitwarden rig's
+  `autofill-shortcut` gate fails in 1 run in 8 to 1 in 4 ("vault list still loading after unlock"; 2 of 8 runs on
+  2026-12-02), with and without M42; the cause is not known.
+- WebAuthn interfaces reveal that an extension is installed (accepted, D8, above).
+- `chrome-extension:` origins are secure contexts, as in every browser.
+- WebDriver's key actions are dispatched inside the renderer, so since M76 a page or extension can't open a link tab
+  from a WebDriver key press (its mouse input goes through the UI process and can). Tests press keys through the UI
+  with `internals.sendTextThroughUIProcess`.
+- Installing is still a trust decision: a validly self-signed `.crx` installs after the prompt, and a Web Store
+  download is trusted through TLS to Google, not Google's signature.
 
-8. **Script ctrl/cmd-click opening tabs.** Needs transient user activation, so a page cannot spam new
-   tabs; Chromium behaves the same. Small increase in what pages can do; acceptable.
+### 4.5 Checks that need a person at the Qt UI
 
-9. **Files on disk.** Extension files are read only by the browser process and passed to renderers as file
-   descriptors. Paths come from parsed URLs under a known extension's directory, and `Tests/LibWebView/TestExtensions.cpp`
-   checks that `..` segments, percent-encoded or not, absolute paths and symbolic links cannot leave it. The tests
-   found that a web page could get past the web-accessible check with an encoded slash: with `sub/*` web accessible,
-   `sub/..%2fpage.html` opened `page.html`. The decoded path is now resolved before it is checked or opened.
+Automated runs are headless; these have not been done with real input yet:
 
-10. **Storage, history and bookmarks.** `storage.json` is plain JSON in the profile directory, which is the same as
-    Chrome's unencrypted extension storage. The Hub opens its own connection to the history database, which adds
-    another process that reads browsing history.
+- the install and update prompts (M71, M72) and the permission prompt (M65), with a long and a right-to-left name;
+- a click on an extension's toolbar button (popup, `activeTab`);
+- Bitwarden's ⌘⇧L autofill with a real key press;
+- the page context menu with extension items (Bitwarden), including an item title with `&`;
+- Bitwarden's inline menu chosen with a real mouse;
+- how Qt on macOS shows extension text (M69). Load an unpacked extension named, say,
+  `<b>Bit</b><a href=x>warden</a> & Co` with an action, a context menu item titled `Save & <i>Fill</i>` and an optional
+  permission, and a second one with a right-to-left name. Then check that the extensions menu's rows and tooltips,
+  the toolbar button's menu title, the Remove dialog, the install prompt (Load Unpacked… on a new folder, and Install
+  from File…), the update prompt and the `permissions.request` prompt show the tags and `&` literally, with no bold
+  text, no clickable link and no underlined mnemonic; that the isolate characters around names draw nothing (no
+  boxes or gaps); that a right-to-left name doesn't reorder the sentence around it; and whether macOS draws the
+  message boxes as native alerts (the informative text must be plain there too).
 
-11. **Installing and updating.** Extensions load from the command line, from a folder (Load Unpacked…), from a file
-    (Install from File…) or from the Chrome Web Store (Add from Web Store…). A `.crx` file's signature is checked,
-    which proves only that it was not changed after whoever holds its key signed it, and that its ID is theirs; it
-    says nothing about whether to trust them. A user can be talked into installing a malicious extension, as in
-    Chromium's developer mode. Updates are fetched over HTTPS from the manifest's `update_url` (a self-hosted one may
-    be plain HTTP, as in Chromium) and must carry the same key; Google's own Web Store signature is not checked, so
-    trust in a Web Store download rests on TLS to Google. Updates that ask for more wait for the user.
+### 4.6 Running the gates
 
-12. **Stopping idle background pages.** A background page may tell the browser process which events start it again
-    (`_background.setListening`). Only its own background view is listened to, and the most it can do is be started
-    again for its own events, which its listeners would have received had it kept running.
-
-### Suggested order of fixes
-
-1. ~~Track, in the browser process, which WebContent page hosts which extension's contexts, and reject API calls that
-   don't match (item 1).~~ Done. File reads already decide by what the page hosts.
-2. ~~Run extension frames and background pages in their own WebContent processes (item 2).~~ Done. This also
-   tightens items 5 and 6.
-3. ~~Enforce `permissions` and `host_permissions` (item 3).~~ Done.
-4. ~~Check `web_accessible_resources` `matches`, and limit the CSP bypass to web-accessible resources (items 4 and
-   5).~~ Done.
-5. ~~Add tests for path traversal in `open_extension_file` (item 9).~~ Done.
+- Unit and headless tests: `cd Build/release && ctest --output-on-failure` (WebDriver suites included), and
+  `Build/release/bin/test-web` for all of `Tests/LibWeb`. Extension-specific: `TestLibWebView --suite TestExtensions`
+  (and `TestExtension*`), `TestLibWeb --suite TestExtensionMatchPatterns`/`TestExtensionInjectionPolicy`,
+  `TestUserActivation`, `TestPrivilegedUserActivation`, `TestUIQt --suite TestExtensionPlainText`,
+  `Tests/LibWeb/Text/input/isolated-worlds/`, `Tests/LibWebView/test-webdriver-extensions.py` and
+  `test-webdriver-extension-updates.py`.
+- Lints: `Meta/Linters/check_extension_navigations.py` and `check_extension_text_in_qt.py` (both in
+  `Meta/lint-ci.sh`).
+- Vimium: `python3 ~/.agent-handover/ladybird-security-review/phase2/vimium_gates.py <WebDriver> <vimium folder>`
+  (scroll, hints, Vomnibar, help, and F opening a new tab).
+- Bitwarden: `~/.agent-handover/ladybird-security-review/bitwarden-gate/run-gates.sh <Ladybird.app>` after its
+  `start.sh` (Vaultwarden in Podman). Leave at least two minutes between runs, or Vaultwarden rate-limits logins.
+- Negative tests run without `--expose-internals-object`, which fakes user activation; Bitwarden needs the default
+  30 s background idle timeout.
 
 ---
 
@@ -422,7 +483,6 @@ extension's privileges. The three high-severity items below are fixed, and the f
   ExtensionHost.cpp` (every API call, in the browser process), `Libraries/LibWebView/Extensions.cpp` (loading and
   file access). New Hub↔UI messages: `tab_order_changed` (UI→Hub), `view_move_tab` and
   `app_reopen_recently_closed_tab` (Hub→UI).
-- Suggested next steps, in order: the remaining high-severity security item in section 4 (2); clang-format the new
-  code. New Hub↔UI messages for the toolbar buttons:
-  `app_extension_actions_changed`, `app_show_extension_popup`, `app_extension_popup_did_request_size` (Hub→UI) and
-  `extension_action_clicked` (UI→Hub).
+- Suggested next steps: the gaps in section 4.4 and the checks in section 4.5. New Hub↔UI messages for the toolbar
+  buttons: `app_extension_actions_changed`, `app_show_extension_popup`, `app_extension_popup_did_request_size`
+  (Hub→UI) and `extension_action_clicked` (UI→Hub).
