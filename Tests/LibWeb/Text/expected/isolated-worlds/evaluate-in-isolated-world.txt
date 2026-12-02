@@ -7,3 +7,4 @@ world 2 variable: two
 world variable seen by the page: undefined
 object result: made in world 1
 syntax error: true
+exception: Exception: Error: thrown in world 1

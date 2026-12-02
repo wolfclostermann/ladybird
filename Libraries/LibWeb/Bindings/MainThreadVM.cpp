@@ -362,6 +362,8 @@ void initialize_agent(HTML::AgentType type)
                         /* .reason = */ promise.result(),
                     };
                     auto promise_rejection_event = HTML::PromiseRejectionEvent::create(realm.global_object(), HTML::EventNames::rejectionhandled, event_init);
+                    // AD-HOC: The event reaches only the listeners of the world whose promise it is (see DOM::Event).
+                    promise_rejection_event->bind_to_world_of(promise.shape().realm());
                     global.dispatch_event(promise_rejection_event);
                 }));
                 break;

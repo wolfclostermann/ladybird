@@ -77,6 +77,12 @@ bool EventDispatcher::inner_invoke(Event& event, EventTarget::ClonedEventListene
         if (event.type() != listener->type)
             continue;
 
+        // AD-HOC: An event bound to a wrapper world reaches only the listeners of that world (see Event.h).
+        if (event.is_bound_to_a_world()) [[unlikely]] {
+            if (auto* realm = Bindings::callback_realm(&listener->callback->callback()); realm && !event.can_be_dispatched_in_world_of(*realm))
+                continue;
+        }
+
         // 2. Set found to true.
         found = true;
 

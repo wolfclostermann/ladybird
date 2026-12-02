@@ -5,6 +5,7 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibJS/Runtime/VM.h>
 #include <LibWeb/Bindings/PromiseRejectionEvent.h>
 #include <LibWeb/HTML/PromiseRejectionEvent.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
@@ -45,8 +46,8 @@ WebIDL::ExceptionOr<GC::Ref<PromiseRejectionEvent>> PromiseRejectionEvent::creat
 
 PromiseRejectionEvent::PromiseRejectionEvent(Utf16FlyString const& event_name, PromiseRejectionEventInit const& event_init, HighResolutionTime::DOMHighResTimeStamp time_stamp)
     : DOM::Event(event_name, event_init, time_stamp)
-    , m_promise(event_init.promise)
-    , m_reason(event_init.reason)
+    , m_promise(JS::VM::the(), event_init.promise)
+    , m_reason(JS::VM::the(), event_init.reason)
 {
 }
 
@@ -55,8 +56,8 @@ PromiseRejectionEvent::~PromiseRejectionEvent() = default;
 void PromiseRejectionEvent::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    visitor.visit(m_promise);
-    visitor.visit(m_reason);
+    m_promise.visit_edges(visitor);
+    m_reason.visit_edges(visitor);
 }
 
 }
