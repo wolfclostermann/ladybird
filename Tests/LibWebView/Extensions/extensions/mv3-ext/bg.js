@@ -16,3 +16,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     });
 });
 chrome.windows.onRemoved.addListener(windowId => chrome.storage.local.set({ removedWindow: windowId }));
+const focusChanges = [];
+chrome.windows.onFocusChanged.addListener(windowId => {
+    focusChanges.push(windowId);
+    chrome.storage.local.set({ focusChanges });
+});

@@ -364,6 +364,8 @@ private:
     // The open ports, by their IDs.
     HashMap<String, Port> m_ports;
     Optional<u64> m_active_view_id;
+    // The window of the tab that was last active, which extensions were last told has focus.
+    i64 m_focused_window_id { main_window_id };
     HashMap<i64, CreatedWindow> m_created_windows;
     i64 m_next_window_id { main_window_id + 1 };
 

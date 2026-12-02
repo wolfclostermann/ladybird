@@ -45,6 +45,8 @@ namespace WebView {
 
 // Every tab is in the main window, but for those windows.create opened.
 static constexpr i64 window_id = ExtensionHost::main_window_id;
+// chrome.windows.WINDOW_ID_NONE
+static constexpr i64 window_id_none = -1;
 
 static i64 window_id_of_view(ViewImplementation const& view)
 {
@@ -3066,6 +3068,10 @@ void ExtensionHost::view_will_be_destroyed(u64 view_id)
     if (tab_window_id != window_id) {
         m_created_windows.remove(tab_window_id);
         closed_window_id = tab_window_id;
+        // Whichever window gets focus next, extensions are told it has, as Chromium tells them when the focused
+        // window closes.
+        if (m_focused_window_id == tab_window_id)
+            m_focused_window_id = window_id_none;
     }
 
     if (auto announced_session = m_announced_tabs.take(view_id); announced_session.has_value() && dispatches_events()) {
@@ -3091,18 +3097,25 @@ void ExtensionHost::active_view_did_change(Optional<u64> view_id)
 {
     if (m_active_view_id == view_id)
         return;
-    auto previous_window_id = m_active_view_id.has_value() ? window_id_of(*m_active_view_id) : window_id;
     m_active_view_id = view_id;
 
-    if (!view_id.has_value() || !dispatches_events())
+    if (!view_id.has_value())
         return;
     auto view = ViewImplementation::find_view_by_id(*view_id);
     if (!view.has_value() || !is_tab_view(*view))
         return;
 
+    // NB: The window that had focus is remembered, rather than worked out from the view that was active before: that
+    //     view may be in a window that has closed since, or be no tab at all (WebDriver switching to a background
+    //     page), and either way the window that gets focus now would look like the one that had it.
+    auto focused_window_id = window_id_of(*view_id);
+    auto previous_window_id = exchange(m_focused_window_id, focused_window_id);
+    if (!dispatches_events())
+        return;
+
     // https://developer.chrome.com/docs/extensions/reference/api/windows#event-onFocusChanged
     // As in Chromium, an extension that may not see the tab is told that no window it knows has focus.
-    if (auto focused_window_id = window_id_of(*view_id); focused_window_id != previous_window_id) {
+    if (focused_window_id != previous_window_id) {
         for (auto const& extension : Application::the().extensions()) {
             JsonArray arguments;
             arguments.must_append(extension_may_see_view(extension, *view) ? focused_window_id : -1);
