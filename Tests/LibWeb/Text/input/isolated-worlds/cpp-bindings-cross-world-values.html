@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<button id="button"></button>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        // The test dispatches error events of its own.
+        removeTestErrorHandler();
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+        const reachesIsolatedWorld = value => {
+            try {
+                return value.constructor.constructor("return globalThis.__iso")() === "SECRET";
+            } catch {
+                return false;
+            }
+        };
+
+        // L2: ErrorEvent.error, an `any` attribute of an interface implemented in C++.
+        let error;
+        window.addEventListener("error", event => { error = event.error; event.preventDefault(); }, { once: true });
+        evaluate("dispatchEvent(new ErrorEvent('error', { error: { body: document.body, fn() {} } }))");
+        println(`ErrorEvent.error is not the isolated world's: ${!reachesIsolatedWorld(error)}`);
+        println(`ErrorEvent.error is a copy with the page's wrappers: ${error.body === document.body && error.fn === null}`);
+
+        // L3: PromiseRejectionEvent.promise and .reason.
+        let rejection;
+        window.addEventListener("unhandledrejection", event => { rejection = event; }, { once: true });
+        evaluate("const promise = Promise.reject(1); promise.catch(() => {}); dispatchEvent(new PromiseRejectionEvent('unhandledrejection', { promise, reason: new Error('isolated') }))");
+        println(`PromiseRejectionEvent.promise is not the isolated world's: ${!reachesIsolatedWorld(rejection.promise) && rejection.promise instanceof Promise}`);
+        println(`PromiseRejectionEvent.reason is not the isolated world's: ${!reachesIsolatedWorld(rejection.reason) && rejection.reason instanceof Error}`);
+        await rejection.promise.catch(reason => println(`the page's promise rejects with: ${reason}`));
+
+        // L4: an event handler attribute, a callback function type.
+        evaluate("document.getElementById('button').onclick = () => globalThis.__iso");
+        const handler = document.getElementById("button").onclick;
+        println(`onclick set by the isolated world is not its function: ${handler === null}`);
+
+        // The page's own values are its own.
+        const own = { fn() {} };
+        let ownError;
+        window.addEventListener("error", event => { ownError = event.error; event.preventDefault(); }, { once: true });
+        dispatchEvent(new ErrorEvent("error", { error: own }));
+        println(`the page's own ErrorEvent.error is unchanged: ${ownError === own}`);
+        const ownHandler = () => {};
+        document.getElementById("button").onclick = ownHandler;
+        println(`the page's own onclick is unchanged: ${document.getElementById("button").onclick === ownHandler}`);
+
+        done();
+    });
+</script>
