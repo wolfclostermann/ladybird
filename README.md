@@ -1,6 +1,4 @@
-# Ladybird
-
-## Unofficial Ladybird with Extension Support
+# Unofficial Ladybird with Extensions
 
 > [!NOTE]
 > This is an unofficial fork of the Ladybird browser. No endorsement or permission, formal or informal, has been given or sought from the official maintainers.
