@@ -39,7 +39,8 @@ jobs:
     # LadybirdBrowser/ladybird packages its releases with Build Release instead.
     if: github.repository != 'LadybirdBrowser/ladybird'
     name: macOS, arm64, Distribution
-    runs-on: macos-26
+    # The setup action selects Xcode 27, which only this image has among the GitHub-hosted ones.
+    runs-on: xcode-27
     timeout-minutes: 360
 
     permissions:
