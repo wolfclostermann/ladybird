@@ -2607,12 +2607,10 @@ void Application::ask_user_to_grant_extension_permissions(u64 request_id, String
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setIcon(QMessageBox::Question);
     dialog->setWindowTitle("Extension permissions");
-    dialog->setText(qstring_from_ak_string(MUST(String::formatted("\u201C{}\u201D wants additional permissions", extension_name))));
-    StringBuilder details;
-    details.append("It could:"sv);
+    QString details = "It could:";
     for (auto const& description : descriptions)
-        details.appendff("\n\u2022 {}", description);
-    dialog->setInformativeText(qstring_from_ak_string(details.to_string_without_validation()));
+        details += QString("\n\u2022 %1").arg(isolated_text(qstring_from_ak_string(description)));
+    set_plain_message_box_text(*dialog, QString("\u201C%1\u201D wants additional permissions").arg(isolated_text(qstring_from_ak_string(extension_name))), details);
     auto* allow = dialog->addButton("Allow", QMessageBox::AcceptRole);
     // Denying is the default, so that a stray Return grants nothing.
     dialog->setDefaultButton(dialog->addButton("Deny", QMessageBox::RejectRole));
@@ -2645,20 +2643,19 @@ void Application::ask_user_to_confirm_extension_install(u64 request_id, String c
     auto* dialog = new QMessageBox(m_active_window);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setIcon(QMessageBox::Question);
-    dialog->setTextFormat(Qt::PlainText);
     dialog->setWindowTitle(installed_version.has_value() ? "Update extension" : "Add extension");
-    dialog->setText(qstring_from_ak_string(installed_version.has_value()
-            ? MUST(String::formatted("Update \u201C{}\u201D from version {} to {}?", name, *installed_version, version))
-            : MUST(String::formatted("Add \u201C{}\u201D {}?", name, version))));
+    auto quoted_name = isolated_text(qstring_from_ak_string(name));
+    auto text = installed_version.has_value()
+        ? QString("Update \u201C%1\u201D from version %2 to %3?").arg(quoted_name, qstring_from_ak_string(*installed_version), qstring_from_ak_string(version))
+        : QString("Add \u201C%1\u201D %2?").arg(quoted_name, qstring_from_ak_string(version));
 
-    StringBuilder details;
-    details.appendff("{}\nID: {}", source, id);
+    auto details = QString("%1\nID: %2").arg(qstring_from_ak_string(source), qstring_from_ak_string(id));
     if (!warnings.is_empty()) {
-        details.append(installed_version.has_value() ? "\n\nIt would also be able to:"sv : "\n\nIt can:"sv);
+        details += installed_version.has_value() ? "\n\nIt would also be able to:" : "\n\nIt can:";
         for (auto const& warning : warnings)
-            details.appendff("\n\u2022 {}", warning);
+            details += QString("\n\u2022 %1").arg(isolated_text(qstring_from_ak_string(warning)));
     }
-    dialog->setInformativeText(qstring_from_ak_string(details.to_string_without_validation()));
+    set_plain_message_box_text(*dialog, text, details);
 
     auto* install = dialog->addButton(installed_version.has_value() ? "Update" : "Add extension", QMessageBox::AcceptRole);
     // Cancelling is the default, so that a stray Return installs nothing.

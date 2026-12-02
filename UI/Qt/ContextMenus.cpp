@@ -12,6 +12,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/ContextMenus.h>
 #include <UI/Qt/HubConnection.h>
+#include <UI/Qt/PlainText.h>
 #include <UI/Qt/RemoteView.h>
 
 namespace Ladybird {
@@ -213,7 +214,7 @@ static void add_extension_items(Menu& menu, u64 view_id, ContextMenuRequest cons
         }
         // An item that the next goes under opens a submenu.
         if (i + 1 < items.size() && items[i + 1].depth > item.depth) {
-            auto submenu = Menu::create(item.title);
+            auto submenu = Menu::create(plain_menu_text(item.title));
             parent.add_submenu(submenu);
             submenus.append(move(submenu));
             continue;
@@ -224,8 +225,8 @@ static void add_extension_items(Menu& menu, u64 view_id, ContextMenuRequest cons
         };
         auto is_checkable = item.type == "checkbox"sv || item.type == "radio"sv;
         auto action = is_checkable
-            ? Action::create_checkable(item.title, ActionID::ExtensionContextMenuItem, move(on_click))
-            : Action::create(item.title, ActionID::ExtensionContextMenuItem, move(on_click));
+            ? Action::create_checkable(plain_menu_text(item.title), ActionID::ExtensionContextMenuItem, move(on_click))
+            : Action::create(plain_menu_text(item.title), ActionID::ExtensionContextMenuItem, move(on_click));
         if (is_checkable)
             action->set_checked(item.checked);
         action->set_enabled(item.enabled);

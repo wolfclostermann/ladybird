@@ -19,6 +19,7 @@
 #include <QHelpEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
@@ -423,6 +424,47 @@ bool PlainTextEventFilter::eventFilter(QObject* object, QEvent* event)
     if (s_tooltip_window)
         s_tooltip_window->handle_application_event(object, event);
     return false;
+}
+
+QLabel* create_plain_text_label(QString const& text, QWidget* parent)
+{
+    auto* label = new QLabel(parent);
+    label->setTextFormat(Qt::PlainText);
+    label->setText(text);
+    return label;
+}
+
+void set_plain_message_box_text(QMessageBox& dialog, QString const& text, QString const& informative_text)
+{
+    dialog.setTextFormat(Qt::PlainText);
+    dialog.setText(text);
+    dialog.setInformativeText(informative_text);
+
+    // NB: QMessageBox::setTextFormat() is for its main label. The informative label is made by setInformativeText(),
+    //     and would otherwise be polished to plain text by PlainTextEventFilter only as the dialog shows.
+    if (auto* label = dialog.findChild<QLabel*>("qt_msgbox_informativelabel"); label) {
+        label->setTextFormat(Qt::PlainText);
+        label->setOpenExternalLinks(false);
+    }
+}
+
+QString plain_menu_text(QString const& text)
+{
+    auto escaped = text;
+    escaped.replace(QChar(u'&'), QStringLiteral("&&"));
+    return escaped;
+}
+
+String plain_menu_text(String const& text)
+{
+    return MUST(text.replace("&"sv, "&&"sv, ReplaceMode::All));
+}
+
+QString isolated_text(QString const& text)
+{
+    static constexpr QChar first_strong_isolate { 0x2068 };
+    static constexpr QChar pop_directional_isolate { 0x2069 };
+    return first_strong_isolate + text + pop_directional_isolate;
 }
 
 }

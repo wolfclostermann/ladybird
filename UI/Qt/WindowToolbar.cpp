@@ -34,6 +34,7 @@
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/Motion.h>
 #include <UI/Qt/PerformanceMonitorWidget.h>
+#include <UI/Qt/PlainText.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/StringUtils.h>
@@ -2696,7 +2697,7 @@ void WindowToolbar::show_extension_button_menu(String const& extension_id, QPoin
     auto is_pinned = button->is_pinned();
 
     QMenu menu(this);
-    auto* title = menu.addAction(name);
+    auto* title = menu.addAction(plain_menu_text(name));
     title->setEnabled(false);
     menu.addSeparator();
 
@@ -2714,8 +2715,7 @@ void WindowToolbar::show_extension_button_menu(String const& extension_id, QPoin
     QObject::connect(menu.addAction(QObject::tr("Remove from Ladybird…")), &QAction::triggered, this, [this, extension_id, name] {
         QMessageBox dialog(this);
         dialog.setIcon(QMessageBox::Warning);
-        dialog.setText(QObject::tr("Remove “%1”?").arg(name));
-        dialog.setInformativeText(QObject::tr("This deletes everything it saved, such as its settings."));
+        set_plain_message_box_text(dialog, QObject::tr("Remove “%1”?").arg(isolated_text(name)), QObject::tr("This deletes everything it saved, such as its settings."));
         auto* remove_button = dialog.addButton(QObject::tr("Remove"), QMessageBox::DestructiveRole);
         dialog.setDefaultButton(dialog.addButton(QMessageBox::Cancel));
         dialog.exec();

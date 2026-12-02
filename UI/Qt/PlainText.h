@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/String.h>
 #include <AK/kmalloc.h>
 
 #include <QObject>
@@ -13,6 +14,8 @@
 #include <QRect>
 #include <QString>
 
+class QLabel;
+class QMessageBox;
 class QWidget;
 
 namespace Ladybird {
@@ -41,5 +44,24 @@ struct ToolTipContent {
 // If the rect isn't empty, the tooltip hides when the mouse leaves it. It is in the coordinates of the given widget.
 void show_tooltip(QPoint global_position, QString const& text, QWidget& widget, QRect rect = {}, int display_time_ms = -1);
 void hide_tooltip();
+
+// Text an extension or a page gave, such as an extension's name, is shown with these, never with a widget that may take
+// it for rich text or for a menu's mnemonics. Meta/Linters/check_extension_text_in_qt.py holds the code that shows
+// extensions' text to them.
+
+// A label that shows its text as it is, also before it is polished.
+QLabel* create_plain_text_label(QString const& text, QWidget* parent);
+
+// A message box's text and informative text, both shown as they are. Qt's informative label is otherwise rich text when
+// it looks like it, and its links open.
+void set_plain_message_box_text(QMessageBox&, QString const& text, QString const& informative_text = {});
+
+// The text of a menu item or a menu, with its ampersands shown rather than taken as mnemonics.
+QString plain_menu_text(QString const&);
+String plain_menu_text(String const&);
+
+// Text put into a sentence of ours, isolated (FSI ... PDI) so that right-to-left text in it doesn't reorder the rest of
+// the sentence, as Chromium does with base::i18n::WrapStringWithLTRFormatting().
+QString isolated_text(QString const&);
 
 }

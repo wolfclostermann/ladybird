@@ -7,6 +7,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/ExtensionsPopover.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/PlainText.h>
 #include <UI/Qt/Theme.h>
 
 #include <QFrame>
@@ -39,7 +40,7 @@ static QPushButton* create_row(QWidget& parent, QString const& accessible_name)
 
 static QLabel* create_row_label(QString const& text, QWidget& row)
 {
-    auto* label = new QLabel(text, &row);
+    auto* label = create_plain_text_label(text, &row);
     label->setAttribute(Qt::WA_TransparentForMouseEvents);
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     return label;
@@ -70,7 +71,7 @@ ExtensionsPopover::ExtensionsPopover(QWidget* parent)
     layout->setContentsMargins(6, 10, 6, 6);
     layout->setSpacing(6);
 
-    auto* title = new QLabel("Extensions", &card());
+    auto* title = create_plain_text_label("Extensions", &card());
     title->setObjectName("LadybirdExtensionsPopoverTitle");
     title->setContentsMargins(10, 0, 10, 0);
     layout->addWidget(title);
@@ -121,7 +122,7 @@ void ExtensionsPopover::rebuild_rows()
         line_layout->setSpacing(2);
 
         // The row stands for the extension's button, so it says what the button says, and clicks it.
-        auto label = entry.title.isEmpty() || entry.title == entry.name ? entry.name : QString("%1 (%2)").arg(entry.name, entry.title);
+        auto label = entry.title.isEmpty() || entry.title == entry.name ? entry.name : QString("%1 (%2)").arg(isolated_text(entry.name), isolated_text(entry.title));
         auto* row = create_row(*line, label);
         row->setToolTip(entry.title.isEmpty() ? entry.name : entry.title);
         row->setEnabled(entry.enabled);
@@ -138,7 +139,7 @@ void ExtensionsPopover::rebuild_rows()
         });
         line_layout->addWidget(row, 1);
 
-        auto* pin = create_row_button(*line, entry.pinned ? QString("Unpin %1").arg(entry.name) : QString("Pin %1").arg(entry.name));
+        auto* pin = create_row_button(*line, (entry.pinned ? QString("Unpin %1") : QString("Pin %1")).arg(isolated_text(entry.name)));
         pin->setIcon(create_chrome_icon(entry.pinned ? ChromeIcon::PinFilled : ChromeIcon::Pin, entry.pinned ? Theme::accent() : panel.muted));
         QObject::connect(pin, &QToolButton::clicked, this, [this, extension_id = entry.extension_id, pinned = entry.pinned] {
             if (on_set_pinned)
@@ -146,7 +147,7 @@ void ExtensionsPopover::rebuild_rows()
         });
         line_layout->addWidget(pin);
 
-        auto* more = create_row_button(*line, QString("More actions for %1").arg(entry.name));
+        auto* more = create_row_button(*line, QString("More actions for %1").arg(isolated_text(entry.name)));
         more->setIcon(create_chrome_icon(ChromeIcon::More, panel.muted));
         QObject::connect(more, &QToolButton::clicked, this, [this, more, extension_id = entry.extension_id] {
             if (on_show_menu)
@@ -158,7 +159,7 @@ void ExtensionsPopover::rebuild_rows()
     }
 
     if (m_entries.is_empty()) {
-        auto* empty = new QLabel("No extensions have a toolbar button", m_rows);
+        auto* empty = create_plain_text_label("No extensions have a toolbar button", m_rows);
         empty->setObjectName("LadybirdExtensionsPopoverEmpty");
         empty->setContentsMargins(10, 6, 10, 6);
         m_rows_layout->addWidget(empty);
