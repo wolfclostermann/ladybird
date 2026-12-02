@@ -32,8 +32,8 @@ static constexpr int TILE_VERTICAL_MARGIN = 4;
 static constexpr qreal TILE_LEADING_PADDING = 7;
 static constexpr qreal TILE_TRAILING_PADDING = 6;
 static constexpr qreal MARK_CHEVRON_GAP = 3;
-static constexpr QSizeF LOGOMARK_SIZE { 20, 16.7 };
-static constexpr qreal LOGOMARK_STROKE_WIDTH = 1.55;
+static constexpr QSizeF LOGOMARK_SIZE { 17.5, 18.7 };
+static constexpr qreal LOGOMARK_STROKE_WIDTH = 14;
 static constexpr qreal PRIVATE_GLYPH_SIZE = 20;
 static constexpr qreal CHEVRON_SIZE = 10;
 // How deep the tile's fill is under the pointer, and while pressed or while the menu is open. At rest it has none, only
@@ -163,9 +163,9 @@ void LadybirdButton::paintEvent(QPaintEvent*)
     // The button fades back in an inactive window.
     painter.setOpacity(ChromeStyle::window_activity(*this) == ChromeStyle::WindowActivity::Inactive ? 0.55 : 1.0);
 
-    // The tile is a hairline outline, with a neutral fill only under the pointer or while pressed. The mark is in the
-    // color theme's logomark color, and doesn't change with the tile's state. A private window shows its glyph in place
-    // of the logomark.
+    // The tile is a hairline outline, with a neutral fill only under the pointer or while pressed. The logo's outline is
+    // in the color theme's logomark color rather than the logo's own light purple, which would fade on a light toolbar,
+    // and doesn't change with the tile's state. A private window shows its glyph in place of the logo.
     auto is_private = m_is_private == WebView::IsPrivate::Yes;
     auto dark = is_private || Theme::is_dark(*this);
     auto fill_color = dark ? QColor(255, 255, 255) : QColor(0, 0, 0);
