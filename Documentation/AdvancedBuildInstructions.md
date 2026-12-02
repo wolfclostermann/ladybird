@@ -124,12 +124,12 @@ Ladybird has an in-tree Flatpak manifest that can be used to build a Flatpak pac
 to build the Flatpak is to use the `flatpak-builder` tool, which is available in most distributions. See the
 [Flatpak setup documentation](https://flatpak.org/setup/) on how to configure your environment for user Flatpak
 builds, and to configure the Flathub repo. The Ladybird Flatpak manifest at
-`Meta/CMake/flatpak/org.ladybird.Ladybird.json` can be built with the following command:
+`Meta/CMake/flatpak/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.json` can be built with the following command:
 
 ```bash
 flatpak-builder --user --force-clean --install-deps-from=flathub \
   --ccache --repo=Build/repo --install Build/flatpak \
-  Meta/CMake/flatpak/org.ladybird.Ladybird.json
+  Meta/CMake/flatpak/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.json
 ```
 
 This command will build the Flatpak bundle and install it into the local Flatpak repository at `Build/repo`. Expect this
@@ -142,14 +142,14 @@ Flatpak reproduces. With an older version, `LICENSES.txt` only names the depende
 The Flatpak can be run with the following command:
 
 ```bash
-flatpak run --user org.ladybird.Ladybird
+flatpak run --user io.github.wolfclostermann.UnofficialLadybirdWithExtensions
 ```
 
 In order to debug the Flatpak, you can pass the `--devel` and `--command=sh` flags to `flatpak run`. This will drop you
 into a shell in the Flatpak sandbox:
 
 ```bash
-flatpak run --user --command=sh --devel org.ladybird.Ladybird
+flatpak run --user --command=sh --devel io.github.wolfclostermann.UnofficialLadybirdWithExtensions
 ```
 
 ## Debugging without any optimizations

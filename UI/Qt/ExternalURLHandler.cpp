@@ -21,7 +21,7 @@
 
 namespace Ladybird {
 
-static constexpr auto default_ladybird_desktop_id = "org.ladybird.Ladybird.desktop"sv;
+static constexpr auto default_ladybird_desktop_id = "io.github.wolfclostermann.UnofficialLadybirdWithExtensions.desktop"sv;
 static Core::EventLoop* s_main_thread_event_loop;
 
 struct LadybirdAppLaunchContext {

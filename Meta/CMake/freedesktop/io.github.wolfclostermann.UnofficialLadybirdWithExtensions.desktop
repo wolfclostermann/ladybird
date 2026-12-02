@@ -1,12 +1,12 @@
 [Desktop Entry]
-Name=Ladybird
+Name=Unofficial Ladybird with Extensions
 GenericName=Web Browser
 GenericName[eo]=Retumilo
 GenericName[fr]=Navigateur Web
 GenericName[ru]=Веб-браузер
 GenericName[sv]=Webbläsare
 Exec=unofficial-ladybird-with-extensions %U
-Icon=org.ladybird.Ladybird
+Icon=io.github.wolfclostermann.UnofficialLadybirdWithExtensions
 DBusActivatable=false
 Type=Application
 Categories=Network;WebBrowser;

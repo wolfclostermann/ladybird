@@ -1,5 +1,5 @@
 {
-  "app-id": "org.ladybird.Ladybird",
+  "app-id": "io.github.wolfclostermann.UnofficialLadybirdWithExtensions",
   "runtime": "org.kde.Platform",
   "runtime-version": "6.10",
   "sdk": "org.kde.Sdk",

@@ -326,29 +326,29 @@ if (ENABLE_INSTALL_FREEDESKTOP_FILES OR LINUX)
         set(METAINFO_RELEASE_TYPE "development")
         set(METAINFO_RELEASE_DESCRIPTION "${LADYBIRD_RELEASE_STAGE} release.")
     endif()
-    configure_file("${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.metainfo.xml.in" "${CMAKE_CURRENT_BINARY_DIR}/org.ladybird.Ladybird.metainfo.xml" @ONLY)
+    configure_file("${FREEDESKTOP_RESOURCE_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.metainfo.xml.in" "${CMAKE_CURRENT_BINARY_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.metainfo.xml" @ONLY)
 endif()
 
 # The archives and Linux packages leave these out: an archive can be unpacked anywhere, and the Linux packages carry
 # copies in /usr that point at the installed command.
 if (ENABLE_INSTALL_FREEDESKTOP_FILES)
     install(FILES
-        "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.svg"
+        "${FREEDESKTOP_RESOURCE_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.svg"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
         COMPONENT ladybird_Freedesktop
     )
     install(FILES
-        "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.desktop"
+        "${FREEDESKTOP_RESOURCE_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
         COMPONENT ladybird_Freedesktop
     )
     install(FILES
-        "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.service"
+        "${FREEDESKTOP_RESOURCE_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.service"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
         COMPONENT ladybird_Freedesktop
     )
     install(FILES
-        "${CMAKE_CURRENT_BINARY_DIR}/org.ladybird.Ladybird.metainfo.xml"
+        "${CMAKE_CURRENT_BINARY_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.metainfo.xml"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo"
         COMPONENT ladybird_Freedesktop
     )
@@ -359,35 +359,35 @@ endif()
 if (LINUX)
     set(system_integration_dir "${CMAKE_CURRENT_BINARY_DIR}/system_integration")
     set(packaged_ladybird "${LADYBIRD_PACKAGE_INSTALL_PREFIX}/bin/${LADYBIRD_EXECUTABLE_NAME}")
-    foreach (file IN ITEMS org.ladybird.Ladybird.desktop org.ladybird.Ladybird.service)
+    foreach (file IN ITEMS io.github.wolfclostermann.UnofficialLadybirdWithExtensions.desktop io.github.wolfclostermann.UnofficialLadybirdWithExtensions.service)
         file(READ "${FREEDESKTOP_RESOURCE_DIR}/${file}" contents)
         string(REGEX REPLACE "Exec=${LADYBIRD_EXECUTABLE_NAME}( |\n|$)" "Exec=${packaged_ladybird}\\1" contents "${contents}")
         file(WRITE "${system_integration_dir}/${file}" "${contents}")
     endforeach()
     file(MAKE_DIRECTORY "${system_integration_dir}/bin")
-    file(CREATE_LINK "${packaged_ladybird}" "${system_integration_dir}/bin/ladybird" SYMBOLIC)
+    file(CREATE_LINK "${packaged_ladybird}" "${system_integration_dir}/bin/${LADYBIRD_EXECUTABLE_NAME}" SYMBOLIC)
 
-    install(FILES "${system_integration_dir}/bin/ladybird"
+    install(FILES "${system_integration_dir}/bin/${LADYBIRD_EXECUTABLE_NAME}"
         DESTINATION /usr/bin
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${system_integration_dir}/org.ladybird.Ladybird.desktop"
+    install(FILES "${system_integration_dir}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.desktop"
         DESTINATION /usr/share/applications
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${system_integration_dir}/org.ladybird.Ladybird.service"
+    install(FILES "${system_integration_dir}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.service"
         DESTINATION /usr/share/dbus-1/services
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.svg"
+    install(FILES "${FREEDESKTOP_RESOURCE_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.svg"
         DESTINATION /usr/share/icons/hicolor/scalable/apps
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.ladybird.Ladybird.metainfo.xml"
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.metainfo.xml"
         DESTINATION /usr/share/metainfo
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL

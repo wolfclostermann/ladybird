@@ -357,7 +357,7 @@ jobs:
           import json
           import os
 
-          path = "Meta/CMake/flatpak/org.ladybird.Ladybird.json"
+          path = "Meta/CMake/flatpak/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.json"
           with open(path) as file:
               manifest = json.load(file)
           ladybird = next(module for module in manifest["modules"] if module["name"] == "Ladybird")
@@ -371,7 +371,7 @@ jobs:
         with:
           bundle: ${{ env.BUNDLE }}
           build-debug-bundle: true
-          manifest-path: Meta/CMake/flatpak/org.ladybird.Ladybird.json
+          manifest-path: Meta/CMake/flatpak/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.json
           arch: ${{ matrix.arch }}
           cache: false
           upload-artifact: false
@@ -380,7 +380,7 @@ jobs:
       - name: Package the source code of the LGPL libraries
         if: ${{ inputs.version != '' }}
         run: |
-          python3 Meta/generate-licenses.py --flatpak-manifest Meta/CMake/flatpak/org.ladybird.Ladybird.json \
+          python3 Meta/generate-licenses.py --flatpak-manifest Meta/CMake/flatpak/io.github.wolfclostermann.UnofficialLadybirdWithExtensions.json \
             --third-party-sources "$THIRD_PARTY_SOURCES"
 
       - name: Attest
