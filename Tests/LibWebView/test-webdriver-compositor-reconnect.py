@@ -14,7 +14,6 @@ import argparse
 import base64
 import importlib
 import os
-import shlex
 import signal
 import subprocess
 import tempfile
@@ -70,21 +69,39 @@ function createWebGLContexts() {
 )
 
 
+def process_rows():
+    """(pid, parent pid, executable path, arguments after it) for every process. The executable's path can contain
+    spaces, as the macOS app bundle's name does, so it comes from ps's comm column rather than from splitting the command
+    line. Linux's comm is only the executable's name, so there the command line's first word is the path."""
+    commands = {}
+    for line in subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+        fields = line.strip().split(None, 1)
+        commands[int(fields[0])] = fields[1] if len(fields) == 2 else ""
+    rows = []
+    for line in subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines():
+        fields = line.strip().split(None, 2)
+        pid, parent = int(fields[0]), int(fields[1])
+        executable = fields[2] if len(fields) == 3 else ""
+        command = commands.get(pid, "")
+        if executable and command.startswith(executable):
+            arguments = command[len(executable) :].split()
+        else:
+            words = command.split()
+            executable, arguments = (words[0], words[1:]) if words else (executable, [])
+        rows.append((pid, parent, executable, arguments))
+    return rows
+
+
 def descendants_named(root_pid, process_name):
-    rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,command="], text=True).splitlines()
     children = {}
-    for row in rows:
-        fields = row.strip().split(None, 2)
-        pid, parent = fields[:2]
-        command = fields[2] if len(fields) == 3 else ""
-        children.setdefault(int(parent), []).append((int(pid), command))
+    for pid, parent, executable, _ in process_rows():
+        children.setdefault(parent, []).append((pid, executable))
     pending = [root_pid]
     found = []
     while pending:
-        for pid, command in children.get(pending.pop(), []):
-            arguments = shlex.split(command)
+        for pid, executable in children.get(pending.pop(), []):
             # A helper's own children, such as its file broker, carry the helper's command line but are not the helper.
-            if arguments and Path(arguments[0]).name == process_name:
+            if Path(executable).name == process_name:
                 found.append(pid)
             else:
                 pending.append(pid)

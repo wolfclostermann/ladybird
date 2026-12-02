@@ -45,7 +45,7 @@ endif()
 
 function(create_ladybird_bundle target_name)
     set_target_properties(${target_name} PROPERTIES
-        OUTPUT_NAME "Ladybird"
+        OUTPUT_NAME "${LADYBIRD_EXECUTABLE_NAME}"
         MACOSX_BUNDLE_GUI_IDENTIFIER org.ladybird.Ladybird
         MACOSX_BUNDLE_BUNDLE_VERSION ${LADYBIRD_BROWSER_VERSION}
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${LADYBIRD_BROWSER_VERSION}

@@ -93,7 +93,7 @@ def main():
     parser.add_argument("--background-eval", action="append", default=[])
     parser.add_argument("--background-eval-after", action="append", default=[], help="like --background-eval, after the pages open")
     parser.add_argument("--wait", type=float, default=3)
-    parser.add_argument("--webdriver", default=str(ROOT / "Build" / "release" / "bin" / "Ladybird.app" / "Contents" / "MacOS" / "WebDriver"))
+    parser.add_argument("--webdriver", default=str(ROOT / "Build" / "release" / "bin" / "Unofficial Ladybird with Extensions.app" / "Contents" / "MacOS" / "WebDriver"))
     parser.add_argument("--arg", action="append", default=[], help="extra argument for WebDriver")
     arguments = parser.parse_args()
 

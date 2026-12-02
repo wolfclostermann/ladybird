@@ -11,9 +11,9 @@ if (NOT CPACK_SYSTEM_NAME MATCHES "^macOS")
 endif()
 
 file(GLOB bundles LIST_DIRECTORIES true
-    "${CPACK_TEMPORARY_DIRECTORY}/bundle/Ladybird.app"
-    "${CPACK_TEMPORARY_DIRECTORY}/*/bundle/Ladybird.app"
-    "${CPACK_TEMPORARY_DIRECTORY}/*/*/bundle/Ladybird.app")
+    "${CPACK_TEMPORARY_DIRECTORY}/bundle/*.app"
+    "${CPACK_TEMPORARY_DIRECTORY}/*/bundle/*.app"
+    "${CPACK_TEMPORARY_DIRECTORY}/*/*/bundle/*.app")
 if (NOT bundles)
     return()
 endif()

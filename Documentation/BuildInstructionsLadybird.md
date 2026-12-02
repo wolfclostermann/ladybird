@@ -334,16 +334,16 @@ To run without ninja rule on non-macOS systems:
 
 To run without ninja rule on macOS:
 ```
-open -W --stdout $(tty) --stderr $(tty) ./Build/release/bin/Ladybird.app
+open -W --stdout $(tty) --stderr $(tty) "./Build/release/bin/Unofficial Ladybird with Extensions.app"
 
 # Or to launch with arguments:
-open -W --stdout $(tty) --stderr $(tty) ./Build/release/bin/Ladybird.app --args https://ladybird.dev
+open -W --stdout $(tty) --stderr $(tty) "./Build/release/bin/Unofficial Ladybird with Extensions.app" --args https://ladybird.dev
 ```
 
 ### Packaging for macOS
 
 `Meta/package-macos.sh` turns a build into a disk image (`.dmg`) and a compressed archive (`.tar.xz`), each holding a
-self-contained `Ladybird.app` that runs without the build directory. Package the Distribution preset, which links
+self-contained `Unofficial Ladybird with Extensions.app` that runs without the build directory. Package the Distribution preset, which links
 statically and optimizes the whole program, as the release builds do:
 
 ```bash
@@ -360,7 +360,7 @@ app runs on the Mac that packaged it, but macOS refuses to open it once it has b
 its quarantine attribute is removed:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Ladybird.app
+xattr -dr com.apple.quarantine "/Applications/Unofficial Ladybird with Extensions.app"
 ```
 
 To make an app that opens anywhere without that step, sign it with a Developer ID certificate from the Apple Developer

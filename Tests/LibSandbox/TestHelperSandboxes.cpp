@@ -9,6 +9,7 @@
 #include <AK/LexicalPath.h>
 #include <AK/ScopeGuard.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <LibCore/BrowserVersion.h>
 #include <LibCore/IOSurface.h>
 #include <LibCore/System.h>
 #include <LibTest/TestCase.h>
@@ -169,7 +170,7 @@ static Optional<HelperSignature> signature_of_helper(StringView name)
 {
     // The helpers live in the application bundle next to the test executables.
     auto test_directory = LexicalPath::dirname(MUST(Core::System::current_executable_path()));
-    auto path = ByteString::formatted("{}/Ladybird.app/Contents/MacOS/{}", test_directory, name);
+    auto path = ByteString::formatted("{}/" BROWSER_EXECUTABLE_NAME ".app/Contents/MacOS/{}", test_directory, name);
     struct stat metadata {};
     if (stat(path.characters(), &metadata) != 0)
         return {};

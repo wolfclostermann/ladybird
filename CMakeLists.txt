@@ -38,6 +38,15 @@ if (POLICY CMP0174)
 endif()
 
 set(LADYBIRD_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# This fork's name, as the UI shows it. macOS names the app bundle and its executable after it, as macOS apps are; the
+# other platforms use a command-line friendly form of it.
+set(LADYBIRD_DISPLAY_NAME "Unofficial Ladybird with Extensions")
+if (APPLE)
+    set(LADYBIRD_EXECUTABLE_NAME "${LADYBIRD_DISPLAY_NAME}")
+else()
+    set(LADYBIRD_EXECUTABLE_NAME "unofficial-ladybird-with-extensions")
+endif()
 list(APPEND CMAKE_MODULE_PATH "${LADYBIRD_SOURCE_DIR}/Meta/CMake")
 
 include(cmake_options)

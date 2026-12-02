@@ -138,7 +138,7 @@ jobs:
           Meta/WPT.sh run --test-list Tests/LibWeb/WPT/ci-smoke-tests.txt
         env:
           BUILD_LADYBIRD: 'false'
-          LADYBIRD_BINARY: ${{ github.workspace }}/Build/bin/Ladybird
+          LADYBIRD_BINARY: ${{ github.workspace }}/Build/bin/unofficial-ladybird-with-extensions
           WEBDRIVER_BINARY: ${{ github.workspace }}/Build/bin/WebDriver
           WPT_PROCESSES: '4'
 

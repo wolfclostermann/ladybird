@@ -17,20 +17,48 @@ SPDX-License-Identifier: BSD-2-Clause
     <body>
         <form id="welcome-form">
             <header>
-                <svg
-                    class="logomark"
-                    viewBox="-11 -9.2 22 18.4"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="0.85"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                >
+                <svg class="logomark" viewBox="43 27 196 196" aria-hidden="true">
+                    <defs>
+                        <linearGradient
+                            id="welcome-logo-purple"
+                            gradientUnits="userSpaceOnUse"
+                            x1="56"
+                            y1="34"
+                            x2="226"
+                            y2="216"
+                        >
+                            <stop offset="0" stop-color="#B596EC" />
+                            <stop offset="1" stop-color="#E6DDFA" />
+                        </linearGradient>
+                        <mask id="welcome-logo-clear" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+                            <rect width="256" height="256" fill="#fff" />
+                            <g fill="#000" stroke="#000" stroke-width="14" stroke-linejoin="round">
+                                <path
+                                    d="M100 76 Q100 64 112 64 H144 Q156 64 156 76 L148 156 Q147 164 140 164 H116 Q109 164 108 156 Z"
+                                />
+                                <circle cx="128" cy="195" r="21" />
+                            </g>
+                        </mask>
+                    </defs>
                     <path
-                        d="M0 0 L1.39 1.68 L2.76 3.29 L4.07 4.76 L5.30 6.02 L6.43 7.02 L7.43 7.70 L8.29 8.06 L8.99 8.06 L9.51 7.70 L9.85 7.02 L9.99 6.02 L9.95 4.76 L9.70 3.29 L9.27 1.68 L8.66 0 L7.88 -1.68 L6.95 -3.29 L5.88 -4.76 L4.69 -6.02 L3.42 -7.02 L2.08 -7.70 L0.70 -8.06 L-0.70 -8.06 L-2.08 -7.70 L-3.42 -7.02 L-4.69 -6.02 L-5.88 -4.76 L-6.95 -3.29 L-7.88 -1.68 L-8.66 0 L-9.27 1.68 L-9.70 3.29 L-9.95 4.76 L-9.99 6.02 L-9.85 7.02 L-9.51 7.70 L-8.99 8.06 L-8.29 8.06 L-7.43 7.70 L-6.43 7.02 L-5.30 6.02 L-4.07 4.76 L-2.76 3.29 L-1.39 1.68 L0 0 L1.39 -1.68 L2.76 -3.29 L4.07 -4.76 L5.30 -6.02 L6.43 -7.02 L7.43 -7.70 L8.29 -8.06 L8.99 -8.06 L9.51 -7.70 L9.85 -7.02 L9.99 -6.02 L9.95 -4.76 L9.70 -3.29 L9.27 -1.68 L8.66 0 L7.88 1.68 L6.95 3.29 L5.88 4.76 L4.69 6.02 L3.42 7.02 L2.08 7.70 L0.70 8.06 L-0.70 8.06 L-2.08 7.70 L-3.42 7.02 L-4.69 6.02 L-5.88 4.76 L-6.95 3.29 L-7.88 1.68 L-8.66 0 L-9.27 -1.68 L-9.70 -3.29 L-9.95 -4.76 L-9.99 -6.02 L-9.85 -7.02 L-9.51 -7.70 L-8.99 -8.06 L-8.29 -8.06 L-7.43 -7.70 L-6.43 -7.02 L-5.30 -6.02 L-4.07 -4.76 L-2.76 -3.29 L-1.39 -1.68 Z"
+                        mask="url(#welcome-logo-clear)"
+                        fill="none"
+                        stroke="url(#welcome-logo-purple)"
+                        stroke-width="6"
+                        stroke-linejoin="round"
+                        d="M66 72 H104.935 A26 26 0 1 1 151.065 72 H190 A10 10 0 0 1 200 82
+                    V118 A26 26 0 0 1 200 170 V206 A10 10 0 0 1 190 216
+                    H150 A22 22 0 0 0 106 216 H66 A10 10 0 0 1 56 206
+                    V166 A22 22 0 0 0 56 122 V82 A10 10 0 0 1 66 72 Z"
                     />
+                    <g fill="none" stroke="#E01E1E" stroke-width="5" stroke-linejoin="round">
+                        <path
+                            d="M100 76 Q100 64 112 64 H144 Q156 64 156 76 L148 156 Q147 164 140 164 H116 Q109 164 108 156 Z"
+                        />
+                        <circle cx="128" cy="195" r="21" />
+                    </g>
                 </svg>
-                <h1>Welcome to Ladybird</h1>
+                <h1>Welcome to Unofficial Ladybird with Extensions</h1>
                 <p class="muted">You can change any of this later in Settings.</p>
             </header>
             <fieldset id="setup-options" disabled>

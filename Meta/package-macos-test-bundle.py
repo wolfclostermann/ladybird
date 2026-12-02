@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 
-"""Pack an installed Ladybird.app into a tarball such that it's runnable on a machine other than the one which built it.
+"""Pack an installed Unofficial Ladybird with Extensions.app into a tarball such that it's runnable on a machine other than the one which built it.
 
 Copy the Qt platform plugin the app loads at run time into the bundle; give every executable bundle-relative rpaths;
 drop absolute ones; copy in the libraries the bundle actually links, Qt included (resolving each @rpath reference the
@@ -256,7 +256,7 @@ def resign(app: Path, build_directory: Path) -> list[str]:
     already has and reseals the bundle over everything copied in. Code in nested bundles keeps the signatures the build
     gave it, since signing its files one by one would break the seals of those bundles; verify() checks them."""
     executables_directory = app / "Contents" / "MacOS"
-    main_executable = executables_directory / "Ladybird"
+    main_executable = executables_directory / "Unofficial Ladybird with Extensions"
     resigned = []
     for library in bundle_binaries(app):
         if library.parent != executables_directory and not is_in_nested_bundle(app, library):
@@ -305,12 +305,12 @@ def main() -> int:
     parser.add_argument(
         "--install-dir", required=True, type=Path, help="the prefix `cmake --install --strip` installed into"
     )
-    parser.add_argument("--output", required=True, type=Path, help="the .tar.gz to write, holding Ladybird.app")
+    parser.add_argument("--output", required=True, type=Path, help="the .tar.gz to write, holding Unofficial Ladybird with Extensions.app")
     args = parser.parse_args()
 
-    app = args.install_dir / "bundle" / "Ladybird.app"
-    built_app_binary = args.build_dir / "bin" / "Ladybird.app" / "Contents" / "MacOS" / "Ladybird"
-    if not (app / "Contents" / "MacOS" / "Ladybird").is_file():
+    app = args.install_dir / "bundle" / "Unofficial Ladybird with Extensions.app"
+    built_app_binary = args.build_dir / "bin" / "Unofficial Ladybird with Extensions.app" / "Contents" / "MacOS" / "Unofficial Ladybird with Extensions"
+    if not (app / "Contents" / "MacOS" / "Unofficial Ladybird with Extensions").is_file():
         sys.exit(f"error: no installed app bundle at {app}")
     if not built_app_binary.is_file():
         sys.exit(f"error: no built app binary at {built_app_binary}")

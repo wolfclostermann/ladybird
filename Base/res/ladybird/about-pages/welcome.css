@@ -26,10 +26,14 @@ header {
     text-align: center;
 }
 
+/* The logo's outline is a light purple, so it sits on the app icon's dark tile in both color schemes. */
 .logomark {
-    width: 56px;
-    height: 46.8px;
-    color: var(--brand);
+    width: 52px;
+    height: 52px;
+    padding: 8px;
+    border-radius: 15px;
+    background: linear-gradient(#2d2347, #1e1832);
+    box-shadow: inset 0 0 0 1px #120d1f;
 }
 
 header h1 {

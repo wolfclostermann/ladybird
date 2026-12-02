@@ -15,6 +15,7 @@ import json
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -418,7 +419,11 @@ def check_install_prompt(webdriver_binary, store, owner_key, extension_id):
 
 def check_prompt_answer_needs_tests(work):
     # An answer for the user on the command line is refused, unless the browser runs for tests.
-    ladybird = Path(webdriver_binary_path).with_name("Ladybird")
+    # The browser's executable sits next to WebDriver's. Its name is LADYBIRD_EXECUTABLE_NAME in CMakeLists.txt.
+    executable_name = (
+        "Unofficial Ladybird with Extensions" if sys.platform == "darwin" else "unofficial-ladybird-with-extensions"
+    )
+    ladybird = Path(webdriver_binary_path).with_name(executable_name)
     result = subprocess.run(
         [str(ladybird), "--headless", f"--profile-path={work / 'answer-profile'}", "--extension-prompt-answer-for-tests=accept", "about:blank"],
         stdout=subprocess.PIPE,

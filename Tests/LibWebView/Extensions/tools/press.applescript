@@ -1,6 +1,6 @@
 on run argv
   set target to item 1 of argv
-  tell application "System Events" to tell process "Ladybird"
+  tell application "System Events" to tell process "Unofficial Ladybird with Extensions"
     set frontmost to true
     set els to entire contents of window 1
     repeat with e in els

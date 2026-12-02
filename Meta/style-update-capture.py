@@ -66,7 +66,15 @@ PHASES = {
 }
 
 
-WATCHED_PROCESSES = ("js", "test-web", "test262-runner", "WebContent", "Ladybird", "WebDriver")
+WATCHED_PROCESSES = (
+    "js",
+    "test-web",
+    "test262-runner",
+    "WebContent",
+    "Unofficial Ladybird with Extensions",
+    "unofficial-ladybird-with-extensions",
+    "WebDriver",
+)
 PS_FORMAT = "pid=,pgid=,rss=,time=,lstart=,comm="
 PS_START_FIELDS = 5
 PS_UNAVAILABLE = False
@@ -392,7 +400,8 @@ def configuration(executable):
     build = executable.parent.parent
     paths = [
         executable,
-        executable.parent / "Ladybird",
+        executable.parent / "Unofficial Ladybird with Extensions",
+        executable.parent / "unofficial-ladybird-with-extensions",
         executable.parent / "WebContent",
         build / "libexec/WebContent",
         *web_libraries(build),

@@ -28,6 +28,21 @@ from Utils.vcpkg_deps import build_dependencies
 
 LADYBIRD_SOURCE_DIR = Path(__file__).resolve().parent.parent
 
+# The browser's CMake target is "Ladybird", but its executable carries the fork's name (LADYBIRD_EXECUTABLE_NAME in
+# CMakeLists.txt). On macOS the app bundle is named after it too.
+MACOS_APP_NAME = "Unofficial Ladybird with Extensions"
+EXECUTABLE_NAME = "unofficial-ladybird-with-extensions"
+
+
+def macos_bundle_dir(build_dir: Path) -> Path:
+    return build_dir.joinpath("bin", f"{MACOS_APP_NAME}.app")
+
+
+def executable_name(host_system: HostSystem, target: str) -> str:
+    if target in ("Ladybird", "ladybird"):
+        return MACOS_APP_NAME if host_system == HostSystem.macOS else EXECUTABLE_NAME
+    return target
+
 
 def main():
     platform = Platform()
@@ -466,9 +481,11 @@ def run_main(host_system: HostSystem, build_dir: Path, target: str, args: list[s
         "WebContent",
         "WebDriver",
     ):
-        run_args.append(str(build_dir.joinpath("bin", "Ladybird.app", "Contents", "MacOS", target)))
+        run_args.append(
+            str(macos_bundle_dir(build_dir).joinpath("Contents", "MacOS", executable_name(host_system, target)))
+        )
     else:
-        run_args.append(str(build_dir.joinpath("bin", target)))
+        run_args.append(str(build_dir.joinpath("bin", executable_name(host_system, target))))
 
     run_args.extend(args)
 
@@ -490,11 +507,11 @@ def debug_main(host_system: HostSystem, build_dir: Path, target: str, debugger: 
         gdb_args.extend(["-ex" if debugger == "gdb" else "-o", cmd])
 
     if target == "Ladybird" and host_system == HostSystem.macOS:
-        gdb_args.append(str(build_dir.joinpath("bin", "Ladybird.app")))
+        gdb_args.append(str(macos_bundle_dir(build_dir)))
     elif host_system == HostSystem.Windows:
-        gdb_args.append(str(build_dir.joinpath("bin", target + ".exe")))
+        gdb_args.append(str(build_dir.joinpath("bin", executable_name(host_system, target) + ".exe")))
     else:
-        gdb_args.append(str(build_dir.joinpath("bin", target)))
+        gdb_args.append(str(build_dir.joinpath("bin", executable_name(host_system, target))))
 
     run_command(gdb_args, exit_on_failure=True)
 
@@ -507,9 +524,9 @@ def profile_main(host_system: HostSystem, build_dir: Path, target: str, args: li
     valgrind_args = ["valgrind", "--tool=callgrind", "--instr-atstart=yes"]
 
     if target == "Ladybird" and host_system == HostSystem.macOS:
-        valgrind_args.append(str(build_dir.joinpath("bin", "Ladybird.app")))
+        valgrind_args.append(str(macos_bundle_dir(build_dir)))
     else:
-        valgrind_args.append(str(build_dir.joinpath("bin", target)))
+        valgrind_args.append(str(build_dir.joinpath("bin", executable_name(host_system, target))))
 
     valgrind_args.extend(args)
 
