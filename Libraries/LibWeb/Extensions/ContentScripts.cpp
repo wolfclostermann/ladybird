@@ -483,9 +483,8 @@ struct InjectionResults : RefCounted<InjectionResults> {
     }
 };
 
-static void inject_into_document(DOM::Document& document, Extension const& extension, JsonObject const& details, NonnullRefPtr<InjectionResults> results)
+static void inject_into_document(DOM::Document& document, u64 frame_id, Extension const& extension, JsonObject const& details, NonnullRefPtr<InjectionResults> results)
 {
-    auto frame_id = frame_id_of(document);
     auto kind = details.get_string("kind"sv).value_or({});
 
     if (!may_inject_into(document, extension)) {
@@ -574,7 +573,9 @@ void inject_into_frames(Page& page, String const& extension_id, String const& ta
         }
     }
 
+    // NB: The results name each frame by the ID it had when the injection came, which the UI process sent.
     Vector<GC::Root<DOM::Document>> documents;
+    Vector<u64> document_frame_ids;
     for (auto const& navigable : page.hosted_navigables()) {
         auto document = navigable->active_document();
         if (!document || !may_inject_into(*document, *extension))
@@ -583,6 +584,7 @@ void inject_into_frames(Page& page, String const& extension_id, String const& ta
         if (frame_ids.has_value() ? !frame_ids->contains_slow(frame_id) : (!all_frames && frame_id != 0))
             continue;
         documents.append(GC::make_root(*document));
+        document_frame_ids.append(frame_id);
     }
 
     if (documents.is_empty()) {
@@ -594,15 +596,17 @@ void inject_into_frames(Page& page, String const& extension_id, String const& ta
     results->remaining = documents.size();
     results->on_complete = move(on_complete);
 
-    for (auto& document : documents) {
-        HTML::queue_global_task(HTML::Task::Source::DOMManipulation, HTML::relevant_realm(*document->window()).global_object(), GC::create_function<void()>(document->heap(), GC::captures(document, results, extension_id, details_json), [](auto& document, auto& results, auto& extension_id, auto& details_json) {
+    for (size_t i = 0; i < documents.size(); ++i) {
+        auto& document = documents[i];
+        auto frame_id = document_frame_ids[i];
+        HTML::queue_global_task(HTML::Task::Source::DOMManipulation, HTML::relevant_realm(*document->window()).global_object(), GC::create_function<void()>(document->heap(), GC::captures(document, frame_id, results, extension_id, details_json), [](auto& document, auto& frame_id, auto& results, auto& extension_id, auto& details_json) {
             auto const* extension = extension_with_id(extension_id);
             auto details = JsonParser::parse(details_json);
             if (!extension || !document->window() || !document->navigable()) {
-                results->add(frame_id_of(*document), {});
+                results->add(frame_id, {});
                 return;
             }
-            inject_into_document(*document, *extension, details.value().as_object(), results);
+            inject_into_document(*document, frame_id, *extension, details.value().as_object(), results);
         }));
     }
 }

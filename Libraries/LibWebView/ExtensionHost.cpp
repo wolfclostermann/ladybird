@@ -131,28 +131,6 @@ static u64 frame_id_of(CanonicalNavigable const& navigable)
     return Web::Extensions::frame_id_for_navigable(navigable.id(), navigable.is_top_level_traversable());
 }
 
-// The pages that host the documents of a view's frames, or only of the frame with frame_id.
-static Vector<NonnullRefPtr<WebContentPage>> pages_hosting_frames_of(ViewImplementation& view, Optional<u64> frame_id)
-{
-    Vector<NonnullRefPtr<WebContentPage>> pages;
-    if (!view.has_traversable())
-        return pages;
-    view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
-        if (frame_id.has_value() && frame_id_of(navigable) != *frame_id)
-            return IterationDecision::Continue;
-        if (!navigable.active_session_history_entry())
-            return IterationDecision::Continue;
-        auto const& host = navigable.active_document().host();
-        if (host && host->is_open() && !any_of(pages, [&](auto const& page) { return page.ptr() == host.ptr(); }))
-            pages.append(*host);
-        return IterationDecision::Continue;
-    });
-    // The view's own page hosts the top-level document, even before it has a session history entry.
-    if (pages.is_empty() && (!frame_id.has_value() || *frame_id == 0))
-        pages.append(view.page());
-    return pages;
-}
-
 // https://developer.chrome.com/docs/extensions/reference/api/webNavigation#method-getAllFrames
 static JsonObject frame_details_for(CanonicalNavigable const& navigable)
 {
@@ -542,6 +520,69 @@ Optional<ExtensionHost::Caller> ExtensionHost::context_type_of(WebContentPage co
     if (document.has_extension_scripts_injected(extension.id) || navigable_matches_content_scripts_of(navigable, extension))
         return Caller::ContentScript;
     return {};
+}
+
+// Like Chromium's, which a WebContent process only routes within, the recipients of an event are the contexts the UI
+// process knows of: a frame's active document, as context_type_of() tells what it is to the extension, hosted by an open
+// page. A process is sent an event only for the contexts it hosts that may receive it.
+Vector<ExtensionHost::Recipient> ExtensionHost::recipients(LoadedExtension const& extension, RecipientQuery const& query) const
+{
+    Vector<Recipient> recipients;
+    auto add_recipients_in = [&](ViewImplementation& view) {
+        if (!view.has_traversable())
+            return;
+        view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
+            if (!navigable.active_session_history_entry())
+                return IterationDecision::Continue;
+            auto frame_id = frame_id_of(navigable);
+            if (query.frame_id.has_value() && *query.frame_id != frame_id)
+                return IterationDecision::Continue;
+            auto const& document = navigable.active_document();
+            if (query.document_id.has_value() && *query.document_id != document.id())
+                return IterationDecision::Continue;
+            if (query.excluded_document_id.has_value() && *query.excluded_document_id == document.id())
+                return IterationDecision::Continue;
+            auto const& host = document.host();
+            if (!host || !host->is_open())
+                return IterationDecision::Continue;
+            // NB: Only the documents of the extension's origin can be its pages, and only the others run its content
+            //     scripts, so most frames are passed over before the content scripts are matched against them.
+            if (auto extension_id = document.extension_id(); extension_id.has_value() ? (!query.extension_pages || *extension_id != extension.id) : !query.content_scripts)
+                return IterationDecision::Continue;
+            auto type = context_type_of(*host, navigable, extension);
+            if (!type.has_value() || (*type == Caller::ExtensionPage ? !query.extension_pages : !query.content_scripts))
+                return IterationDecision::Continue;
+            recipients.append({ .page = *host, .view_id = view.view_id(), .frame_id = frame_id, .document_id = document.id(), .type = *type });
+            return IterationDecision::Continue;
+        });
+    };
+
+    if (query.view_id.has_value()) {
+        if (auto view = ViewImplementation::find_view_by_id(*query.view_id); view.has_value())
+            add_recipients_in(*view);
+        return recipients;
+    }
+    ViewImplementation::for_each_view([&](ViewImplementation& view) {
+        if (view.view_id() != query.excluded_view_id)
+            add_recipients_in(view);
+        return IterationDecision::Continue;
+    });
+    return recipients;
+}
+
+// https://developer.chrome.com/docs/extensions/reference/api/storage#storage-areas
+// Of the events dispatched to all of an extension, content scripts have those of storage. Those of session storage
+// are theirs only while the extension lets them use it, as Chromium decides when it dispatches each change.
+bool ExtensionHost::content_scripts_receive(LoadedExtension const& extension, StringView event, JsonArray const& arguments) const
+{
+    auto session_is_open = m_session_storage_open_to_content_scripts.contains(extension.id);
+    if (event == "storage.onChanged"sv) {
+        auto area = arguments.size() > 1 && arguments.at(1).is_string() ? arguments.at(1).as_string() : String {};
+        return area != "session"sv || session_is_open;
+    }
+    if (event == "storage.session.onChanged"sv)
+        return session_is_open;
+    return event.is_one_of("storage.local.onChanged"sv, "storage.sync.onChanged"sv, "storage.managed.onChanged"sv);
 }
 
 // https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts#capabilities
@@ -1042,28 +1083,6 @@ JsonObject ExtensionHost::sender_for(WebContentPage& page, LoadedExtension const
     return sender;
 }
 
-// The views that show a document of the extension, in a tab, a popup, its background view, or a frame of a web page.
-static Vector<ViewImplementation&> views_showing_extension(String const& extension_id)
-{
-    Vector<ViewImplementation&> views;
-    ViewImplementation::for_each_view([&](ViewImplementation& view) {
-        if (!view.has_traversable())
-            return IterationDecision::Continue;
-        auto shows_extension = false;
-        view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
-            if (navigable.active_session_history_entry() && navigable.active_document().extension_id() == extension_id) {
-                shows_extension = true;
-                return IterationDecision::Break;
-            }
-            return IterationDecision::Continue;
-        });
-        if (shows_extension)
-            views.append(view);
-        return IterationDecision::Continue;
-    });
-    return views;
-}
-
 // https://developer.chrome.com/docs/extensions/reference/api/runtime#method-sendMessage
 void ExtensionHost::runtime_send_message(WebContentPage& page, LoadedExtension const& extension, Context const& context, JsonArray const& arguments, Completion complete)
 {
@@ -1073,21 +1092,16 @@ void ExtensionHost::runtime_send_message(WebContentPage& page, LoadedExtension c
     event_arguments.must_append(arguments.is_empty() ? JsonValue {} : arguments.at(0));
     event_arguments.must_append(sender_for(page, extension, context));
 
-    // NB: The message may wait for the background page, and the extension may be turned off meanwhile.
-    auto send = [this, extension_id = extension.id, sender_view_id = page.view().view_id(), sender_frame_id = context.frame_id, event_arguments = move(event_arguments), complete = move(complete)]() mutable {
-        if (!Application::the().extension_with_id(extension_id)) {
+    // NB: The message may wait for the background page, and the extension may be turned off meanwhile. The recipients
+    //     are those there when it goes.
+    auto send = [this, extension_id = extension.id, sender_document_id = context.document_id, event_arguments = move(event_arguments), complete = move(complete)]() mutable {
+        auto const* extension = Application::the().extension_with_id(extension_id);
+        if (!extension) {
             complete(error("Could not establish connection. Receiving end does not exist."sv));
             return;
         }
-        auto target_for = [&](ViewImplementation& view) {
-            JsonObject target;
-            target.set("contextType"sv, "extension_page"sv);
-            if (view.view_id() == sender_view_id)
-                target.set("excludeFrameId"sv, sender_frame_id);
-            return target;
-        };
-        dispatch_event_to_views(views_showing_extension(extension_id), extension_id, move(target_for), "runtime.onMessage"sv, event_arguments, [complete = move(complete)](Vector<ViewResponse> responses) mutable {
-            auto response = winning_response(responses);
+        auto to = recipients(*extension, RecipientQuery::pages(sender_document_id));
+        dispatch_to(move(to), extension_id, "runtime.onMessage"sv, event_arguments, [complete = move(complete)](Optional<String> response) mutable {
             if (!response.has_value()) {
                 complete(error("Could not establish connection. Receiving end does not exist."sv));
                 return;
@@ -1145,11 +1159,8 @@ void ExtensionHost::background_page_did_load(LoadedExtension const& extension)
             warnln("Unable to note the installation of extension {}: {}", extension.name, result.error());
     }
 
-    if (auto* view = Application::the().extension_background_view(extension.id)) {
-        JsonObject target;
-        target.set("contextType"sv, "extension_page"sv);
-        dispatch_event(*view, extension.id, target, event, arguments, [](auto) { });
-    }
+    if (auto const* view = Application::the().extension_background_view(extension.id))
+        dispatch_to(recipients(extension, RecipientQuery::in_view(view->view_id(), 0)), extension.id, event, arguments, [](Optional<String>) { });
 
     // The messages that waited go once the listeners of the event have run, as the event was dispatched first.
     for (auto& send : m_waiting_for_background_page.take(extension.id).value_or({}))
@@ -1260,9 +1271,7 @@ void ExtensionHost::background_page_became_idle(String const& extension_id)
         //     neither those calls nor their answers keep it, as in Firefox.
         if (m_background_lifetimes->event_count(extension_id) != suspension.event_count || is_background_page_busy(*view, suspension.started)) {
             m_background_lifetimes->background_did_start(extension_id);
-            JsonObject target;
-            target.set("contextType"sv, "extension_page"sv);
-            dispatch_event(*view, extension_id, target, "runtime.onSuspendCanceled"sv, {}, [](auto) { });
+            dispatch_event_to_background_document(extension_id, "runtime.onSuspendCanceled"sv);
             return;
         }
         stop_background_page(extension_id);
@@ -1273,9 +1282,7 @@ void ExtensionHost::background_page_became_idle(String const& extension_id)
     });
     suspension->timeout->start();
 
-    JsonObject target;
-    target.set("contextType"sv, "extension_page"sv);
-    dispatch_event(*view, extension_id, target, "runtime.onSuspend"sv, {}, [suspension, decide](auto) {
+    dispatch_event_to_background_document(extension_id, "runtime.onSuspend"sv, [suspension, decide](auto) {
         decide(*suspension);
     });
 }
@@ -1336,11 +1343,13 @@ bool ExtensionHost::wake_background_page_for(String const& extension_id, StringV
     return !m_loaded_background_pages.contains(extension_id);
 }
 
-void ExtensionHost::dispatch_event_to_background_page(String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments)
+void ExtensionHost::dispatch_event_to_background_page(String const& extension_id, StringView event, JsonArray const& arguments)
 {
-    auto dispatch = [this, extension_id, target, event = String::from_utf8_without_validation(event.bytes()), arguments] {
-        if (auto* view = Application::the().extension_background_view(extension_id); view && m_loaded_background_pages.contains(extension_id))
-            dispatch_event(*view, extension_id, target, event, arguments, [](auto) { });
+    auto dispatch = [this, extension_id, event = String::from_utf8_without_validation(event.bytes()), arguments] {
+        auto const* extension = Application::the().extension_with_id(extension_id);
+        auto const* view = Application::the().extension_background_view(extension_id);
+        if (extension && view && m_loaded_background_pages.contains(extension_id))
+            dispatch_to(recipients(*extension, RecipientQuery::in_view(view->view_id())), extension_id, event, arguments, [](Optional<String>) { });
     };
     if (wake_background_page_for(extension_id, event)) {
         m_waiting_for_background_page.ensure(extension_id).append(move(dispatch));
@@ -1349,13 +1358,15 @@ void ExtensionHost::dispatch_event_to_background_page(String const& extension_id
     dispatch();
 }
 
-bool ExtensionHost::PortEnd::contains(u64 other_view_id, StringView other_context_type, u64 other_frame_id) const
+void ExtensionHost::dispatch_event_to_background_document(String const& extension_id, StringView event, Function<void(Optional<String>)> on_complete)
 {
-    if (view_id != other_view_id || context_type != other_context_type)
-        return false;
-    if (frame_id.has_value() && *frame_id != other_frame_id)
-        return false;
-    return !excluded_frame_id.has_value() || *excluded_frame_id != other_frame_id;
+    auto const* extension = Application::the().extension_with_id(extension_id);
+    auto const* view = Application::the().extension_background_view(extension_id);
+    if (!extension || !view) {
+        on_complete({});
+        return;
+    }
+    dispatch_to(recipients(*extension, RecipientQuery::in_view(view->view_id(), 0)), extension_id, event, {}, move(on_complete));
 }
 
 // https://developer.chrome.com/docs/extensions/develop/concepts/messaging#connect
@@ -1370,10 +1381,9 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
         auto port = m_ports.get(port_id);
         if (!port.has_value() || port->extension_id != extension.id)
             return complete(error("Attempting to use a disconnected port object"sv));
-        auto from_opener = port->opener.contains(caller_view_id, context.type, context.frame_id);
-        auto receiver_index = port->receivers.find_first_index_if([&](PortEnd const& end) {
-            return end.contains(caller_view_id, context.type, context.frame_id);
-        });
+        PortEnd caller { .view_id = caller_view_id, .frame_id = context.frame_id, .type = context.type == "content_script"sv ? Caller::ContentScript : Caller::ExtensionPage };
+        auto from_opener = port->opener == caller;
+        auto receiver_index = port->receivers.find_first_index(caller);
         if (!from_opener && !receiver_index.has_value())
             return complete(error("Attempting to use a disconnected port object"sv));
 
@@ -1416,7 +1426,8 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
     Port port {
         .extension_id = extension.id,
         .name = argument(1).is_string() ? argument(1).as_string() : String {},
-        .opener = { .view_id = caller_view_id, .context_type = context.type, .frame_id = context.frame_id, .excluded_frame_id = {} },
+        .opener = { .view_id = caller_view_id, .frame_id = context.frame_id, .type = context.type == "content_script"sv ? Caller::ContentScript : Caller::ExtensionPage },
+        .offer = {},
         .receivers = {},
         .receivers_were_told = false,
         .receivers_are_known = false,
@@ -1425,20 +1436,17 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
 
     JsonObject sender;
     if (api == "runtime.connect"sv) {
-        // As for runtime.sendMessage, the port is offered to every page of the extension but the frame that opened it.
-        for (auto& view : views_showing_extension(extension.id)) {
-            PortEnd end { .view_id = view.view_id(), .context_type = "extension_page"_string, .frame_id = {}, .excluded_frame_id = {} };
-            if (view.view_id() == caller_view_id)
-                end.excluded_frame_id = context.frame_id;
-            port.receivers.append(move(end));
-        }
+        // As for runtime.sendMessage, the port is offered to every page of the extension but the document that opened
+        // it, as they are once the background page is there.
+        port.offer = RecipientQuery::pages(context.document_id);
         sender = sender_for(page, extension, context);
     } else {
         auto tab_id = argument(2).get_integer<i64>();
         auto view = tab_id.has_value() ? tab_view_with_id(*tab_id) : Optional<ViewImplementation&> {};
         if (!view.has_value())
             return complete(error("Could not establish connection. Receiving end does not exist."sv));
-        port.receivers.append({ .view_id = view->view_id(), .context_type = "content_script"_string, .frame_id = argument(3).get_integer<u64>(), .excluded_frame_id = {} });
+        // As for tabs.sendMessage, the port is offered to the extension's contexts in the tab.
+        port.offer = RecipientQuery::in_view(view->view_id(), argument(3).get_integer<u64>(), true);
 
         sender.set("id"sv, extension.id);
         sender.set("url"sv, context.url);
@@ -1451,12 +1459,6 @@ void ExtensionHost::port_call(WebContentPage& page, LoadedExtension const& exten
     // The background page may still be loading, as for runtime.sendMessage.
     if (api == "runtime.connect"sv && wake_background_page_for(extension.id, "runtime.onConnect"sv)) {
         m_waiting_for_background_page.ensure(extension.id).append([this, port_id, sender = move(sender)]() mutable {
-            // The background page wasn't there to be offered the port when it was opened.
-            auto port = m_ports.get(port_id);
-            auto* background_view = port.has_value() ? Application::the().extension_background_view(port->extension_id) : nullptr;
-            if (background_view && !port->receivers.first_matching([&](PortEnd const& end) { return end.view_id == background_view->view_id(); }).has_value()) {
-                port->receivers.append({ .view_id = background_view->view_id(), .context_type = "extension_page"_string, .frame_id = {}, .excluded_frame_id = {} });
-            }
             connect_port(port_id, move(sender));
         });
         return;
@@ -1469,7 +1471,8 @@ void ExtensionHost::connect_port(String const& port_id, JsonObject sender)
     auto port = m_ports.get(port_id);
     if (!port.has_value())
         return;
-    if (!Application::the().extension_with_id(port->extension_id)) {
+    auto const* extension = Application::the().extension_with_id(port->extension_id);
+    if (!extension) {
         close_port(port_id, {}, "Could not establish connection. Receiving end does not exist."sv);
         return;
     }
@@ -1479,37 +1482,27 @@ void ExtensionHost::connect_port(String const& port_id, JsonObject sender)
     arguments.must_append(port->name);
     arguments.must_append(move(sender));
 
-    Vector<ViewImplementation&> views;
-    HashMap<u64, PortEnd> offers;
-    for (auto const& end : port->receivers) {
-        if (auto view = ViewImplementation::find_view_by_id(end.view_id); view.has_value()) {
-            views.append(*view);
-            offers.set(end.view_id, end);
-        }
-    }
+    // The port is offered to the contexts there now, which may use it until they answer.
+    auto offers = recipients(*extension, port->offer);
+    port->receivers.clear();
+    for (auto const& offer : offers)
+        port->receivers.append({ .view_id = offer.view_id, .frame_id = offer.frame_id, .type = offer.type });
     port->receivers_were_told = true;
 
     // Each page answers with the frames whose contexts listen, and so have taken the port.
-    auto target_for = [&](ViewImplementation& view) { return target_for_port_end(*offers.get(view.view_id())); };
-    dispatch_event_to_views(views, port->extension_id, move(target_for), "runtime.onConnect"sv, arguments, [this, port_id, offers](Vector<ViewResponse> responses) {
+    dispatch_to(move(offers), port->extension_id, "runtime.onConnect"sv, arguments, [this, port_id](Vector<Reply> replies) {
         auto port = m_ports.get(port_id);
         if (!port.has_value())
             return;
 
         Vector<PortEnd> receivers;
-        for (auto const& response : responses) {
-            auto offer = offers.get(response.view_id);
-            auto frame_ids = JsonParser::parse(response.response);
-            if (!offer.has_value() || frame_ids.is_error() || !frame_ids.value().is_array() || !ViewImplementation::find_view_by_id(response.view_id).has_value())
-                continue;
-            frame_ids.value().as_array().for_each([&](JsonValue const& frame_id) {
-                auto id = frame_id.get_integer<u64>();
-                if (!id.has_value() || !offer->contains(response.view_id, offer->context_type, *id))
-                    return;
-                PortEnd receiver { .view_id = response.view_id, .context_type = offer->context_type, .frame_id = *id, .excluded_frame_id = {} };
-                if (!receivers.contains_slow(receiver))
-                    receivers.append(move(receiver));
-            });
+        for (auto const& reply : replies) {
+            for (auto const& recipient : reply.recipients) {
+                PortEnd receiver { .view_id = recipient.view_id, .frame_id = recipient.frame_id, .type = recipient.type };
+                // NB: A context that let go of the port while it was offered no longer takes it.
+                if (port->receivers.contains_slow(receiver) && !receivers.contains_slow(receiver))
+                    receivers.append(receiver);
+            }
         }
         if (receivers.is_empty()) {
             close_port(port_id, {}, "Could not establish connection. Receiving end does not exist."sv);
@@ -1529,25 +1522,17 @@ void ExtensionHost::connect_port(String const& port_id, JsonObject sender)
     });
 }
 
-JsonObject ExtensionHost::target_for_port_end(PortEnd const& end)
-{
-    JsonObject target;
-    target.set("contextType"sv, end.context_type);
-    if (end.frame_id.has_value())
-        target.set("frameId"sv, *end.frame_id);
-    if (end.excluded_frame_id.has_value())
-        target.set("excludeFrameId"sv, *end.excluded_frame_id);
-    return target;
-}
-
 void ExtensionHost::send_to_port_end(String const& extension_id, PortEnd const& end, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete)
 {
-    auto view = ViewImplementation::find_view_by_id(end.view_id);
-    if (!view.has_value()) {
+    auto const* extension = Application::the().extension_with_id(extension_id);
+    if (!extension) {
         on_complete({});
         return;
     }
-    dispatch_event(*view, extension_id, target_for_port_end(end), event, arguments, move(on_complete));
+    auto query = RecipientQuery::in_view(end.view_id, end.frame_id, end.type == Caller::ContentScript);
+    query.extension_pages = end.type == Caller::ExtensionPage;
+    auto to = recipients(*extension, query);
+    dispatch_to(move(to), extension_id, event, arguments, move(on_complete));
 }
 
 void ExtensionHost::close_port(String const& port_id, Optional<PortEnd> closed_by, Optional<StringView> error)
@@ -1619,14 +1604,22 @@ void ExtensionHost::tabs_send_message(LoadedExtension const& extension, JsonArra
     event_arguments.must_append(arguments.size() > 1 ? arguments.at(1) : JsonValue {});
     event_arguments.must_append(move(sender));
 
-    JsonObject target;
-    target.set("contextType"sv, "content_script"sv);
+    // As in Chromium, the message goes to the extension's contexts in the tab, or in one frame or document of it: its
+    // content scripts, and its own pages framed there.
+    auto query = RecipientQuery::in_view(view->view_id(), {}, true);
     if (arguments.size() > 2 && arguments.at(2).is_object()) {
-        if (auto frame_id = arguments.at(2).as_object().get_integer<u64>("frameId"sv); frame_id.has_value())
-            target.set("frameId"sv, *frame_id);
+        auto const& options = arguments.at(2).as_object();
+        query.frame_id = options.get_integer<u64>("frameId"sv);
+        if (auto document_id = options.get_string("documentId"sv); document_id.has_value()) {
+            query.document_id = Web::Extensions::parse_document_id(*document_id);
+            if (!query.document_id.has_value()) {
+                complete(error(MUST(String::formatted("Invalid document id {}", *document_id))));
+                return;
+            }
+        }
     }
 
-    dispatch_event(*view, extension.id, target, "runtime.onMessage"sv, event_arguments, [complete = move(complete)](Optional<String> response) mutable {
+    dispatch_to(recipients(extension, query), extension.id, "runtime.onMessage"sv, event_arguments, [complete = move(complete)](Optional<String> response) mutable {
         // Without a listener in the tab, no one received the message.
         if (!response.has_value()) {
             complete(error("Could not establish connection. Receiving end does not exist."sv));
@@ -1807,48 +1800,48 @@ void ExtensionHost::storage_call(LoadedExtension const& extension, StringView ar
     }
 }
 
-void ExtensionHost::dispatch_event_to_page(WebContentPage& page, String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete)
+// Sends a page the event or injection for its frames, which it answers once with the dispatch ID.
+u64 ExtensionHost::send_to_page(WebContentPage& page, Vector<u64> frame_ids, ReplyKind kind, Function<void(Optional<String>)> on_complete)
 {
     auto dispatch_id = ++m_next_dispatch_id;
-    m_pending_dispatches.set(dispatch_id, { .page = &page, .view_id = page.view().view_id(), .started = MonotonicTime::now_coarse(), .on_complete = move(on_complete) });
-    // An event for a background page keeps it from stopping, as in Chromium, if the page listens for it (the ones about
-    // its stopping aside). Messages on its ports do too.
-    if (!event.is_one_of("runtime.onSuspend"sv, "runtime.onSuspendCanceled"sv)
-        && (event.starts_with("runtime.port."sv) || m_background_lifetimes->listens_for(extension_id, event)))
-        note_background_activity(page, ExtensionBackgroundLifetimes::Activity::Event);
-    page.async_dispatch_extension_event(extension_id, target.serialized(), MUST(String::from_utf8(event)), arguments.serialized(), dispatch_id);
+    m_pending_dispatches.set(dispatch_id, { .page_id = page.id(), .view_id = page.view().view_id(), .frame_ids = move(frame_ids), .kind = kind, .started = MonotonicTime::now_coarse(), .on_complete = move(on_complete) });
+    return dispatch_id;
 }
 
-Optional<String> ExtensionHost::winning_response(Vector<ViewResponse> const& responses)
+Optional<String> ExtensionHost::winning_response(Vector<Reply> const& replies)
 {
-    for (auto const& response : responses) {
-        if (!response.response.is_empty())
-            return response.response;
+    for (auto const& reply : replies) {
+        if (!reply.response.is_empty())
+            return reply.response;
     }
-    if (!responses.is_empty())
+    if (!replies.is_empty())
         return String {};
     return {};
 }
 
-void ExtensionHost::dispatch_event(ViewImplementation& view, String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete)
+void ExtensionHost::dispatch_to(Vector<Recipient> recipients, String const& extension_id, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete)
 {
-    Vector<ViewImplementation&> views;
-    views.append(view);
-    dispatch_event_to_views(views, extension_id, [&](ViewImplementation&) { return target; }, event, arguments, [on_complete = move(on_complete)](Vector<ViewResponse> responses) { on_complete(winning_response(responses)); });
+    dispatch_to(move(recipients), extension_id, event, arguments, [on_complete = move(on_complete)](Vector<Reply> replies) mutable {
+        on_complete(winning_response(replies));
+    });
 }
 
-void ExtensionHost::dispatch_event_to_views(Vector<ViewImplementation&> views, String const& extension_id, Function<JsonObject(ViewImplementation&)> target_for, StringView event, JsonArray const& arguments, Function<void(Vector<ViewResponse>)> on_complete)
+void ExtensionHost::dispatch_to(Vector<Recipient> recipients, String const& extension_id, StringView event, JsonArray const& arguments, Function<void(Vector<Reply>)> on_complete)
 {
-    struct Dispatch {
+    // One message goes to each page, naming the contexts of its frames that the event is for.
+    struct PageDispatch {
         NonnullRefPtr<WebContentPage> page;
         u64 view_id { 0 };
-        JsonObject target;
+        Vector<Recipient> recipients;
     };
-    Vector<Dispatch> dispatches;
-    for (auto& view : views) {
-        auto target = target_for(view);
-        for (auto& page : pages_hosting_frames_of(view, target.get_integer<u64>("frameId"sv)))
-            dispatches.append({ .page = move(page), .view_id = view.view_id(), .target = target });
+    Vector<PageDispatch> dispatches;
+    for (auto& recipient : recipients) {
+        auto existing = dispatches.find_if([&](auto const& dispatch) { return dispatch.page.ptr() == recipient.page.ptr(); });
+        if (existing == dispatches.end()) {
+            dispatches.append({ .page = recipient.page, .view_id = recipient.view_id, .recipients = {} });
+            existing = --dispatches.end();
+        }
+        existing->recipients.append(move(recipient));
     }
     if (dispatches.is_empty()) {
         on_complete({});
@@ -1856,32 +1849,98 @@ void ExtensionHost::dispatch_event_to_views(Vector<ViewImplementation&> views, S
     }
 
     struct State : RefCounted<State> {
-        Function<void(Vector<ViewResponse>)> on_complete;
-        Vector<ViewResponse> responses;
+        Function<void(Vector<Reply>)> on_complete;
+        Vector<Reply> replies;
         size_t remaining { 0 };
     };
     auto state = make_ref_counted<State>();
     state->on_complete = move(on_complete);
     state->remaining = dispatches.size();
 
+    auto kind = event == "runtime.onConnect"sv ? ReplyKind::FrameList : ReplyKind::Response;
+    auto event_name = MUST(String::from_utf8(event));
+    auto serialized_arguments = arguments.serialized();
     for (auto& dispatch : dispatches) {
-        dispatch_event_to_page(dispatch.page, extension_id, dispatch.target, event, arguments, [state, view_id = dispatch.view_id](Optional<String> response) {
-            if (response.has_value())
-                state->responses.append({ .view_id = view_id, .response = response.release_value() });
+        JsonArray frames;
+        Vector<u64> frame_ids;
+        for (auto const& recipient : dispatch.recipients) {
+            JsonObject frame;
+            frame.set("frameId"sv, recipient.frame_id);
+            frame.set("documentId"sv, Web::Extensions::serialize_document_id(recipient.document_id));
+            frame.set("contextType"sv, recipient.type == Caller::ContentScript ? "content_script"sv : "extension_page"sv);
+            frames.must_append(move(frame));
+            frame_ids.append(recipient.frame_id);
+        }
+        JsonObject target;
+        target.set("frames"sv, move(frames));
+
+        auto dispatch_id = send_to_page(dispatch.page, move(frame_ids), kind, [state, view_id = dispatch.view_id, kind, sent = move(dispatch.recipients)](Optional<String> response) {
+            if (response.has_value()) {
+                Reply reply { .view_id = view_id, .response = response.release_value(), .recipients = {} };
+                // NB: did_finish_event() checked that the page answered only for frames it was sent the event for.
+                if (kind == ReplyKind::FrameList) {
+                    if (auto frame_ids = JsonParser::parse(reply.response); !frame_ids.is_error() && frame_ids.value().is_array()) {
+                        frame_ids.value().as_array().for_each([&](JsonValue const& frame_id) {
+                            if (auto recipient = sent.first_matching([&](auto const& recipient) { return frame_id.get_integer<u64>() == recipient.frame_id; }); recipient.has_value())
+                                reply.recipients.append(*recipient);
+                        });
+                    }
+                }
+                state->replies.append(move(reply));
+            }
             if (--state->remaining == 0 && state->on_complete) {
                 auto on_complete = move(state->on_complete);
-                on_complete(move(state->responses));
+                on_complete(move(state->replies));
             }
         });
+
+        // An event for a background page keeps it from stopping, as in Chromium, if the page listens for it (the ones
+        // about its stopping aside). Messages on its ports do too.
+        if (!event.is_one_of("runtime.onSuspend"sv, "runtime.onSuspendCanceled"sv)
+            && (event.starts_with("runtime.port."sv) || m_background_lifetimes->listens_for(extension_id, event)))
+            note_background_activity(dispatch.page, ExtensionBackgroundLifetimes::Activity::Event);
+        dispatch.page->async_dispatch_extension_event(extension_id, target.serialized(), event_name, serialized_arguments, dispatch_id);
     }
 }
 
-void ExtensionHost::did_finish_event(WebContentPage const& page, u64 dispatch_id, Optional<String> response_json)
+// Whether what a page answered for its frames is all about frames it was sent the event or injection for.
+static bool reply_is_about_frames_sent(StringView response, Vector<u64> const& frame_ids, bool is_injection_results)
 {
-    // Only the page that an event went to may answer it.
-    auto pending = m_pending_dispatches.get(dispatch_id);
-    if (!pending.has_value() || pending->page != &page)
+    auto parsed = JsonParser::parse(response);
+    if (parsed.is_error() || !parsed.value().is_array())
+        return false;
+    auto all_sent = true;
+    parsed.value().as_array().for_each([&](JsonValue const& value) {
+        auto frame_id = is_injection_results
+            ? (value.is_object() ? value.as_object().get_integer<u64>("frameId"sv) : Optional<u64> {})
+            : value.get_integer<u64>();
+        if (!frame_id.has_value() || !frame_ids.contains_slow(*frame_id))
+            all_sent = false;
+    });
+    return all_sent;
+}
+
+void ExtensionHost::did_finish_event(WebContentPage& page, u64 dispatch_id, Optional<String> response_json)
+{
+    // An honest renderer answers only what it was sent, and once. A dispatch that was answered, or given up on as its
+    // page closed or its background page stopped, can still be answered by a renderer that didn't know.
+    if (dispatch_id == 0 || dispatch_id > m_next_dispatch_id) {
+        page.client().did_misbehave("did_finish_extension_event"sv, "answers an event it was never sent"sv);
         return;
+    }
+    auto pending = m_pending_dispatches.get(dispatch_id);
+    if (!pending.has_value())
+        return;
+    if (pending->page_id != page.id()) {
+        page.client().did_misbehave("did_finish_extension_event"sv, "answers an event another page was sent"sv);
+        return;
+    }
+    if (response_json.has_value() && pending->kind != ReplyKind::Response
+        && !reply_is_about_frames_sent(*response_json, pending->frame_ids, pending->kind == ReplyKind::InjectionResults)) {
+        page.client().did_misbehave("did_finish_extension_event"sv, "answers for a frame it was not sent the event for"sv);
+        return;
+    }
+
     auto on_complete = move(m_pending_dispatches.take(dispatch_id)->on_complete);
     // A listener that responded late kept its page busy until it did.
     note_background_activity(page, ExtensionBackgroundLifetimes::Activity::ApiCall);
@@ -1890,17 +1949,16 @@ void ExtensionHost::did_finish_event(WebContentPage const& page, u64 dispatch_id
 
 void ExtensionHost::broadcast_event(String const& extension_id, StringView event, JsonArray const& arguments)
 {
+    auto const* extension = Application::the().extension_with_id(extension_id);
+    if (!extension)
+        return;
+
     // The background page gets the event once it has loaded, and is started again for it if it stopped while idle.
     auto const* background_view = Application::the().extension_background_view(extension_id);
-    Vector<ViewImplementation&> views;
-    ViewImplementation::for_each_view([&](ViewImplementation& view) {
-        if (&view != background_view)
-            views.append(view);
-        return IterationDecision::Continue;
-    });
-    for (auto& view : views)
-        dispatch_event(view, extension_id, {}, event, arguments, [](auto) { });
-    dispatch_event_to_background_page(extension_id, {}, event, arguments);
+    auto query = RecipientQuery::pages({}, background_view ? background_view->view_id() : Optional<u64> {});
+    query.content_scripts = content_scripts_receive(*extension, event, arguments);
+    dispatch_to(recipients(*extension, query), extension_id, event, arguments, [](Optional<String>) { });
+    dispatch_event_to_background_page(extension_id, event, arguments);
 }
 
 // The tab that a page shows, for a call from a content script or an extension page in a tab.
@@ -2421,28 +2479,28 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
         complete(error(MUST(String::formatted("Cannot access the contents of frame {} of tab {}. The extension's manifest must ask for permission to access its host.", frame_id, *tab_id))));
     };
 
-    JsonObject frame_target;
+    // The frames to inject into, all of which the extension may access.
+    Vector<u64> targeted_frame_ids;
     if (auto frame_ids = target.get_array("frameIds"sv); frame_ids.has_value()) {
         for (auto const& frame_id : frame_ids->values()) {
             auto id = frame_id.get_integer<u64>();
             if (!id.has_value() || !frame_access.get(*id).value_or(false))
                 return no_access(id.value_or(0));
+            if (!targeted_frame_ids.contains_slow(*id))
+                targeted_frame_ids.append(*id);
         }
-        frame_target.set("frameIds"sv, *frame_ids);
     } else if (target.get_bool("allFrames"sv).value_or(false)) {
         // Frames the extension may not access are left out, but the tab's own document must be one it may.
         if (!frame_access.get(0).value_or(false))
             return no_access(0);
-        JsonArray frame_ids;
         for (auto const& [frame_id, has_access] : frame_access) {
             if (has_access)
-                frame_ids.must_append(frame_id);
+                targeted_frame_ids.append(frame_id);
         }
-        frame_target.set("frameIds"sv, move(frame_ids));
     } else {
         if (!frame_access.get(0).value_or(false))
             return no_access(0);
-        frame_target.set("allFrames"sv, false);
+        targeted_frame_ids.append(0);
     }
 
     auto files = injection.get_array("files"sv);
@@ -2511,35 +2569,51 @@ void ExtensionHost::scripting_call(WebContentPage&, LoadedExtension const& exten
     // Scripts injected into the isolated world are content scripts, which may then call the extension's APIs from the
     // documents they were injected into, which are those of the frames targeted that the extension may access.
     if (details.get_string("kind"sv) == "script"sv && details.get_string("world"sv) != "MAIN"sv && view->has_traversable()) {
-        auto targeted_frame_ids = frame_target.get_array("frameIds"sv);
         view->traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable& navigable) {
             auto frame_id = frame_id_of(navigable);
-            auto is_targeted = targeted_frame_ids.has_value()
-                ? any_of(targeted_frame_ids->values(), [&](auto const& id) { return id.template get_integer<u64>() == frame_id; })
-                : frame_id == 0;
             auto const& entry = navigable.active_session_history_entry();
-            if (is_targeted && frame_access.get(frame_id).value_or(false) && entry && entry->document_state->document)
+            if (targeted_frame_ids.contains_slow(frame_id) && entry && entry->document_state->document)
                 entry->document_state->document->note_extension_scripts_injected(extension.id);
             return IterationDecision::Continue;
         });
     }
 
     auto returns_results = function == "executeScript"sv;
-    inject(*view, extension, frame_target, details, [complete = move(complete), returns_results](JsonArray results) mutable {
+    inject(*view, extension, targeted_frame_ids, details, [complete = move(complete), returns_results](JsonArray results) mutable {
         complete(returns_results ? result(results) : undefined_result());
     });
 }
 
-void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& extension, JsonObject const& target, JsonObject const& details, Function<void(JsonArray)> on_complete)
+void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& extension, Vector<u64> const& frame_ids, JsonObject const& details, Function<void(JsonArray)> on_complete)
 {
-    // A frame is hosted by one page, but the frames of a tab may be hosted by several.
-    Optional<u64> frame_id;
-    if (auto frame_ids = target.get_array("frameIds"sv); frame_ids.has_value() && frame_ids->size() == 1)
-        frame_id = frame_ids->at(0).get_integer<u64>();
-    auto pages = pages_hosting_frames_of(view, target.get_array("frameIds"sv).has_value() ? frame_id : Optional<u64> { 0 });
-    if (target.get_bool("allFrames"sv).value_or(false) || (target.get_array("frameIds"sv).has_value() && !frame_id.has_value()))
-        pages = pages_hosting_frames_of(view, {});
-    if (pages.is_empty()) {
+    // A frame is hosted by one page, but the frames of a tab may be hosted by several. Each page is sent only the
+    // frames it hosts.
+    struct PageInjection {
+        NonnullRefPtr<WebContentPage> page;
+        Vector<u64> frame_ids;
+    };
+    Vector<PageInjection> injections;
+    auto add = [&](WebContentPage& page, u64 frame_id) {
+        auto existing = injections.find_if([&](auto const& injection) { return injection.page.ptr() == &page; });
+        if (existing == injections.end())
+            injections.append({ .page = page, .frame_ids = { frame_id } });
+        else
+            existing->frame_ids.append(frame_id);
+    };
+    if (view.has_traversable()) {
+        view.traversable().for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
+            auto frame_id = frame_id_of(navigable);
+            if (!frame_ids.contains_slow(frame_id) || !navigable.active_session_history_entry())
+                return IterationDecision::Continue;
+            if (auto const& host = navigable.active_document().host(); host && host->is_open())
+                add(*host, frame_id);
+            return IterationDecision::Continue;
+        });
+    }
+    // The view's own page hosts the top-level document, even before it has a session history entry.
+    if (injections.is_empty() && frame_ids.contains_slow(0))
+        add(view.page(), 0);
+    if (injections.is_empty()) {
         on_complete({});
         return;
     }
@@ -2551,11 +2625,18 @@ void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& exte
     };
     auto state = make_ref_counted<State>();
     state->on_complete = move(on_complete);
-    state->remaining = pages.size();
+    state->remaining = injections.size();
 
-    for (auto& page : pages) {
-        auto dispatch_id = ++m_next_dispatch_id;
-        auto on_results = [state](Optional<String> results_json) {
+    auto serialized_details = details.serialized();
+    for (auto& injection : injections) {
+        JsonArray target_frame_ids;
+        for (auto frame_id : injection.frame_ids)
+            target_frame_ids.must_append(frame_id);
+        JsonObject target;
+        target.set("frameIds"sv, move(target_frame_ids));
+
+        // NB: did_finish_event() checked that the page answered only for frames it was sent.
+        auto dispatch_id = send_to_page(injection.page, injection.frame_ids, ReplyKind::InjectionResults, [state](Optional<String> results_json) {
             if (results_json.has_value()) {
                 if (auto results = JsonParser::parse(*results_json); !results.is_error() && results.value().is_array())
                     results.value().as_array().for_each([&](auto const& result) { state->results.must_append(result); });
@@ -2568,9 +2649,8 @@ void ExtensionHost::inject(ViewImplementation& view, LoadedExtension const& exte
                 });
                 state->on_complete(move(state->results));
             }
-        };
-        m_pending_dispatches.set(dispatch_id, { .page = page.ptr(), .on_complete = move(on_results) });
-        page->async_inject_into_extension_frames(extension.id, target.serialized(), details.serialized(), dispatch_id);
+        });
+        injection.page->async_inject_into_extension_frames(extension.id, target.serialized(), serialized_details, dispatch_id);
     }
 }
 
@@ -2616,24 +2696,16 @@ static Optional<JsonArray> event_arguments_for(LoadedExtension const& extension,
 
 void ExtensionHost::broadcast_to_extension_pages(StringView event, JsonArray const& arguments)
 {
-    JsonObject target;
-    target.set("contextType"sv, "extension_page"sv);
-
     for (auto const& extension : Application::the().extensions()) {
         auto extension_arguments = event_arguments_for(extension, event, arguments);
         if (!extension_arguments.has_value())
             continue;
 
+        // NB: Which documents are the extension's pages is the UI process's to know, whatever URL a view shows.
         auto const* background_view = Application::the().extension_background_view(extension.id);
-        Vector<ViewImplementation&> views;
-        ViewImplementation::for_each_view([&](ViewImplementation& view) {
-            if (&view != background_view && view.url().scheme() == "chrome-extension"sv && view.url().serialized_host() == extension.id)
-                views.append(view);
-            return IterationDecision::Continue;
-        });
-        for (auto& view : views)
-            dispatch_event(view, extension.id, target, event, *extension_arguments, [](auto) { });
-        dispatch_event_to_background_page(extension.id, target, event, *extension_arguments);
+        auto query = RecipientQuery::pages({}, background_view ? background_view->view_id() : Optional<u64> {});
+        dispatch_to(recipients(extension, query), extension.id, event, *extension_arguments, [](Optional<String>) { });
+        dispatch_event_to_background_page(extension.id, event, *extension_arguments);
     }
 }
 
@@ -3626,7 +3698,7 @@ void ExtensionHost::extension_did_unload(String const& extension_id)
     m_pending_permission_prompts.remove(extension_id);
     // Its content scripts' ends of ports are told that the extension's ends went.
     close_ports_matching([&](Port const& port, PortEnd const& end) {
-        return port.extension_id == extension_id && end.context_type == "extension_page"sv;
+        return port.extension_id == extension_id && end.type == Caller::ExtensionPage;
     });
 
     // The calls that waited for its background page fail now that it is gone.

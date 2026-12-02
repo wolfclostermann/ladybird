@@ -22,6 +22,7 @@
 #include <LibURL/Origin.h>
 #include <LibWebCommon/Forward.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
+#include <LibWebCommon/Page/PageId.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/ExtensionBackgroundLifetimes.h>
 #include <LibWebView/Forward.h>
@@ -55,14 +56,9 @@ public:
     using Completion = Function<void(CallResult)>;
 
     void handle_api_call(WebContentPage&, String const& extension_id, String const& context_json, String const& api, String const& arguments_json, u64 call_id);
-    void did_finish_event(WebContentPage const&, u64 dispatch_id, Optional<String> response_json);
+    void did_finish_event(WebContentPage&, u64 dispatch_id, Optional<String> response_json);
 
-    // Dispatches an event to the contexts of an extension in the frames of a view that target picks, as
-    // {"contextType", "frameId"}. Calls on_complete with the first response a listener gave, once every frame's
-    // listeners have run.
-    void dispatch_event(ViewImplementation&, String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete);
-
-    // Dispatches an event to every context of an extension, in every view.
+    // Dispatches an event to every context of an extension that may receive it, in every view.
     void broadcast_event(String const& extension_id, StringView event, JsonArray const& arguments);
 
     // What happens to tabs and their frames, which the events of the tabs and webNavigation APIs tell extensions of.
@@ -175,15 +171,59 @@ private:
     void runtime_send_message(WebContentPage&, LoadedExtension const&, Context const&, JsonArray const& arguments, Completion);
     void tabs_send_message(LoadedExtension const&, JsonArray const& arguments, Completion);
 
+    // A context that an event goes to, as the UI process chose it: what a frame's active document is to the extension,
+    // and the page hosting it.
+    struct Recipient {
+        NonnullRefPtr<WebContentPage> page;
+        u64 view_id { 0 };
+        u64 frame_id { 0 };
+        Web::HTML::CrossProcessId document_id;
+        Caller type { Caller::ExtensionPage };
+    };
+    // Which of an extension's contexts an event goes to.
+    struct RecipientQuery {
+        bool extension_pages { true };
+        bool content_scripts { false };
+        // Only those of a view, of one frame of it, or of one document.
+        Optional<u64> view_id;
+        Optional<u64> frame_id;
+        Optional<Web::HTML::CrossProcessId> document_id;
+        // The document of the context that sent a message, which doesn't receive it.
+        Optional<Web::HTML::CrossProcessId> excluded_document_id;
+        // The background page's view, which gets events once it has loaded.
+        Optional<u64> excluded_view_id;
+
+        // The extension's pages in every view, or every view but one.
+        static RecipientQuery pages(Optional<Web::HTML::CrossProcessId> excluded_document_id = {}, Optional<u64> excluded_view_id = {})
+        {
+            RecipientQuery query;
+            query.excluded_document_id = excluded_document_id;
+            query.excluded_view_id = excluded_view_id;
+            return query;
+        }
+        // The extension's pages, and its content scripts if asked, in a view, or in one frame of it.
+        static RecipientQuery in_view(u64 view_id, Optional<u64> frame_id = {}, bool content_scripts = false)
+        {
+            RecipientQuery query;
+            query.content_scripts = content_scripts;
+            query.view_id = view_id;
+            query.frame_id = frame_id;
+            return query;
+        }
+    };
+    // The one place that decides which contexts an event of an extension goes to. Every dispatch goes through it.
+    Vector<Recipient> recipients(LoadedExtension const&, RecipientQuery const&) const;
+    // Whether the content scripts of the extension may receive an event, besides its pages: only those of storage,
+    // and those of session storage only while the extension lets content scripts use it.
+    bool content_scripts_receive(LoadedExtension const&, StringView event, JsonArray const& arguments) const;
+
     // https://developer.chrome.com/docs/extensions/develop/concepts/messaging#connect
-    // One end of a port: the contexts of a type in a view, in one frame or in all of them but one.
+    // One end of a port: a context in a frame of a view.
     struct PortEnd {
         u64 view_id { 0 };
-        String context_type;
-        Optional<u64> frame_id;
-        Optional<u64> excluded_frame_id;
+        u64 frame_id { 0 };
+        Caller type { Caller::ExtensionPage };
 
-        bool contains(u64 view_id, StringView context_type, u64 frame_id) const;
         bool operator==(PortEnd const&) const = default;
     };
     // As in Chromium, a port connects its opener to every frame that took it in a listener of runtime.onConnect.
@@ -191,7 +231,9 @@ private:
         String extension_id;
         String name;
         PortEnd opener;
-        // The contexts the port was offered to until they answer, then the frames that took it.
+        // Which contexts the port is offered to, once the receiving end is there.
+        RecipientQuery offer;
+        // The contexts the port was offered to until they answer, then those that took it.
         Vector<PortEnd> receivers;
         bool receivers_were_told { false };
         bool receivers_are_known { false };
@@ -200,7 +242,6 @@ private:
     };
     void port_call(WebContentPage&, LoadedExtension const&, Context const&, StringView api, JsonArray const& arguments, Completion);
     void connect_port(String const& port_id, JsonObject sender);
-    static JsonObject target_for_port_end(PortEnd const&);
     void send_to_port_end(String const& extension_id, PortEnd const&, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete = [](auto) { });
     // Closes the port, telling the ends that are not the one that closed it, with the error if there is one.
     void close_port(String const& port_id, Optional<PortEnd> closed_by, Optional<StringView> error = {});
@@ -223,7 +264,8 @@ private:
     void run_command(LoadedExtension const&, StringView command, ViewImplementation&, size_t tab_index);
     HistoryStore* history_store();
 
-    void inject(ViewImplementation&, LoadedExtension const&, JsonObject const& target, JsonObject const& details, Function<void(JsonArray)> on_complete);
+    // Injects into the frames of the view, which the extension may access.
+    void inject(ViewImplementation&, LoadedExtension const&, Vector<u64> const& frame_ids, JsonObject const& details, Function<void(JsonArray)> on_complete);
 
     bool dispatches_events() const;
     void background_page_did_load(LoadedExtension const&);
@@ -240,7 +282,9 @@ private:
     // the page is starting, in which case what is meant for it must wait until it has loaded.
     bool wake_background_page_for(String const& extension_id, StringView event);
     // Dispatches the event to the background page, once it has loaded if it is starting.
-    void dispatch_event_to_background_page(String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments);
+    void dispatch_event_to_background_page(String const& extension_id, StringView event, JsonArray const& arguments);
+    // Dispatches the event to the background page's own document, if it has loaded.
+    void dispatch_event_to_background_document(String const& extension_id, StringView event, Function<void(Optional<String>)> on_complete = [](auto) { });
     void broadcast_to_extension_pages(StringView event, JsonArray const& arguments);
     void tab_did_update(ViewImplementation&, JsonObject change_info);
     void grant_active_tab(LoadedExtension const&, ViewImplementation&);
@@ -249,25 +293,37 @@ private:
     JsonObject& storage_area(LoadedExtension const&, StringView area);
     void save_storage(LoadedExtension const&);
 
-    void dispatch_event_to_page(WebContentPage&, String const& extension_id, JsonObject const& target, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete);
-    struct ViewResponse {
+    // What a page answers to an event or an injection: the response of a listener, the frames whose contexts took a
+    // port, or the results of the injection in each frame.
+    enum class ReplyKind : u8 {
+        Response,
+        FrameList,
+        InjectionResults,
+    };
+    struct Reply {
         u64 view_id { 0 };
         String response;
+        // For ReplyKind::FrameList, the recipients that took the port.
+        Vector<Recipient> recipients;
     };
     // The response that wins: the first that isn't empty, else an empty one, from a context that listened but didn't
     // respond.
-    static Optional<String> winning_response(Vector<ViewResponse> const&);
-    // Dispatches the event to the views, with the target that target_for gives for each, and collects the responses,
+    static Optional<String> winning_response(Vector<Reply> const&);
+    // Dispatches the event to exactly these contexts, one message to each page hosting some, and collects the replies,
     // in the order they came.
-    void dispatch_event_to_views(Vector<ViewImplementation&>, String const& extension_id, Function<JsonObject(ViewImplementation&)> target_for, StringView event, JsonArray const& arguments, Function<void(Vector<ViewResponse>)> on_complete);
+    void dispatch_to(Vector<Recipient> recipients, String const& extension_id, StringView event, JsonArray const& arguments, Function<void(Vector<Reply>)> on_complete);
+    void dispatch_to(Vector<Recipient> recipients, String const& extension_id, StringView event, JsonArray const& arguments, Function<void(Optional<String>)> on_complete);
 
     struct PendingDispatch {
-        // NB: Only compared with the page that answers, never dereferenced.
-        WebContentPage const* page { nullptr };
+        Web::PageId page_id;
         u64 view_id { 0 };
+        // The frames the page was sent the event or injection for, which are all that may answer.
+        Vector<u64> frame_ids;
+        ReplyKind kind { ReplyKind::Response };
         MonotonicTime started { MonotonicTime::now_coarse() };
         Function<void(Optional<String>)> on_complete;
     };
+    u64 send_to_page(WebContentPage&, Vector<u64> frame_ids, ReplyKind, Function<void(Optional<String>)> on_complete);
     HashMap<u64, PendingDispatch> m_pending_dispatches;
 
     // The extensions whose session storage their content scripts may use, as storage.session.setAccessLevel allows.
