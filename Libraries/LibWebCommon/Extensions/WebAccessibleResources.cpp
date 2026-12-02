@@ -31,11 +31,20 @@ static Vector<String> strings_of(JsonObject const& object, StringView key)
 // its "matches" name the sites that may, and its "extension_ids" the extensions, or "*" for all of them.
 static bool entry_allows(JsonObject const& entry, Optional<URL::Origin> const& requesting_origin)
 {
-    // NB: An opaque origin, such as a sandboxed frame's, has no site to match, so only the extension's own pages, which
-    //     are not asked, may then load the resources. Chromium goes by the origin the opaque one came from. The pages
-    //     that the extension's manifest lists as sandboxed are asked as its own pages, as the UI process knows which
-    //     documents those are, rather than taking a renderer's word for where an opaque origin came from.
-    if (!requesting_origin.has_value() || requesting_origin->is_opaque())
+    if (!requesting_origin.has_value())
+        return false;
+
+    // A local file's page has an opaque origin, but it is matched as file:///, as in Chromium, so that the patterns that
+    // cover local files, such as "<all_urls>" and "file:///*", let it use the resources. Vimium shows its Vomnibar and
+    // find bar in local files from such frames.
+    if (requesting_origin->is_opaque_file_origin())
+        return MatchPatternSet::parse_valid(strings_of(entry, "matches"sv), MatchPatternKind::Filter).matches(URL::Parser::basic_parse("file:///"sv).release_value());
+
+    // NB: Any other opaque origin, such as a sandboxed frame's, has no site to match, so only the extension's own pages,
+    //     which are not asked, may then load the resources. Chromium goes by the origin the opaque one came from. The
+    //     pages that the extension's manifest lists as sandboxed are asked as its own pages, as the UI process knows
+    //     which documents those are, rather than taking a renderer's word for where an opaque origin came from.
+    if (requesting_origin->is_opaque())
         return false;
 
     if (requesting_origin->scheme() == "chrome-extension"sv) {
