@@ -38,14 +38,14 @@ The runner is also usable directly:
 ./Tests/LibWeb/AccessibilityBridgeMac/run_tests.sh
 ```
 
-Set `LADYBIRD_BINARY=/path/to/Ladybird.app/Contents/MacOS/Ladybird` if your build isn’t at the default `Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird`.
+Set `LADYBIRD_BINARY=/path/to/Unofficial Ladybird with Extensions.app/Contents/MacOS/Unofficial Ladybird with Extensions` if your build isn’t at the default `Build/release/bin/Unofficial Ladybird with Extensions.app/Contents/MacOS/Unofficial Ladybird with Extensions`.
 
-CI runs it that way: the macOS Sanitizer build job packs its `Ladybird.app` with `Meta/package-macos-test-bundle.py` into a self-contained tarball, and `.github/workflows/macos-accessibility-tests.yml` unpacks that on a runner with an unlocked GUI session and points `LADYBIRD_BINARY` at it — so the runner that hosts the tests never builds.
+CI runs it that way: the macOS Sanitizer build job packs its `Unofficial Ladybird with Extensions.app` with `Meta/package-macos-test-bundle.py` into a self-contained tarball, and `.github/workflows/macos-accessibility-tests.yml` unpacks that on a runner with an unlocked GUI session and points `LADYBIRD_BINARY` at it — so the runner that hosts the tests never builds.
 
 ## Prerequisites
 
 - macOS (Darwin).
-- A Release build of Ladybird (default at `Build/release/bin/Ladybird.app/...`; override with `LADYBIRD_BINARY`).
+- A Release build of Ladybird (default at `Build/release/bin/Unofficial Ladybird with Extensions.app/...`; override with `LADYBIRD_BINARY`).
 - PyObjC frameworks (`pyobjc-framework-ApplicationServices`, `pyobjc-framework-Cocoa`). Neither macOS’s system Python at `/usr/bin/python3` nor Homebrew’s `python3` ships with PyObjC. The runner auto-detects a Python that has the modules, probing in this order: the `PYTHON` env var, then `python3` on PATH, then `/usr/bin/python3`, then `/Library/Developer/CommandLineTools/usr/bin/python3`. To install them, create a virtual environment and point `PYTHON` at it:
 
   ```

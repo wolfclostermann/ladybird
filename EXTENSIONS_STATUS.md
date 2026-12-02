@@ -480,7 +480,7 @@ The checks were:
   `Meta/lint-ci.sh`).
 - Vimium: `python3 ~/.agent-handover/ladybird-security-review/phase2/vimium_gates.py <WebDriver> <vimium folder>`
   (scroll, hints, Vomnibar, help, and F opening a new tab).
-- Bitwarden: `~/.agent-handover/ladybird-security-review/bitwarden-gate/run-gates.sh <Ladybird.app>` after its
+- Bitwarden: `~/.agent-handover/ladybird-security-review/bitwarden-gate/run-gates.sh <Unofficial Ladybird with Extensions.app>` after its
   `start.sh` (Vaultwarden in Podman). Leave at least two minutes between runs, or Vaultwarden rate-limits logins.
 - Negative tests run without `--expose-internals-object`, which fakes user activation; Bitwarden needs the default
   30 s background idle timeout.
@@ -489,7 +489,7 @@ The checks were:
 
 ## 5. Picking the work up again
 
-- Build: `ninja -C Build/release`. Run: `Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird
+- Build: `ninja -C Build/release`. Run: `"Build/release/bin/Unofficial Ladybird with Extensions.app/Contents/MacOS/Unofficial Ladybird with Extensions"
   --load-extension=<unpacked extension dir> <url>` (repeat `--load-extension` for more; log stderr to a file).
 - Tests: `Build/release/bin/TestLibWeb --suite TestExtensionMatchPatterns`, and
   `Build/release/bin/test-web --test-path Tests/LibWeb --filter "*navigation*"` as a regression check.

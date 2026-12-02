@@ -36,7 +36,7 @@ function(ladybird_install_vcpkg_libraries dependency_set)
         POST_INCLUDE_FILES ${vcpkg_shared_libraries}
         POST_EXCLUDE_REGEXES ".*"
         DIRECTORIES "${vcpkg_library_dir}"
-        LIBRARY DESTINATION ${ARG_DESTINATION} COMPONENT ${ARG_COMPONENT}
+        LIBRARY DESTINATION "${ARG_DESTINATION}" COMPONENT ${ARG_COMPONENT}
     )
 
     # The libraries are installed under the names of the files they resolve to, yet binaries may link them through the

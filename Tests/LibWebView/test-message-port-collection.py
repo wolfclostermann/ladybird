@@ -60,17 +60,38 @@ def thread_count(pid):
     return sum(1 for name in thread_names(pid) if not name.startswith("Pool/"))
 
 
+def process_rows():
+    """(pid, parent pid, executable path, arguments after it) for every process. The executable's path can contain
+    spaces, as the macOS app bundle's name does, so it comes from ps's comm column rather than from splitting the command
+    line. Linux's comm is only the executable's name, so there the command line's first word is the path."""
+    commands = {}
+    for line in subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+        fields = line.strip().split(None, 1)
+        commands[int(fields[0])] = fields[1] if len(fields) == 2 else ""
+    rows = []
+    for line in subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines():
+        fields = line.strip().split(None, 2)
+        pid, parent = int(fields[0]), int(fields[1])
+        executable = fields[2] if len(fields) == 3 else ""
+        command = commands.get(pid, "")
+        if executable and command.startswith(executable):
+            arguments = command[len(executable) :].split()
+        else:
+            words = command.split()
+            executable, arguments = (words[0], words[1:]) if words else (executable, [])
+        rows.append((pid, parent, executable, arguments))
+    return rows
+
+
 def web_content_pids(root_pid):
-    output = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
-    processes = [line.split(None, 2) for line in output.splitlines()]
     children = {}
-    for pid, ppid, command in processes:
-        children.setdefault(int(ppid), []).append((int(pid), command))
+    for pid, ppid, executable, _ in process_rows():
+        children.setdefault(ppid, []).append((pid, executable))
     pending = [root_pid]
     while pending:
-        for pid, command in children.get(pending.pop(), []):
+        for pid, executable in children.get(pending.pop(), []):
             pending.append(pid)
-            if command.split()[0].endswith("/WebContent"):
+            if Path(executable).name == "WebContent":
                 yield pid
 
 

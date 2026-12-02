@@ -36,7 +36,7 @@ from pathlib import Path
 build = Path.cwd()
 webdriver = build / "bin/WebDriver"
 if not webdriver.is_file():
-    webdriver = build / "bin/Ladybird.app/Contents/MacOS/WebDriver"
+    webdriver = build / "bin/Unofficial Ladybird with Extensions.app/Contents/MacOS/WebDriver"
 
 with socket.socket() as listener:
     listener.bind(("127.0.0.1", 0))

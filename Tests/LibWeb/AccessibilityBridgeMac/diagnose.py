@@ -85,7 +85,7 @@ except Exception:
     HAVE_SCREEN_PREFLIGHT = False
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
-DEFAULT_BINARY = REPO_ROOT / "Build" / "release" / "bin" / "Ladybird.app" / "Contents" / "MacOS" / "Ladybird"
+DEFAULT_BINARY = REPO_ROOT / "Build" / "release" / "bin" / "Unofficial Ladybird with Extensions.app" / "Contents" / "MacOS" / "Unofficial Ladybird with Extensions"
 FIXTURE = pathlib.Path(__file__).resolve().parents[1] / "AccessibilityBridge" / "input" / "roles.html"
 
 HELPER_NAMES = ("WebContent", "RequestServer", "ImageDecoder", "Compositor", "WebDriver")
@@ -334,7 +334,13 @@ def descendants_of(root_pid, table):
     return result
 
 
+# The app bundle's name contains spaces, so an executable inside it can't be found by splitting the command line.
+BUNDLE_EXECUTABLE = re.compile(r"\.app/Contents/MacOS/(Unofficial Ladybird with Extensions|\S+)")
+
+
 def short_name(command):
+    if match := BUNDLE_EXECUTABLE.search(command):
+        return match.group(1)
     return os.path.basename(command.split()[0]) if command else "?"
 
 
@@ -349,7 +355,7 @@ def preexisting_ladybird_processes():
     return [
         (pid, row["command"][:140])
         for pid, row in sorted(table.items())
-        if "Ladybird.app/Contents/MacOS" in row["command"].split()[0]
+        if row["command"].startswith("/") and "Unofficial Ladybird with Extensions.app/Contents/MacOS/" in row["command"]
     ]
 
 
@@ -913,7 +919,7 @@ class Probe:
 
     def unified_log(self):
         """The stderr file catching nothing does not mean the family logged nothing: NSLog and os_log go to the
-        unified log only. Pull everything the Ladybird.app family said since launch, plus what WindowServer and
+        unified log only. Pull everything the Unofficial Ladybird with Extensions.app family said since launch, plus what WindowServer and
         tccd said about it."""
         if self.launch_wall_time is None:
             say("no launch time recorded")
@@ -931,7 +937,7 @@ class Probe:
                 "--style",
                 "compact",
                 "--predicate",
-                'processImagePath CONTAINS[c] "Ladybird.app"',
+                'processImagePath CONTAINS[c] "Unofficial Ladybird with Extensions.app"',
             ],
             timeout=180,
         )
@@ -942,7 +948,7 @@ class Probe:
             log_path.write_text(out)
             lines = out.splitlines()
             say(
-                "unified log since %s for the Ladybird.app family: %d lines (full copy: %s)"
+                "unified log since %s for the Unofficial Ladybird with Extensions.app family: %d lines (full copy: %s)"
                 % (start, len(lines), log_path.name)
             )
             interesting = re.compile(

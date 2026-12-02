@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Packages a built Ladybird for macOS as a compressed archive and a disk image, each holding a signed Ladybird.app.
+# Packages a built Ladybird for macOS as a compressed archive and a disk image, each holding the signed app bundle.
 #
 # Usage: package-macos.sh BUILD_DIRECTORY OUTPUT_DIRECTORY
 # BUILD_DIRECTORY is a configured and built build of macOS, preferably of the Distribution preset.
@@ -47,16 +47,16 @@ name=$(basename "${archives[0]}" .tar.xz)
 # The disk image holds the app next to a link to /Applications, so that it installs by dragging the one onto the other.
 mkdir "$work_directory/unpacked" "$work_directory/image"
 tar -xf "${archives[0]}" -C "$work_directory/unpacked"
-app=$(find "$work_directory/unpacked" -maxdepth 3 -name Ladybird.app -type d)
+app=$(find "$work_directory/unpacked" -maxdepth 3 -name "Unofficial Ladybird with Extensions.app" -type d)
 if [ -z "$app" ]; then
-    echo "The archive holds no Ladybird.app." >&2
+    echo "The archive holds no Unofficial Ladybird with Extensions.app." >&2
     exit 1
 fi
 codesign --verify --deep --strict "$app"
-ditto "$app" "$work_directory/image/Ladybird.app"
+ditto "$app" "$work_directory/image/Unofficial Ladybird with Extensions.app"
 ln -s /Applications "$work_directory/image/Applications"
 
-hdiutil create -quiet -volname Ladybird -srcfolder "$work_directory/image" -fs HFS+ -format ULMO -ov \
+hdiutil create -quiet -volname "Unofficial Ladybird with Extensions" -srcfolder "$work_directory/image" -fs HFS+ -format ULMO -ov \
     "$output_directory/$name.dmg"
 if [ -n "${LADYBIRD_CODESIGN_IDENTITY:-}" ]; then
     codesign --force --sign "$LADYBIRD_CODESIGN_IDENTITY" --timestamp "$output_directory/$name.dmg"

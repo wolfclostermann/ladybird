@@ -5,8 +5,8 @@ include(GNUInstallDirs)
 set(package Ladybird)
 
 if (APPLE)
-    set(ladybird_executable_install_dir bundle/Ladybird.app/Contents/MacOS)
-    set(ladybird_helper_install_dir ${ladybird_executable_install_dir})
+    set(ladybird_executable_install_dir "bundle/${LADYBIRD_EXECUTABLE_NAME}.app/Contents/MacOS")
+    set(ladybird_helper_install_dir "${ladybird_executable_install_dir}")
 else()
     set(ladybird_executable_install_dir ${CMAKE_INSTALL_BINDIR})
     set(ladybird_helper_install_dir ${CMAKE_INSTALL_LIBEXECDIR})
@@ -38,7 +38,7 @@ install(TARGETS ladybird WebDriver
   ${vcpkg_runtime_dependencies}
   RUNTIME
     COMPONENT ladybird_Runtime
-    DESTINATION ${ladybird_executable_install_dir}
+    DESTINATION "${ladybird_executable_install_dir}"
   BUNDLE
     COMPONENT ladybird_Runtime
     DESTINATION bundle
@@ -57,7 +57,7 @@ install(TARGETS ${ladybird_helper_processes}
   ${vcpkg_runtime_dependencies}
   RUNTIME
     COMPONENT ladybird_Runtime
-    DESTINATION ${ladybird_helper_install_dir}
+    DESTINATION "${ladybird_helper_install_dir}"
 )
 
 include("${LADYBIRD_SOURCE_DIR}/Meta/CMake/get_linked_lagom_libraries.cmake")
@@ -74,18 +74,18 @@ if (APPLE)
     # CMake strips every executable it installs except the one inside an application bundle, so strip that one here.
     # Remove the symlink we created at build time for the lib directory first
     install(CODE "
-    set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Ladybird.app/Contents)
-    file(REMOVE \${contents_dir}/lib)
+    set(contents_dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/${LADYBIRD_EXECUTABLE_NAME}.app/Contents\")
+    file(REMOVE \"\${contents_dir}/lib\")
 
     if (CMAKE_INSTALL_DO_STRIP)
-      execute_process(COMMAND \"${CMAKE_STRIP}\" -u -r \${contents_dir}/MacOS/$<TARGET_FILE_NAME:ladybird>
+      execute_process(COMMAND \"${CMAKE_STRIP}\" -u -r \"\${contents_dir}/MacOS/$<TARGET_FILE_NAME:ladybird>\"
         COMMAND_ERROR_IS_FATAL ANY)
     endif()
   "
             COMPONENT ladybird_Runtime)
 
     install(FILES "${LADYBIRD_SOURCE_DIR}/Meta/Entitlements.plist" DESTINATION entitlements
-        RENAME Ladybird.release.entitlements COMPONENT ladybird_Runtime)
+        RENAME "${LADYBIRD_EXECUTABLE_NAME}.release.entitlements" COMPONENT ladybird_Runtime)
 endif()
 
 install(TARGETS ${all_required_lagom_libraries}
@@ -103,10 +103,10 @@ install(TARGETS ${all_required_lagom_libraries}
 )
 
 if (APPLE)
-    # The executables in the bundle look for shared libraries in Ladybird.app/Contents/lib, so copy the Lagom libraries
+    # The executables in the bundle look for shared libraries in the bundle's Contents/lib, so copy the Lagom libraries
     # there once they are installed. Static builds install none, since the executables contain them.
     install(CODE "
-    set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Ladybird.app/Contents)
+    set(contents_dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/${LADYBIRD_EXECUTABLE_NAME}.app/Contents\")
     set(lib_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR})
     if (IS_ABSOLUTE ${CMAKE_INSTALL_LIBDIR})
       set(lib_dir \$ENV{DESTDIR}${CMAKE_INSTALL_LIBDIR})
@@ -114,7 +114,7 @@ if (APPLE)
 
     file(GLOB shared_libraries \${lib_dir}/*.dylib)
     if (shared_libraries)
-      file(COPY \${shared_libraries} DESTINATION \${contents_dir}/lib)
+      file(COPY \${shared_libraries} DESTINATION \"\${contents_dir}/lib\")
     endif()
   "
             COMPONENT ladybird_Runtime)
@@ -124,9 +124,9 @@ if (vcpkg_runtime_dependencies)
     set(vcpkg_library_install_dir ${CMAKE_INSTALL_LIBDIR})
     set(qt_plugins "")
     if (APPLE)
-        set(vcpkg_library_install_dir bundle/Ladybird.app/Contents/lib)
-        set(qt_plugins_dir bundle/Ladybird.app/Contents/PlugIns)
-        set(qt_conf_dir bundle/Ladybird.app/Contents/Resources)
+        set(vcpkg_library_install_dir "bundle/${LADYBIRD_EXECUTABLE_NAME}.app/Contents/lib")
+        set(qt_plugins_dir "bundle/${LADYBIRD_EXECUTABLE_NAME}.app/Contents/PlugIns")
+        set(qt_conf_dir "bundle/${LADYBIRD_EXECUTABLE_NAME}.app/Contents/Resources")
         set(qt_conf_plugins PlugIns)
 
         get_target_property(qt_core_type Qt6::Core TYPE)
@@ -189,7 +189,7 @@ if (vcpkg_runtime_dependencies)
             set(plugin_install_dir "${qt_plugins_dir}/${plugin_type}")
             install(IMPORTED_RUNTIME_ARTIFACTS Qt6::${plugin_target}
                 RUNTIME_DEPENDENCY_SET ladybird_vcpkg_libraries
-                LIBRARY DESTINATION ${plugin_install_dir} COMPONENT ladybird_Runtime
+                LIBRARY DESTINATION "${plugin_install_dir}" COMPONENT ladybird_Runtime
             )
             if (LINUX AND NOT vcpkg_library_install_dir STREQUAL "lib")
                 # Make the imported plugin's runpath relative to the actual library destination.
@@ -208,12 +208,12 @@ if (vcpkg_runtime_dependencies)
 
         if (APPLE)
             file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/qt.conf" "[Paths]\nPlugins = ${qt_conf_plugins}\n")
-            install(FILES "${CMAKE_CURRENT_BINARY_DIR}/qt.conf" DESTINATION ${qt_conf_dir} COMPONENT ladybird_Runtime)
+            install(FILES "${CMAKE_CURRENT_BINARY_DIR}/qt.conf" DESTINATION "${qt_conf_dir}" COMPONENT ladybird_Runtime)
         endif()
     endif()
 
     ladybird_install_vcpkg_libraries(ladybird_vcpkg_libraries
-        DESTINATION ${vcpkg_library_install_dir} COMPONENT ladybird_Runtime)
+        DESTINATION "${vcpkg_library_install_dir}" COMPONENT ladybird_Runtime)
 endif()
 
 if (LADYBIRD_GENERATE_SYMBOL_FILES)
@@ -358,10 +358,10 @@ endif()
 # and the debug symbols to the rest of the system.
 if (LINUX)
     set(system_integration_dir "${CMAKE_CURRENT_BINARY_DIR}/system_integration")
-    set(packaged_ladybird "${LADYBIRD_PACKAGE_INSTALL_PREFIX}/bin/Ladybird")
+    set(packaged_ladybird "${LADYBIRD_PACKAGE_INSTALL_PREFIX}/bin/${LADYBIRD_EXECUTABLE_NAME}")
     foreach (file IN ITEMS org.ladybird.Ladybird.desktop org.ladybird.Ladybird.service)
         file(READ "${FREEDESKTOP_RESOURCE_DIR}/${file}" contents)
-        string(REGEX REPLACE "Exec=Ladybird( |\n|$)" "Exec=${packaged_ladybird}\\1" contents "${contents}")
+        string(REGEX REPLACE "Exec=${LADYBIRD_EXECUTABLE_NAME}( |\n|$)" "Exec=${packaged_ladybird}\\1" contents "${contents}")
         file(WRITE "${system_integration_dir}/${file}" "${contents}")
     endforeach()
     file(MAKE_DIRECTORY "${system_integration_dir}/bin")
