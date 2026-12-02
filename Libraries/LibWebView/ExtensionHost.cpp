@@ -2706,18 +2706,26 @@ bool ExtensionHost::dispatches_events() const
     return m_dispatches_events && !Application::the().extensions().is_empty();
 }
 
-// The events of the tabs and webNavigation APIs go to the pages of extensions, not to their content scripts.
-// The arguments of an event of tabs or webNavigation as an extension may see them, or nothing if it may not see the
-// event at all: the events of an API that needs a permission go only to extensions with it, and those of tabs leave out
-// what the extension may not see of the tab.
+// The events of the tabs, windows, webNavigation, history and sessions APIs go to the pages of extensions, not to their
+// content scripts. The arguments of such an event as an extension may see them, or nothing if it may not see the event
+// at all: the events of an API that needs a permission go only to extensions with it, and the tabs in them leave out
+// what the extension may not see of them, as Chromium scrubs them. An event this doesn't know of goes to no extension,
+// so that a new one can't tell of URLs by being left out here.
 static Optional<JsonArray> event_arguments_for(LoadedExtension const& extension, StringView event, JsonArray const& arguments)
 {
     if (auto permission = permission_needed_for(event); permission.has_value() && !extension_has_permission(extension, *permission))
         return {};
 
-    if (event == "tabs.onCreated"sv && arguments.size() == 1 && arguments.at(0).is_object()) {
+    // Events that name no URL, or that only extensions with the permission that shows URLs get.
+    if (event.is_one_of("tabs.onActivated"sv, "tabs.onMoved"sv, "tabs.onRemoved"sv, "windows.onRemoved"sv, "windows.onFocusChanged"sv,
+            "sessions.onChanged"sv, "webNavigation.onCommitted"sv, "webNavigation.onCompleted"sv, "webNavigation.onHistoryStateUpdated"sv,
+            "webNavigation.onReferenceFragmentUpdated"sv, "history.onVisited"sv, "history.onVisitRemoved"sv))
+        return arguments;
+
+    // Events that carry tabs, or windows with their tabs.
+    if (event.is_one_of("tabs.onCreated"sv, "windows.onCreated"sv) && arguments.size() == 1 && arguments.at(0).is_object()) {
         JsonArray scrubbed;
-        scrubbed.must_append(tab_as_seen_by(extension, arguments.at(0).as_object()));
+        scrubbed.must_append(tabs_as_seen_by(extension, arguments.at(0)));
         return scrubbed;
     }
 
@@ -2738,7 +2746,11 @@ static Optional<JsonArray> event_arguments_for(LoadedExtension const& extension,
         scrubbed.must_append(move(tab));
         return scrubbed;
     }
-    return arguments;
+
+    dbgln("Extension events: {} is not known to tell of nothing an extension may not see, so no extension gets it", event);
+    // NB: In tests, an event that was left out fails loudly.
+    VERIFY(Application::web_content_options().is_test_mode == IsTestMode::No);
+    return {};
 }
 
 void ExtensionHost::broadcast_to_extension_pages(StringView event, JsonArray const& arguments)
@@ -3172,9 +3184,10 @@ void ExtensionHost::windows_call(WebContentPage& page, LoadedExtension const& ex
         m_created_windows.set(id, { view->view_id(), type });
 
         auto window = window_object(id, true).release_value();
+        // As in Chromium, windows.onCreated tells of the window without its tabs.
         if (dispatches_events()) {
             JsonArray created_arguments;
-            created_arguments.must_append(window);
+            created_arguments.must_append(window_object(id, false).release_value());
             broadcast_to_extension_pages("windows.onCreated"sv, created_arguments);
         }
         return complete(result(tabs_as_seen_by(extension, move(window))));

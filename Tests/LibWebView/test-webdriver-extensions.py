@@ -997,7 +997,9 @@ def check_context_menu(session, web_page, mv3_id):
 WINDOWS = """
 const [url, done] = arguments;
 (async () => {
+    const createdEvent = new Promise(resolve => chrome.windows.onCreated.addListener(resolve));
     const created = await chrome.windows.create({ url, type: "popup", width: 400, height: 300 });
+    const event = await createdEvent;
     const all = await chrome.windows.getAll({ populate: true });
     const popup = all.find(w => w.id === created.id);
     await chrome.windows.remove(created.id);
@@ -1006,7 +1008,8 @@ const [url, done] = arguments;
     const removed = (await chrome.storage.local.get("removedWindow")).removedWindow;
     const main = await chrome.windows.remove(1).catch(error => error.message);
     done({ type: created.type, distinct: created.id !== 1, tabs: popup?.tabs?.map(t => [t.index, t.windowId === created.id]),
-           removed: removed === created.id, left: (await chrome.windows.getAll()).some(w => w.id === created.id), main });
+           removed: removed === created.id, left: (await chrome.windows.getAll()).some(w => w.id === created.id), main,
+           event: { id: event.id === created.id, tabs: "tabs" in event } });
 })().catch(error => done(String(error)));
 """
 
@@ -1019,6 +1022,9 @@ def check_windows(session, web_page, mv3_id):
     assert results["removed"] and not results["left"], results
     assert isinstance(results["main"], str), results
     print("PASS: an extension opens a popup window, finds its tab in it, and closes it")
+    # As in Chromium, windows.onCreated tells of the window without its tabs, and so without their URLs.
+    assert results["event"] == {"id": True, "tabs": False}, results
+    print("PASS: windows.onCreated tells of the new window without its tabs")
 
 
 def check_shortcuts_after_restart(session, commands_id):
