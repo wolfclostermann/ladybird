@@ -9,6 +9,9 @@
 #include <LibJS/Runtime/FunctionObject.h>
 #include <LibJS/Runtime/Iterator.h>
 #include <LibJS/Runtime/ValueInlines.h>
+#include <LibWeb/Bindings/IsolatedWorld.h>
+#include <LibWeb/Bindings/WrapperWorld.h>
+#include <LibWeb/DOM/BindingsGlue.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/ElementFactory.h>
 #include <LibWeb/DOM/ShadowRoot.h>
@@ -160,6 +163,17 @@ JS::ThrowCompletionOr<void> CustomElementRegistry::define(JS::Realm& realm, Utf1
     // 1. If IsConstructor(constructor) is false, then throw a TypeError.
     if (!JS::Value(constructor->callback).is_constructor())
         return vm.throw_completion<JS::TypeError>(JS::ErrorType::NotAConstructor, JS::Value(constructor->callback));
+
+    // AD-HOC: Only script of a main world defines custom elements. An element of the page would otherwise run an
+    //         isolated world's constructor and reactions, and hand that world's objects to the page. As in Blink,
+    //         which gives isolated worlds no registry, a constructor or a registry wrapper of an isolated world is
+    //         refused.
+    if (Bindings::isolated_worlds_exist()) [[unlikely]] {
+        auto* constructor_realm = Bindings::callback_realm(constructor.ptr());
+        auto is_of_main_world = [](JS::Realm& realm) { return !realm.host_defined() || Bindings::host_defined_wrapper_world(realm).is_main_world(); };
+        if (!is_of_main_world(realm) || (constructor_realm && !is_of_main_world(*constructor_realm)))
+            return throw_completion(realm, WebIDL::NotSupportedError::create("Custom elements can only be defined by script of the page"_utf16));
+    }
 
     // 2. If name is not a valid custom element name, then throw a "SyntaxError" DOMException.
     if (!is_valid_custom_element_name(name.utf16_view()))

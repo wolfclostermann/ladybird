@@ -3,6 +3,5 @@ onerror's error is a copy with the page's wrappers: true
 the promise is the page's: true
 it settles with the page's wrappers: true
 the isolated world's then() and constructor did not run: true
-whenDefined() does not resolve with the isolated world's constructor: true
 the page's own onerror error is unchanged: true
 whenDefined() resolves with the page's own constructor: true

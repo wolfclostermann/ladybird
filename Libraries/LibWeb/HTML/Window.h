@@ -282,7 +282,7 @@ public:
 
     [[nodiscard]] GC::Ref<External> external();
 
-    [[nodiscard]] GC::Ref<CustomElementRegistry> custom_elements();
+    [[nodiscard]] GC::Ptr<CustomElementRegistry> custom_elements(JS::Realm&);
 
     HighResolutionTime::DOMHighResTimeStamp last_activation_timestamp() const { return m_last_activation_timestamp; }
     void set_last_activation_timestamp(HighResolutionTime::DOMHighResTimeStamp timestamp) { m_last_activation_timestamp = timestamp; }

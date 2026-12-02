@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const evaluate = source => internals.evaluateInIsolatedWorld(1, source);
+        evaluate("globalThis.__iso = 'SECRET'");
+
+        // As in Chrome, content scripts have no custom element registry.
+        println(`customElements in the isolated world: ${evaluate("String(customElements)")}`);
+
+        // Nor can they define custom elements through any other registry the page has.
+        println(`the document's registry: ${evaluate(`(() => { try { document.customElementRegistry.define("x-document", class extends HTMLElement {}); return "defined"; } catch (e) { return e.name; } })()`)}`);
+        println(`a new registry: ${evaluate(`(() => { try { new CustomElementRegistry().define("x-scoped", class extends HTMLElement {}); return "defined"; } catch (e) { return e.name; } })()`)}`);
+        println(`the page sees no definition: ${customElements.get("x-document") === undefined}`);
+
+        // The page's own registry works as before.
+        class PageElement extends HTMLElement {}
+        customElements.define("x-page", PageElement);
+        println(`the page defines its own: ${customElements.get("x-page") === PageElement}`);
+        println(`an upgraded element in the isolated world is the page's: ${evaluate("document.createElement('x-page').constructor === HTMLElement")}`);
+    });
+</script>

@@ -1,0 +1,6 @@
+customElements in the isolated world: null
+the document's registry: NotSupportedError
+a new registry: NotSupportedError
+the page sees no definition: true
+the page defines its own: true
+an upgraded element in the isolated world is the page's: true

@@ -2328,8 +2328,13 @@ GC::Ref<Navigation> Window::navigation()
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#dom-window-customelements
-GC::Ref<CustomElementRegistry> Window::custom_elements()
+GC::Ptr<CustomElementRegistry> Window::custom_elements(JS::Realm& realm)
 {
+    // AD-HOC: Script of an isolated world has no custom element registry, as in Blink. It can't define custom elements
+    //         (see CustomElementRegistry::define()), and the page's registry would hand it the page's constructors.
+    if (!Bindings::host_defined_wrapper_world(realm).is_main_world())
+        return nullptr;
+
     // The Window customElements getter steps are:
 
     // 1. Assert: this's associated Document's custom element registry is a CustomElementRegistry object.
