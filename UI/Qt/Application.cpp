@@ -1389,7 +1389,7 @@ void Application::will_create_event_loop(Main::Arguments& arguments)
     new PNGMimeConverter;
 #endif
 #if defined(AK_OS_LINUX)
-    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.wolfclostermann.UnofficialLadybirdWithExtensions"));
+    QGuiApplication::setDesktopFileName(QStringLiteral(BROWSER_APP_ID));
     Ladybird::clip_translucent_windows_that_cannot_blend();
 #endif
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)

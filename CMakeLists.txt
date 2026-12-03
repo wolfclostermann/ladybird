@@ -39,14 +39,22 @@ endif()
 
 set(LADYBIRD_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
-# This fork's name, as the UI shows it. macOS names the app bundle and its executable after it, as macOS apps are; the
-# other platforms use a command-line friendly form of it, which also names the packages on every platform.
+# This fork's identity, kept apart from Ladybird's so that the two can be installed and run side by side.
+# - LADYBIRD_DISPLAY_NAME: the name that the UI shows. macOS names the app bundle and its executable after it.
+# - LADYBIRD_PACKAGE_NAME: a command-line friendly form of it, which names the executable elsewhere and the packages.
+# - LADYBIRD_APP_ID: the reverse-DNS ID that the system knows the app by: the macOS bundle identifier, the Flatpak app
+#   ID, and the names of the desktop entry, icon, D-Bus service and AppStream metadata.
+# - LADYBIRD_DATA_DIRECTORY_NAME: the directory in the user's config, data and cache directories that holds the profiles
+#   and the rest of the browser's state.
 set(LADYBIRD_DISPLAY_NAME "Unofficial Ladybird with Extensions")
 set(LADYBIRD_PACKAGE_NAME "unofficial-ladybird-with-extensions")
+set(LADYBIRD_APP_ID "io.github.wolfclostermann.UnofficialLadybirdWithExtensions")
 if (APPLE)
     set(LADYBIRD_EXECUTABLE_NAME "${LADYBIRD_DISPLAY_NAME}")
+    set(LADYBIRD_DATA_DIRECTORY_NAME "${LADYBIRD_DISPLAY_NAME}")
 else()
     set(LADYBIRD_EXECUTABLE_NAME "${LADYBIRD_PACKAGE_NAME}")
+    set(LADYBIRD_DATA_DIRECTORY_NAME "${LADYBIRD_PACKAGE_NAME}")
 endif()
 list(APPEND CMAKE_MODULE_PATH "${LADYBIRD_SOURCE_DIR}/Meta/CMake")
 

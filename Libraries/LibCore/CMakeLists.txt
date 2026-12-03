@@ -136,6 +136,8 @@ endif()
 # This fork shows its own name in the UI. The user agent keeps BROWSER_NAME ("Ladybird") so sites treat it the same.
 set(browser_display_name "${LADYBIRD_DISPLAY_NAME}")
 set(browser_executable_name "${LADYBIRD_EXECUTABLE_NAME}")
+set(browser_app_id "${LADYBIRD_APP_ID}")
+set(browser_data_directory_name "${LADYBIRD_DATA_DIRECTORY_NAME}")
 string(JOIN " " browser_product_name "${browser_display_name}" ${browser_release_stage})
 configure_file(BrowserVersion.h.in BrowserVersion.h @ONLY)
 if (ENABLE_INSTALL_HEADERS)

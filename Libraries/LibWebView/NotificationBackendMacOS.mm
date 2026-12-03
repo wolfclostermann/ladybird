@@ -6,6 +6,7 @@
 
 #include <AK/ByteString.h>
 #include <AK/Format.h>
+#include <LibCore/BrowserVersion.h>
 #include <LibCore/EventLoop.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibWebView/NotificationAttribution.h>
@@ -60,7 +61,7 @@ NotificationBackendMacOS::NotificationBackendMacOS()
     m_launch_token = MUST(String::from_utf8(StringView { [[[NSUUID UUID] UUIDString] UTF8String], strlen([[[NSUUID UUID] UUIDString] UTF8String]) }));
 
     // The center reports a user's dismissal only for a category that asks for it.
-    auto* category = [UNNotificationCategory categoryWithIdentifier:@"io.github.wolfclostermann.UnofficialLadybirdWithExtensions.web-notification"
+    auto* category = [UNNotificationCategory categoryWithIdentifier:@BROWSER_APP_ID ".web-notification"
                                                             actions:@[]
                                                   intentIdentifiers:@[]
                                                             options:UNNotificationCategoryOptionCustomDismissAction];
@@ -131,7 +132,7 @@ void NotificationBackendMacOS::show(PlatformNotification const& notification)
         content.subtitle = ns_string(notification.attribution);
         content.body = ns_string(platform_text(notification.data.body));
         content.threadIdentifier = ns_string(notification.attribution);
-        content.categoryIdentifier = @"io.github.wolfclostermann.UnofficialLadybirdWithExtensions.web-notification";
+        content.categoryIdentifier = @BROWSER_APP_ID ".web-notification";
         if (notification.data.silent != true)
             content.sound = [UNNotificationSound defaultSound];
 

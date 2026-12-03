@@ -138,7 +138,7 @@ TEST_CASE(desktop_entry_names_the_application)
 {
     auto entry = hint(build_notify_arguments(notification("t"_utf16, "b"_utf16), {}, 0), "desktop-entry"sv);
     EXPECT(entry.has_value());
-    EXPECT_EQ(entry->value.get<String>(), "io.github.wolfclostermann.UnofficialLadybirdWithExtensions"_string);
+    EXPECT_EQ(entry->value.get<String>(), BROWSER_APP_ID ""_string);
 }
 
 TEST_CASE(default_action_only_when_the_daemon_takes_actions)

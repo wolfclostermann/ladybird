@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Copyright 2025-present, the Ladybird developers. -->
 <component type="desktop-application">
-  <id>io.github.wolfclostermann.UnofficialLadybirdWithExtensions</id>
+  <id>@LADYBIRD_APP_ID@</id>
 
-  <name>Unofficial Ladybird with Extensions</name>
+  <name>@LADYBIRD_DISPLAY_NAME@</name>
   <summary>Unofficial fork of the Ladybird web browser that runs WebExtensions</summary>
 
   <developer id="io.github.wolfclostermann">
@@ -20,7 +20,7 @@
 
   <description>
     <p>
-      Unofficial Ladybird with Extensions is an unofficial fork of the Ladybird browser that runs Chrome extensions
+      @LADYBIRD_DISPLAY_NAME@ is an unofficial fork of the Ladybird browser that runs Chrome extensions
       (WebExtensions). It is not affiliated with the Ladybird project; please do not report its bugs to Ladybird.
     </p>
   </description>
@@ -33,7 +33,7 @@
     <mediatype>x-scheme-handler/https</mediatype>
   </provides>
 
-  <launchable type="desktop-id">io.github.wolfclostermann.UnofficialLadybirdWithExtensions.desktop</launchable>
+  <launchable type="desktop-id">@LADYBIRD_APP_ID@.desktop</launchable>
   <releases>
     <release version="@METAINFO_RELEASE_VERSION@" type="@METAINFO_RELEASE_TYPE@" date="@DATE@">
       <description>
