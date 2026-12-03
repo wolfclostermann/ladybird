@@ -21,8 +21,12 @@ if (APPLE)
 endif()
 
 if (APPLE AND LADYBIRD_ENABLE_SPARKLE)
-    set(LADYBIRD_SPARKLE_FEED_URL "https://download.ladybird.org/macos/appcast.xml" CACHE STRING "The appcast that Sparkle finds updates in")
-    set(LADYBIRD_SPARKLE_PUBLIC_KEY "30mib/1Ke84cNc8KkKajhTkCP9Zu3iZRgophONX53Ik=" CACHE STRING "The public EdDSA key, in base64, that the appcast and its updates are signed with")
+    # No defaults: Ladybird's appcast and key would let Sparkle replace the fork with Ladybird.
+    set(LADYBIRD_SPARKLE_FEED_URL "" CACHE STRING "The appcast that Sparkle finds updates in")
+    set(LADYBIRD_SPARKLE_PUBLIC_KEY "" CACHE STRING "The public EdDSA key, in base64, that the appcast and its updates are signed with")
+    if (LADYBIRD_SPARKLE_FEED_URL STREQUAL "" OR LADYBIRD_SPARKLE_PUBLIC_KEY STREQUAL "")
+        message(FATAL_ERROR "LADYBIRD_ENABLE_SPARKLE needs the fork's own LADYBIRD_SPARKLE_FEED_URL and LADYBIRD_SPARKLE_PUBLIC_KEY")
+    endif()
 
     # The feed URL goes into the Info.plist as XML text, so a query string's & has to be escaped.
     set(sparkle_feed_url_xml "${LADYBIRD_SPARKLE_FEED_URL}")
