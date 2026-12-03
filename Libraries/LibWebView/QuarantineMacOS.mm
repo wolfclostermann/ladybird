@@ -5,6 +5,7 @@
  */
 
 #include <AK/Format.h>
+#include <LibCore/BrowserVersion.h>
 #include <LibWebView/QuarantineMacOS.h>
 
 #import <CoreServices/CoreServices.h>
@@ -17,8 +18,8 @@ bool mark_as_web_download(ByteString const& path)
 {
     @autoreleasepool {
         auto* url = [NSURL fileURLWithFileSystemRepresentation:path.characters() isDirectory:NO relativeToURL:nil];
-        auto* properties = @ {
-            (__bridge NSString*)kLSQuarantineAgentNameKey : @"Ladybird",
+        auto* properties = @{
+            (__bridge NSString*)kLSQuarantineAgentNameKey : @BROWSER_DISPLAY_NAME,
             (__bridge NSString*)kLSQuarantineTypeKey : (__bridge NSString*)kLSQuarantineTypeWebDownload,
         };
 

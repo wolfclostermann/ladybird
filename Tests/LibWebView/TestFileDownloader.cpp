@@ -11,6 +11,7 @@
 #include <AK/ScopeGuard.h>
 #include <AK/String.h>
 #include <AK/StringBuilder.h>
+#include <LibCore/BrowserVersion.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
 #include <LibCore/System.h>
@@ -407,7 +408,7 @@ void expect_file_is_quarantined(ByteString const& path, QuarantineEvent event)
     // With a quarantine event the system picks the agent, which is the quarantine identifier of this process if it
     // inherited one from whatever launched it.
     if (event == QuarantineEvent::No)
-        VERIFY(fields[2] == "Ladybird"sv);
+        VERIFY(fields[2] == BROWSER_DISPLAY_NAME ""sv);
 }
 #endif
 
