@@ -25,8 +25,10 @@ set(CPACK_ARCHIVE_LADYBIRD_SYMBOLS_FILE_NAME "${LADYBIRD_PACKAGE_NAME}-symbols-$
 
 set(CPACK_PACKAGE_NAME "${LADYBIRD_PACKAGE_NAME}")
 set(CPACK_PACKAGE_VERSION "${LADYBIRD_BROWSER_VERSION}")
-set(CPACK_PACKAGE_VENDOR "Ladybird Browser Initiative")
-set(CPACK_PACKAGE_CONTACT "Ladybird Browser Initiative <contact@ladybird.org>")
+# The noreply address doesn't receive mail; it keeps the Maintainer field well-formed. Reach the maintainer through the
+# repository's issues instead.
+set(CPACK_PACKAGE_VENDOR "Wolf Clostermann")
+set(CPACK_PACKAGE_CONTACT "Wolf Clostermann <6419009+wolfclostermann@users.noreply.github.com>")
 set(CPACK_PACKAGE_DESCRIPTION
     "An unofficial fork of the Ladybird web browser that runs WebExtensions, not affiliated with the Ladybird project.")
 set(CPACK_PROJECT_CONFIG_FILE "${CMAKE_CURRENT_LIST_DIR}/cpack_project_config.cmake")
