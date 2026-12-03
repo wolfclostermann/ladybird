@@ -9,6 +9,7 @@
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
 #include <AK/Random.h>
+#include <LibCore/BrowserVersion.h>
 #include <LibCore/File.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibURL/Parser.h>
@@ -161,8 +162,9 @@ static Vector<BookmarkItem> create_default_bookmarks()
             .date_added = now,
             .last_modified = now,
             .data = BookmarkItem::Bookmark {
-                .url = URL::Parser::basic_parse("https://github.com/LadybirdBrowser/ladybird"sv).release_value(),
-                .title = "Ladybird GitHub"_string,
+                // The fork's own repository, so that its users bring issues here rather than to Ladybird.
+                .url = URL::Parser::basic_parse(BROWSER_REPOSITORY_URL ""sv).release_value(),
+                .title = BROWSER_DISPLAY_NAME " GitHub"_string,
                 .favicon_hash = {},
             },
         },

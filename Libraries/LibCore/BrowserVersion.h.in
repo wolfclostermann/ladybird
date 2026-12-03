@@ -12,6 +12,7 @@
 #define BROWSER_EXECUTABLE_NAME "@browser_executable_name@"
 #define BROWSER_APP_ID "@browser_app_id@"
 #define BROWSER_DATA_DIRECTORY_NAME "@browser_data_directory_name@"
+#define BROWSER_REPOSITORY_URL "@browser_repository_url@"
 #define BROWSER_PRODUCT_NAME "@browser_product_name@"
 #define BROWSER_RELEASE_STAGE "@browser_release_stage@"
 #define BROWSER_IS_RELEASE_BUILD @browser_is_release_build@

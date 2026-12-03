@@ -10,9 +10,9 @@
     <name>wolfclostermann</name>
   </developer>
 
-  <url type="homepage">https://github.com/wolfclostermann/unofficial-ladybird-with-extensions</url>
-  <url type="bugtracker">https://github.com/wolfclostermann/unofficial-ladybird-with-extensions/issues</url>
-  <url type="vcs-browser">https://github.com/wolfclostermann/unofficial-ladybird-with-extensions</url>
+  <url type="homepage">@LADYBIRD_REPOSITORY_URL@</url>
+  <url type="bugtracker">@LADYBIRD_REPOSITORY_URL@/issues</url>
+  <url type="vcs-browser">@LADYBIRD_REPOSITORY_URL@</url>
 
   <metadata_license>0BSD</metadata_license>
   <project_license>BSD-2-Clause</project_license>
