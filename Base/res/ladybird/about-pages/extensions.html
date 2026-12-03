@@ -462,7 +462,13 @@
                 <h2 id="web-store-dialog-title" class="dialog-title">Add from the Chrome Web Store</h2>
                 <p class="dialog-message">
                     Paste the link of the extension's page on chromewebstore.google.com, or its ID.
-                    <input id="web-store-link" type="text" placeholder="https://chromewebstore.google.com/detail/…" autocomplete="off" spellcheck="false" />
+                    <input
+                        id="web-store-link"
+                        type="text"
+                        placeholder="https://chromewebstore.google.com/detail/…"
+                        autocomplete="off"
+                        spellcheck="false"
+                    />
                 </p>
                 <div class="dialog-footer">
                     <button type="button" id="web-store-cancel" class="secondary-button">Cancel</button>
@@ -692,7 +698,13 @@
                     element("div", "extension-source", extension.source)
                 );
                 row.append(
-                    renderSetting(extension, "file-access", "Allow access to file URLs", extension.fileAccess, "setExtensionFileAccess")
+                    renderSetting(
+                        extension,
+                        "file-access",
+                        "Allow access to file URLs",
+                        extension.fileAccess,
+                        "setExtensionFileAccess"
+                    )
                 );
                 // An extension runs in private windows only once the user allows it there, unless it says it never may.
                 if (extension.keptOutOfPrivate)
@@ -707,7 +719,8 @@
                             "setExtensionAllowedInPrivate"
                         )
                     );
-                for (const warning of extension.warnings ?? []) row.append(element("div", "extension-warning", warning));
+                for (const warning of extension.warnings ?? [])
+                    row.append(element("div", "extension-warning", warning));
                 if (extension.update) row.append(renderUpdate(extension));
                 if (failure && failure.id === extension.id)
                     row.append(element("div", "extension-failure", failure.error));
@@ -751,9 +764,7 @@
                 const list = element("ul");
                 for (const description of addedPermissions) list.append(element("li", null, description));
                 const approve = element("button", "secondary-button", "Update and Allow");
-                approve.addEventListener("click", () =>
-                    sendAction("approveExtensionUpdate", extension.id)
-                );
+                approve.addEventListener("click", () => sendAction("approveExtensionUpdate", extension.id));
                 notice.append(list, approve);
                 return notice;
             }
