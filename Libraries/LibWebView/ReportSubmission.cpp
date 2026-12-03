@@ -12,6 +12,7 @@
 #include <AK/Random.h>
 #include <AK/StdLibExtras.h>
 #include <AK/StringBuilder.h>
+#include <LibCore/BrowserVersion.h>
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Platform/ThreadQoS.h>
@@ -27,7 +28,6 @@
 
 namespace WebView {
 
-static constexpr auto default_endpoint = "https://reports.app.ladybird.org"sv;
 static constexpr auto challenge_path = "/api/v1/challenges"sv;
 static constexpr auto report_path = "/api/v1/reports"sv;
 static constexpr auto challenge_algorithm = "sha256-seed-nonce-le-v1"sv;
@@ -386,9 +386,24 @@ void ReportSubmission::send_report(ProofOfWork proof)
 }
 
 // A response outside the 2xx range fails this attempt, and the activity names what was going on in that message.
+// The environment variable overrides the build's LADYBIRD_REPORTS_ENDPOINT. Either may be empty.
+static StringView report_server_endpoint()
+{
+    if (auto endpoint = Core::Environment::get("LADYBIRD_REPORTS_ENDPOINT"sv); endpoint.has_value() && !endpoint->is_empty())
+        return *endpoint;
+    return BROWSER_REPORTS_ENDPOINT ""sv;
+}
+
+bool ReportSubmission::has_report_server()
+{
+    return !report_server_endpoint().is_empty();
+}
+
 static Optional<URL::URL> report_server_url(StringView path)
 {
-    auto endpoint = Core::Environment::get("LADYBIRD_REPORTS_ENDPOINT"sv).value_or(default_endpoint);
+    auto endpoint = report_server_endpoint();
+    if (endpoint.is_empty())
+        return {};
     auto url = URL::Parser::basic_parse(MUST(String::formatted("{}{}{}", endpoint,
         endpoint.ends_with('/') ? ""sv : "/"sv, path.substring_view(1))));
     if (!url.has_value() || (url->scheme() != "https"sv && url->scheme() != "http"sv))
@@ -410,7 +425,7 @@ void ReportSubmission::post(StringView path, StringView activity, StringView con
 {
     auto url = report_server_url(path);
     if (!url.has_value()) {
-        fail("Invalid report server configuration."_string, ShouldRetry::No);
+        fail(has_report_server() ? "Invalid report server configuration."_string : "This build has no report server."_string, ShouldRetry::No);
         return;
     }
 

@@ -32,6 +32,7 @@
 #include <LibWebCommon/UIEvents/MouseButton.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CrashReport.h>
+#include <LibWebView/ReportSubmission.h>
 #include <LibWebView/Utilities.h>
 #include <LibWebView/WebCompatReport.h>
 #include <LibWebView/WebContentClient.h>
@@ -1900,7 +1901,8 @@ bool WebContentView::is_page_covered_by_overlay() const
 
 void WebContentView::show_crash_report_review()
 {
-    if (!m_crash_report_container || m_crash_report_review)
+    // Without a report server the report stays on this computer, and the crash screen only offers to reload.
+    if (!m_crash_report_container || m_crash_report_review || !WebView::ReportSubmission::has_report_server())
         return;
 
     auto report_name = crash_report_name();

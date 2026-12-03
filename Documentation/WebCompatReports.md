@@ -1,5 +1,13 @@
 # Web compatibility reports
 
+> [!NOTE]
+> This fork has no report server. Unless the build sets `LADYBIRD_REPORTS_ENDPOINT`
+> (or the environment variable of the same name is set), reports stay on this
+> computer: the crash screen and the Feedback button don't offer to send them,
+> **Report Website Issue...** is left out of the menus, and sending one from
+> `about:crashes` fails without contacting any server. **Report a bug** opens
+> an issue on the fork's GitHub repository.
+
 A user who finds a website that Ladybird renders or runs incorrectly can report
 it with **Report Website Issue...** in the Help menu or in the page's context
 menu. The action is available for http and https pages that have not crashed,

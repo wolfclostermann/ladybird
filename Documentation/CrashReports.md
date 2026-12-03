@@ -1,5 +1,13 @@
 # Crash reports
 
+> [!NOTE]
+> This fork has no report server. Unless the build sets `LADYBIRD_REPORTS_ENDPOINT`
+> (or the environment variable of the same name is set), reports stay on this
+> computer: the crash screen and the Feedback button don't offer to send them,
+> **Report Website Issue...** is left out of the menus, and sending one from
+> `about:crashes` fails without contacting any server. **Report a bug** opens
+> an issue on the fork's GitHub repository.
+
 On macOS and Linux, Ladybird saves local text reports when the browser or a
 helper process crashes: WebContent, RequestServer, ImageDecoder, Compositor,
 MediaServer, AudioServer and VideoDecoderServer. A worker runs on a thread of a

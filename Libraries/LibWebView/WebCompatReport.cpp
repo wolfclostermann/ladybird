@@ -237,7 +237,7 @@ void WebCompatReport::start_submission()
 URL::URL new_bug_report_url(BugReportDetails const& details)
 {
     StringBuilder url;
-    url.append("https://github.com/LadybirdBrowser/ladybird/issues/new?template=bug_report.yml"sv);
+    url.appendff("{}/issues/new?template=bug_report.yml", BROWSER_REPOSITORY_URL ""sv);
     auto append_field = [&](StringView id, StringView value) {
         url.appendff("&{}={}", id, URL::percent_encode(value, URL::PercentEncodeSet::Component));
     };

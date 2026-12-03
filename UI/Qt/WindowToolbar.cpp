@@ -14,6 +14,7 @@
 #include <AK/kmalloc.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CrashReportOutbox.h>
+#include <LibWebView/ReportSubmission.h>
 #include <LibWebView/WebCompatReport.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/ApplicationActions.h>
@@ -69,6 +70,14 @@
 #include <QWindow>
 
 namespace Ladybird {
+
+// Without a report server there is nothing to do with a waiting crash report, so the Feedback button doesn't point at it.
+static size_t waiting_crash_report_count()
+{
+    if (!WebView::ReportSubmission::has_report_server())
+        return 0;
+    return WebView::CrashReportOutbox::the().waiting_report_count();
+}
 
 static Web::HTML::ActivateTab activate_tab_for_modifiers(Qt::KeyboardModifiers modifiers)
 {
@@ -2261,7 +2270,7 @@ void WindowToolbar::update_feedback_button()
     if (!m_feedback_button)
         return;
 
-    auto crash_report_count = WebView::CrashReportOutbox::the().waiting_report_count();
+    auto crash_report_count = waiting_crash_report_count();
     m_feedback_button->set_crash_reports_waiting(crash_report_count > 0);
 
     if (m_feedback_popover && m_feedback_popover->isVisible()) {
@@ -2301,7 +2310,7 @@ void WindowToolbar::show_feedback_popover()
         if (m_tab->url().host().has_value())
             reportable_host = qstring_from_ak_string(m_tab->url().serialized_host());
     }
-    auto crash_report_count = WebView::CrashReportOutbox::the().waiting_report_count();
+    auto crash_report_count = waiting_crash_report_count();
     m_feedback_button->set_crash_reports_waiting(crash_report_count > 0);
 
     m_feedback_popover->update_chrome_style(palette());

@@ -51,6 +51,9 @@ set(LADYBIRD_DISPLAY_NAME "Unofficial Ladybird with Extensions")
 set(LADYBIRD_PACKAGE_NAME "unofficial-ladybird-with-extensions")
 set(LADYBIRD_APP_ID "io.github.wolfclostermann.UnofficialLadybirdWithExtensions")
 set(LADYBIRD_REPOSITORY_URL "https://github.com/wolfclostermann/unofficial-ladybird-with-extensions")
+# The fork has no report server, so crash and website reports are not offered unless the build or the environment sets
+# one. Ladybird's server would receive reports about a browser that its developers didn't build.
+set(LADYBIRD_REPORTS_ENDPOINT "" CACHE STRING "The server that crash and website reports are sent to, if any")
 if (APPLE)
     set(LADYBIRD_EXECUTABLE_NAME "${LADYBIRD_DISPLAY_NAME}")
     set(LADYBIRD_DATA_DIRECTORY_NAME "${LADYBIRD_DISPLAY_NAME}")

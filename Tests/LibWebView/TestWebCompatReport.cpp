@@ -232,7 +232,7 @@ TEST_CASE(new_bug_report_url)
 {
     auto plain_url = WebView::new_bug_report_url({}).serialize();
     auto plain = plain_url.bytes_as_string_view();
-    EXPECT(plain.starts_with("https://github.com/LadybirdBrowser/ladybird/issues/new?template=bug_report.yml&"sv));
+    EXPECT(plain.starts_with(BROWSER_REPOSITORY_URL "/issues/new?template=bug_report.yml&"sv));
     EXPECT(plain.contains("&build-flags=Ladybird%20"sv));
     EXPECT(!plain.contains("sandbox"sv));
     EXPECT(!plain.contains("painting"sv));

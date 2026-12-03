@@ -93,6 +93,9 @@ public:
     static void set_post_function(PostFunction);
     // Whether the URL is one that reports are posted to.
     static bool is_report_server_url(URL::URL const&);
+    // Whether this build, or LADYBIRD_REPORTS_ENDPOINT, names a server to send reports to. Without one, nothing offers
+    // to send a report, and a submission fails without a request.
+    static bool has_report_server();
 
     virtual ~ReportSubmission();
 
