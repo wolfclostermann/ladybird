@@ -120,6 +120,11 @@
     "openssl",
     "pdfjs",
     {
+      "name": "pcre2",
+      "platform": "freebsd | osx | windows",
+      "default-features": false
+    },
+    {
       "name": "pthread",
       "platform": "windows"
     },
@@ -299,6 +304,11 @@
           ]
         },
         {
+          "name": "pcre2",
+          "platform": "linux",
+          "default-features": false
+        },
+        {
           "name": "qtpositioning",
           "platform": "linux",
           "default-features": false
@@ -431,6 +441,10 @@
     {
       "name": "pdfjs",
       "version": "6.5.438#0"
+    },
+    {
+      "name": "pcre2",
+      "version": "10.49#2"
     },
     {
       "name": "pthread",
