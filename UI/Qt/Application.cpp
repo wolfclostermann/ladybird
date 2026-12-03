@@ -222,7 +222,10 @@ static void install_orca_scripts()
 
     auto orca_dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/orca");
-    auto dest_dir = QDir(orca_dir + QStringLiteral("/orca-scripts/Ladybird"));
+    // Orca picks a script by the name the application gives over AT-SPI, which is Qt's application name: the executable's
+    // name, unofficial-ladybird-with-extensions on Linux. A directory of the fork's own also keeps it apart from
+    // Ladybird's, which both browsers would otherwise overwrite with their own version of the script.
+    auto dest_dir = QDir(orca_dir + QStringLiteral("/orca-scripts/") + QCoreApplication::applicationName());
 
     if (!dest_dir.exists())
         dest_dir.mkpath(QStringLiteral("."));
