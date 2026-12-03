@@ -52,14 +52,14 @@ jobs:
         uses: dawidd6/action-download-artifact@v24
         with:
           run_id: ${{ github.event.workflow_run.id }}
-          name: ladybird-js-${{ matrix.package_type }}
+          name: unofficial-ladybird-with-extensions-js-${{ matrix.package_type }}
           path: js-repl
 
       - name: 'Extract JS repl'
         shell: bash
         run: |
           cd js-repl
-          tar -xvzf ladybird-js-${{ matrix.os_name }}-${{ matrix.arch }}.tar.gz
+          tar -xvzf unofficial-ladybird-with-extensions-js-${{ matrix.os_name }}-${{ matrix.arch }}.tar.gz
 
       - name: 'Determine JS repl build commit hash'
         id: js-build-commit
@@ -72,7 +72,7 @@ jobs:
         uses: dawidd6/action-download-artifact@v24
         with:
           run_id: ${{ github.event.workflow_run.id }}
-          name: ladybird-wasm-${{ matrix.package_type }}
+          name: unofficial-ladybird-with-extensions-wasm-${{ matrix.package_type }}
           path: wasm-repl
           if_no_artifact_found: warn
 
@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           cd wasm-repl
-          tar -xvzf ladybird-wasm-${{ matrix.os_name }}-${{ matrix.arch }}.tar.gz
+          tar -xvzf unofficial-ladybird-with-extensions-wasm-${{ matrix.os_name }}-${{ matrix.arch }}.tar.gz
 
       - name: 'Run the benchmarks'
         shell: bash

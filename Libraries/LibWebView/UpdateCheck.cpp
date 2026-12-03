@@ -470,9 +470,12 @@ static ByteString update_check_header(SystemDescription const& system, StringVie
     return builder.to_byte_string();
 }
 
+// Empty unless the build sets LADYBIRD_RELEASES_FEED_URL, which LADYBIRD_ENABLE_UPDATE_CHECK requires.
+static constexpr StringView RELEASES_FEED_URL = BROWSER_RELEASES_FEED_URL ""sv;
+
 String release_page_url(StringView version)
 {
-    return MUST(String::formatted("https://github.com/LadybirdBrowser/ladybird/releases/tag/{}", version));
+    return MUST(String::formatted("{}/releases/tag/{}", BROWSER_REPOSITORY_URL ""sv, version));
 }
 
 static AK::Duration update_check_interval()

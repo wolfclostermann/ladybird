@@ -222,7 +222,10 @@ static void install_orca_scripts()
 
     auto orca_dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/orca");
-    auto dest_dir = QDir(orca_dir + QStringLiteral("/orca-scripts/Ladybird"));
+    // Orca picks a script by the name the application gives over AT-SPI, which is Qt's application name: the executable's
+    // name, unofficial-ladybird-with-extensions on Linux. A directory of the fork's own also keeps it apart from
+    // Ladybird's, which both browsers would otherwise overwrite with their own version of the script.
+    auto dest_dir = QDir(orca_dir + QStringLiteral("/orca-scripts/") + QCoreApplication::applicationName());
 
     if (!dest_dir.exists())
         dest_dir.mkpath(QStringLiteral("."));
@@ -557,8 +560,10 @@ public:
         m_debug_menu = create_application_menu(*m_application_widget, application.debug_menu());
 
         m_help_menu = new QMenu("Help", m_application_widget);
-        m_help_menu->addAction(create_application_action(*m_application_widget, application.report_website_issue_action(), IncludeActionIcon::No));
-        m_help_menu->addSeparator();
+        if (WebView::ReportSubmission::has_report_server()) {
+            m_help_menu->addAction(create_application_action(*m_application_widget, application.report_website_issue_action(), IncludeActionIcon::No));
+            m_help_menu->addSeparator();
+        }
         m_help_menu->addAction(create_application_action(*m_application_widget, application.open_about_page_action(), IncludeActionIcon::No));
 
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
@@ -812,9 +817,9 @@ Hub::UIInfo Application::current_ui_info() const
 {
     QMessageBox dialog;
     dialog.setIcon(QMessageBox::Warning);
-    dialog.setText(QObject::tr("Ladybird is already running, but it is not responding."));
-    dialog.setInformativeText(QObject::tr("To open Ladybird with this profile, the Ladybird that is running must be closed first. What its pages have not saved will be lost."));
-    auto* close_button = dialog.addButton(QObject::tr("Close Ladybird"), QMessageBox::DestructiveRole);
+    dialog.setText(QObject::tr(BROWSER_DISPLAY_NAME " is already running, but it is not responding."));
+    dialog.setInformativeText(QObject::tr("To open this profile, the copy that is running must be closed first. What its pages have not saved will be lost."));
+    auto* close_button = dialog.addButton(QObject::tr("Close running copy"), QMessageBox::DestructiveRole);
     dialog.setDefaultButton(dialog.addButton(QMessageBox::Cancel));
     // NB: Nothing else of this launch is on the screen yet, so the question has to be where the user sees it.
     dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
@@ -1389,7 +1394,7 @@ void Application::will_create_event_loop(Main::Arguments& arguments)
     new PNGMimeConverter;
 #endif
 #if defined(AK_OS_LINUX)
-    QGuiApplication::setDesktopFileName(QStringLiteral("org.ladybird.Ladybird"));
+    QGuiApplication::setDesktopFileName(QStringLiteral(BROWSER_APP_ID));
     Ladybird::clip_translucent_windows_that_cannot_blend();
 #endif
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
@@ -1819,7 +1824,7 @@ void Application::offer_to_restore_unexpectedly_closed_tabs(BrowserWindow& windo
     Vector<PageCard::Button> buttons;
     buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
     buttons.append({ "Restore tabs", PageCard::ButtonRole::Primary, AK::move(restore_tabs) });
-    window.show_page_card(BrowserWindow::PageCardSlot::RestoreSession, "Ladybird quit unexpectedly", question, AK::move(buttons));
+    window.show_page_card(BrowserWindow::PageCardSlot::RestoreSession, BROWSER_DISPLAY_NAME " quit unexpectedly", question, AK::move(buttons));
 }
 
 void Application::open_startup_tabs(BrowserWindow& window, Vector<URL::URL> const& urls)

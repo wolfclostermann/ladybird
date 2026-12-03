@@ -1,12 +1,12 @@
 [Desktop Entry]
-Name=Ladybird
+Name=@LADYBIRD_DISPLAY_NAME@
 GenericName=Web Browser
 GenericName[eo]=Retumilo
 GenericName[fr]=Navigateur Web
 GenericName[ru]=Веб-браузер
 GenericName[sv]=Webbläsare
-Exec=unofficial-ladybird-with-extensions %U
-Icon=org.ladybird.Ladybird
+Exec=@LADYBIRD_EXECUTABLE_NAME@ %U
+Icon=@LADYBIRD_APP_ID@
 DBusActivatable=false
 Type=Application
 Categories=Network;WebBrowser;
@@ -22,4 +22,4 @@ Name[eo]=Nova fenestro
 Name[fr]=Nouvelle Fenêtre
 Name[ru]=Новое окно
 Name[sv]=Nytt fönster
-Exec=unofficial-ladybird-with-extensions --new-window
+Exec=@LADYBIRD_EXECUTABLE_NAME@ --new-window

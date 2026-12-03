@@ -1,22 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Copyright 2025-present, the Ladybird developers. -->
 <component type="desktop-application">
-  <id>org.ladybird.Ladybird</id>
+  <id>@LADYBIRD_APP_ID@</id>
 
-  <name>Ladybird</name>
-  <summary>Truly independent web browser</summary>
+  <name>@LADYBIRD_DISPLAY_NAME@</name>
+  <summary>Unofficial fork of the Ladybird web browser that runs WebExtensions</summary>
 
-  <developer id="org.ladybird">
-    <name>Ladybird Browser Initiative</name>
+  <developer id="io.github.wolfclostermann">
+    <name>wolfclostermann</name>
   </developer>
 
-  <url type="homepage">https://ladybird.org</url>
-  <url type="bugtracker">https://github.com/LadybirdBrowser/ladybird/issues</url>
-  <url type="faq">https://ladybird.org/#faq</url>
-  <url type="donation">https://donorbox.org/ladybird</url>
-  <url type="contact">https://ladybird.org/organization/#initiative</url>
-  <url type="vcs-browser">https://github.com/LadybirdBrowser/ladybird</url>
-  <url type="contribute">https://ladybird.org/#gi</url>
+  <url type="homepage">@LADYBIRD_REPOSITORY_URL@</url>
+  <url type="bugtracker">@LADYBIRD_REPOSITORY_URL@/issues</url>
+  <url type="vcs-browser">@LADYBIRD_REPOSITORY_URL@</url>
 
   <metadata_license>0BSD</metadata_license>
   <project_license>BSD-2-Clause</project_license>
@@ -24,8 +20,8 @@
 
   <description>
     <p>
-      Ladybird is a brand-new browser and web engine.
-      Driven by a web standards first approach, Ladybird aims to render the modern web with good performance, stability and security.
+      @LADYBIRD_DISPLAY_NAME@ is an unofficial fork of the Ladybird browser that runs Chrome extensions
+      (WebExtensions). It is not affiliated with the Ladybird project; please do not report its bugs to Ladybird.
     </p>
   </description>
 
@@ -37,7 +33,7 @@
     <mediatype>x-scheme-handler/https</mediatype>
   </provides>
 
-  <launchable type="desktop-id">org.ladybird.Ladybird.desktop</launchable>
+  <launchable type="desktop-id">@LADYBIRD_APP_ID@.desktop</launchable>
   <releases>
     <release version="@METAINFO_RELEASE_VERSION@" type="@METAINFO_RELEASE_TYPE@" date="@DATE@">
       <description>

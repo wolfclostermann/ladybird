@@ -133,7 +133,7 @@ def main():
             scratch,
         )
 
-    (SOURCE_DIR / "Meta" / "CMake" / "freedesktop" / "org.ladybird.Ladybird.svg").write_text(tile_svg(NORMAL_TILE))
+    (SOURCE_DIR / "Meta" / "CMake" / "freedesktop" / "app-icon.svg").write_text(tile_svg(NORMAL_TILE))
 
     assets = icons / "macos" / "AppIcon.icon" / "Assets"
     (assets / "mark.svg").write_text(mark_svg())

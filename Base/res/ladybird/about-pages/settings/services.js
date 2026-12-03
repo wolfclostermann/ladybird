@@ -30,8 +30,7 @@ document.addEventListener("WebUIMessage", event => {
     } else {
         updateChecks.checked = false;
         updateChecks.disabled = true;
-        document.querySelector("#update-checks-description").textContent =
-            "Updates for this build of Ladybird are managed externally.";
+        document.querySelector("#update-checks-description").textContent = "This build doesn't check for updates.";
     }
     document.querySelector("#services-paused-note").classList.toggle("hidden", settings.enabled);
 });

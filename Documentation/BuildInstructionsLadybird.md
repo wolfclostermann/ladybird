@@ -370,8 +370,8 @@ Program, and have Apple notarize it:
 LADYBIRD_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
     ./Meta/package-macos.sh Build/distribution Build/packages
 
-xcrun notarytool submit Build/packages/ladybird-macOS-arm64.dmg --keychain-profile <profile> --wait
-xcrun stapler staple Build/packages/ladybird-macOS-arm64.dmg
+xcrun notarytool submit Build/packages/unofficial-ladybird-with-extensions-macOS-arm64.dmg --keychain-profile <profile> --wait
+xcrun stapler staple Build/packages/unofficial-ladybird-with-extensions-macOS-arm64.dmg
 ```
 
 With an identity, the app is signed with a secure timestamp and keeps library validation on, as notarization requires.

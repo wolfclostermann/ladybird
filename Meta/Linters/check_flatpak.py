@@ -21,7 +21,13 @@ VCPKG = LADYBIRD_SOURCE_DIR / "vcpkg.json"
 VCPKG_OVERLAYS_PORTS = LADYBIRD_SOURCE_DIR / "Meta" / "CMake" / "vcpkg" / "overlay-ports"
 VCPKG_REPO = LADYBIRD_SOURCE_DIR / "Build" / "vcpkg-release"
 VCPKG_BASELINE_URL = "https://raw.githubusercontent.com/microsoft/vcpkg/{}/versions/baseline.json"
-FLATPAK_MANIFEST = LADYBIRD_SOURCE_DIR / "Meta" / "CMake" / "flatpak" / "org.ladybird.Ladybird.json"
+FLATPAK_MANIFEST = (
+    LADYBIRD_SOURCE_DIR
+    / "Meta"
+    / "CMake"
+    / "flatpak"
+    / "io.github.wolfclostermann.UnofficialLadybirdWithExtensions.json"
+)
 LGPL_LIBRARIES = LADYBIRD_SOURCE_DIR / "Meta" / "CMake" / "lgpl-libraries.txt"
 CARGO_LOCK = LADYBIRD_SOURCE_DIR / "Cargo.lock"
 CARGO_SOURCES = LADYBIRD_SOURCE_DIR / "Meta" / "CMake" / "flatpak" / "cargo-sources.json"
@@ -49,6 +55,7 @@ flatpak_runtime_libs = [
     "harfbuzz",
     "libjpeg-turbo",
     "nghttp2",
+    "pcre2",
     "qtbase",
     "qtpositioning",
     "qtserialport",

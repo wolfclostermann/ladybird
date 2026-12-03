@@ -6,6 +6,7 @@
 
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibURL/Parser.h>
+#include <LibWebView/ReportSubmission.h>
 #include <LibWebView/SearchEngine.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/URL.h>
@@ -275,11 +276,13 @@ static NonnullRefPtr<Menu> create_page_context_menu(RemoteView& view, ContextMen
         view_source_action->set_enabled(view.can_view_source());
         menu->add_action(move(view_source_action));
     }
-    auto report_website_issue_action = Action::create("Report Website Issue…"sv, ActionID::ReportWebsiteIssue, on_view(view_id, [](RemoteView& view) {
-        view.report_website_issue();
-    }));
-    report_website_issue_action->set_enabled(view.can_report_website_issue());
-    menu->add_action(move(report_website_issue_action));
+    if (WebView::ReportSubmission::has_report_server()) {
+        auto report_website_issue_action = Action::create("Report Website Issue…"sv, ActionID::ReportWebsiteIssue, on_view(view_id, [](RemoteView& view) {
+            view.report_website_issue();
+        }));
+        report_website_issue_action->set_enabled(view.can_report_website_issue());
+        menu->add_action(move(report_website_issue_action));
+    }
     menu->add_separator();
     if (is_about_page) {
         menu->add_action(Action::create("Take Screenshot..."sv, ActionID::TakeScreenshot, on_view(view_id, [](RemoteView& view) {

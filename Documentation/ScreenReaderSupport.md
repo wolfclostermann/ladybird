@@ -336,7 +336,7 @@ The key insight: the earlier approach treated the Qt port as a separate accessib
 
 ## Linux: QAccessibleInterface with custom Orca scripts
 
-On Linux, we use `QAccessibleInterface` (`UI/Qt/AccessibilityInterface.cpp`) to expose the accessibility tree through Qt’s built-in AT-SPI2 bridge (`QSpiAccessibleBridge`). A custom Orca screen-reader script at `~/.local/share/orca/orca-scripts/Ladybird/` extends Orca’s `web.Script` to close gaps in Qt’s bridge and tune browse-mode behavior for web content.
+On Linux, we use `QAccessibleInterface` (`UI/Qt/AccessibilityInterface.cpp`) to expose the accessibility tree through Qt’s built-in AT-SPI2 bridge (`QSpiAccessibleBridge`). A custom Orca screen-reader script at `~/.local/share/orca/orca-scripts/unofficial-ladybird-with-extensions/` extends Orca’s `web.Script` to close gaps in Qt’s bridge and tune browse-mode behavior for web content.
 
 The implementation is split between C++ (Qt/LibWeb) and Python (Orca):
 
@@ -413,7 +413,7 @@ The monkey patch is necessary because Orca’s stock `scroll_to_center` uses `Sc
 
 ### The Orca script
 
-Embedded as Qt resources and auto-installed on Ladybird startup to `~/.local/share/orca/orca-scripts/Ladybird/` — and only overwritten when the embedded content differs from what’s on disk) — three files:
+Embedded as Qt resources and auto-installed on Ladybird startup to `~/.local/share/orca/orca-scripts/unofficial-ladybird-with-extensions/` — and only overwritten when the embedded content differs from what’s on disk) — three files:
 
 - **`__init__.py`**: re-exports `Script` so Orca’s script loader can find it.
 
@@ -463,7 +463,7 @@ Orca historically loaded per-application scripts from `~/.local/share/orca/orca-
 
 [That mechanism was removed in Orca 49.7](https://gitlab.gnome.org/GNOME/orca/-/commit/5a603529) - on the grounds that customization should go through `orca-customizations.py` instead.
 
-To deal with that Orca change, we still ship our script in the same layout (`~/.local/share/orca/orca-scripts/Ladybird/`) — but re-register it with Orca via a bootstrap block that Ladybird writes into `~/.local/share/orca/orca-customizations.py` on first launch.
+To deal with that Orca change, we still ship our script in the same layout (`~/.local/share/orca/orca-scripts/unofficial-ladybird-with-extensions/`) — but re-register it with Orca via a bootstrap block that Ladybird writes into `~/.local/share/orca/orca-customizations.py` on first launch.
 
 That bootstrap adds our `orca-scripts/` directory back to `sys.path` — then monkey-patches `ScriptManager._new_named_script` so that any app whose name matches a subdirectory in `orca-scripts/` loads that user-installed script in preference to a built-in one.
 
@@ -878,7 +878,7 @@ Running the tests requires the Accessibility (TCC) permission to be granted to t
 
 ### `UI/Qt/OrcaScripts/Ladybird/`
 
-Custom Orca screen-reader scripts, embedded as Qt resources and auto-installed to `~/.local/share/orca/orca-scripts/Ladybird/` on startup. A bootstrap block written into `~/.local/share/orca/orca-customizations.py` re-registers that directory with Orca’s script manager (required due to Orca 49.7 having removed the loading mechanism it had previously supported).
+Custom Orca screen-reader scripts, embedded as Qt resources and auto-installed to `~/.local/share/orca/orca-scripts/unofficial-ladybird-with-extensions/` on startup. A bootstrap block written into `~/.local/share/orca/orca-customizations.py` re-registers that directory with Orca’s script manager (required due to Orca 49.7 having removed the loading mechanism it had previously supported).
 
 `script.py`
 - Extends Orca’s `web.Script` with overrides for `activate()` and `on_focused_changed()`.

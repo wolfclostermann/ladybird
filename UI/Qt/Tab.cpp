@@ -1301,7 +1301,7 @@ void Tab::set_screen_wake_lock_state(Web::ScreenWakeLockState wake_lock_state)
     case Web::ScreenWakeLockState::Acquired:
         if (m_screen_display_sleep_inhibitor.has_value())
             break;
-        if (auto inhibitor = WakeLock::DisplaySleepInhibitor::create("Ladybird Content"sv); !inhibitor.is_error())
+        if (auto inhibitor = WakeLock::DisplaySleepInhibitor::create(BROWSER_DISPLAY_NAME " Content"sv); !inhibitor.is_error())
             m_screen_display_sleep_inhibitor = inhibitor.release_value();
         break;
     }

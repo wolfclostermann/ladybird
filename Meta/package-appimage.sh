@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Packages an installed Ladybird build as an AppImage, which names the zsync file that updates it.
+# Packages an installed build of Unofficial Ladybird with Extensions as an AppImage, which names the zsync file that
+# updates it.
 #
 # Usage: package-appimage.sh BUILD_DIRECTORY VERSION ARCHITECTURE OUTPUT_DIRECTORY
 # BUILD_DIRECTORY is a configured and built Distribution build of Linux, and ARCHITECTURE is x86_64 or arm64.
@@ -42,8 +43,9 @@ case "$architecture" in
         ;;
 esac
 
-name="ladybird-${version}-Linux-${architecture}.AppImage"
-update_information="zsync|https://download.ladybird.org/linux/latest/ladybird-Linux-${architecture}.AppImage.zsync"
+# The AppImage updates itself from the newest GitHub release of this fork, never from Ladybird's own downloads.
+GITHUB_OWNER=wolfclostermann
+GITHUB_REPOSITORY=unofficial-ladybird-with-extensions
 
 work_directory=$(mktemp -d)
 trap 'rm -rf "$work_directory"' EXIT
@@ -68,11 +70,25 @@ for component in ladybird_Runtime ladybird_Freedesktop; do
 done
 echo AppImage >"$appdir/usr/share/Lagom/package-format"
 
+# The build names the desktop entry and the icon after its app ID, and the desktop entry names the command.
+desktop_files=("$appdir"/usr/share/applications/*.desktop)
+if [ "${#desktop_files[@]}" -ne 1 ] || [ ! -f "${desktop_files[0]}" ]; then
+    echo "The build did not install exactly one desktop entry." >&2
+    exit 1
+fi
+desktop_file=${desktop_files[0]}
+app_id=$(basename "$desktop_file" .desktop)
+executable=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$desktop_file" | head -n 1)
+
+# The AppImage is named after the command, as the other packages are.
+name="${executable}-${version}-Linux-${architecture}.AppImage"
+update_information="gh-releases-zsync|${GITHUB_OWNER}|${GITHUB_REPOSITORY}|latest|${executable}-*-Linux-${architecture}.AppImage.zsync"
+
 "$work_directory/linuxdeploy" --appdir "$appdir" \
     --deploy-deps-only "$appdir/usr/lib" --deploy-deps-only "$appdir/usr/libexec" \
-    --executable "$appdir/usr/bin/unofficial-ladybird-with-extensions" \
-    --desktop-file "$appdir/usr/share/applications/org.ladybird.Ladybird.desktop" \
-    --icon-file "$appdir/usr/share/icons/hicolor/scalable/apps/org.ladybird.Ladybird.svg"
+    --executable "$appdir/usr/bin/$executable" \
+    --desktop-file "$desktop_file" \
+    --icon-file "$appdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
 
 # linuxdeploy gives every library the runpath of one in usr/lib, which the plugins in directories below it do not share.
 while IFS= read -r library; do
@@ -81,7 +97,7 @@ while IFS= read -r library; do
     fi
 done < <(find "$appdir/usr/lib" -mindepth 2 -type f -name '*.so*')
 
-ln -sf usr/bin/unofficial-ladybird-with-extensions "$appdir/AppRun"
+ln -sf "usr/bin/$executable" "$appdir/AppRun"
 
 ARCH="$architecture" "$work_directory/appimagetool" --no-appstream --runtime-file "$work_directory/runtime" \
     -u "$update_information" "$appdir" "$output_directory/$name"

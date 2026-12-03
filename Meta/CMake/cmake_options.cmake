@@ -38,11 +38,17 @@ option(LADYBIRD_BUILD_QT "Build and bundle Qt with vcpkg on Linux" OFF)
 option(ENABLE_INSTALL_HEADERS "Enable installing headers" ON)
 option(ENABLE_INSTALL_FREEDESKTOP_FILES "Enable installing .desktop and .service files" ${freedesktop_files_default})
 option(LADYBIRD_ENABLE_CPPTRACE "Enable use of cpptrace as the default library for stacktraces. If not available falls back to backtrace.h" ON)
-option(LADYBIRD_ENABLE_UPDATE_CHECK "Check for newer releases of Ladybird" ON)
+# The fork has no releases feed of its own yet, so the update check is off by default. Ladybird's feed would offer the
+# fork's users Ladybird's releases, and Sparkle would replace the fork with them.
+option(LADYBIRD_ENABLE_UPDATE_CHECK "Check for newer releases of the browser" OFF)
 option(LADYBIRD_ENABLE_SPARKLE "Update the macOS app with Sparkle" ON)
 if (NOT LADYBIRD_ENABLE_UPDATE_CHECK)
     # Sparkle only installs the releases that the update check finds.
     set(LADYBIRD_ENABLE_SPARKLE OFF)
+endif()
+set(LADYBIRD_RELEASES_FEED_URL "" CACHE STRING "The releases.json that the update check reads the newest releases from")
+if (LADYBIRD_ENABLE_UPDATE_CHECK AND LADYBIRD_RELEASES_FEED_URL STREQUAL "")
+    message(FATAL_ERROR "LADYBIRD_ENABLE_UPDATE_CHECK needs LADYBIRD_RELEASES_FEED_URL, the fork's own releases feed")
 endif()
 option(LADYBIRD_GENERATE_DSYM "Generate dSYM bundles for binaries and libraries (macOS only)" OFF)
 option(LADYBIRD_GENERATE_SYMBOL_FILES "Build with debug info and write the symbols of the installed executables to separate files" OFF)
@@ -60,8 +66,8 @@ endif()
 # The stage of development that releases are in, if any, such as Alpha or Beta.
 set(LADYBIRD_RELEASE_STAGE "Alpha")
 
-# Like other browsers, our Linux packages keep Ladybird in a directory of its own.
-set(LADYBIRD_PACKAGE_INSTALL_PREFIX "/opt/ladybird")
+# Like other browsers, our Linux packages keep the browser in a directory of its own, apart from Ladybird's /opt/ladybird.
+set(LADYBIRD_PACKAGE_INSTALL_PREFIX "/opt/${LADYBIRD_PACKAGE_NAME}")
 
 option(ENABLE_ADDRESS_SANITIZER "Enable address sanitizer testing in gcc/clang" OFF)
 option(ENABLE_MEMORY_SANITIZER "Enable memory sanitizer testing in gcc/clang" OFF)

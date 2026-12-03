@@ -37,6 +37,7 @@
 #include <LibWebView/HistoryDebug.h>
 #include <LibWebView/PageTranslation.h>
 #include <LibWebView/PermissionManager.h>
+#include <LibWebView/ReportSubmission.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/RequestServerSiteBindings.h>
 #include <LibWebView/SessionHistory.h>
@@ -2348,7 +2349,7 @@ void ViewImplementation::did_start_showing_page_source()
 bool ViewImplementation::can_report_website_issue() const
 {
     auto url = this->url();
-    return (url.scheme() == "http"sv || url.scheme() == "https"sv) && !crash_overlay_active();
+    return ReportSubmission::has_report_server() && (url.scheme() == "http"sv || url.scheme() == "https"sv) && !crash_overlay_active();
 }
 
 void ViewImplementation::report_website_issue()

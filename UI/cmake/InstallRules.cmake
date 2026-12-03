@@ -326,29 +326,34 @@ if (ENABLE_INSTALL_FREEDESKTOP_FILES OR LINUX)
         set(METAINFO_RELEASE_TYPE "development")
         set(METAINFO_RELEASE_DESCRIPTION "${LADYBIRD_RELEASE_STAGE} release.")
     endif()
-    configure_file("${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.metainfo.xml.in" "${CMAKE_CURRENT_BINARY_DIR}/org.ladybird.Ladybird.metainfo.xml" @ONLY)
+    # The desktop integration files are named after the app ID, and name the app, its command and its icon.
+    set(freedesktop_dir "${CMAKE_CURRENT_BINARY_DIR}/freedesktop")
+    configure_file("${FREEDESKTOP_RESOURCE_DIR}/app.metainfo.xml.in" "${freedesktop_dir}/${LADYBIRD_APP_ID}.metainfo.xml" @ONLY)
+    configure_file("${FREEDESKTOP_RESOURCE_DIR}/app.desktop.in" "${freedesktop_dir}/${LADYBIRD_APP_ID}.desktop" @ONLY)
+    configure_file("${FREEDESKTOP_RESOURCE_DIR}/app.service.in" "${freedesktop_dir}/${LADYBIRD_APP_ID}.service" @ONLY)
+    configure_file("${FREEDESKTOP_RESOURCE_DIR}/app-icon.svg" "${freedesktop_dir}/${LADYBIRD_APP_ID}.svg" COPYONLY)
 endif()
 
 # The archives and Linux packages leave these out: an archive can be unpacked anywhere, and the Linux packages carry
 # copies in /usr that point at the installed command.
 if (ENABLE_INSTALL_FREEDESKTOP_FILES)
     install(FILES
-        "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.svg"
+        "${freedesktop_dir}/${LADYBIRD_APP_ID}.svg"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
         COMPONENT ladybird_Freedesktop
     )
     install(FILES
-        "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.desktop"
+        "${freedesktop_dir}/${LADYBIRD_APP_ID}.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
         COMPONENT ladybird_Freedesktop
     )
     install(FILES
-        "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.service"
+        "${freedesktop_dir}/${LADYBIRD_APP_ID}.service"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
         COMPONENT ladybird_Freedesktop
     )
     install(FILES
-        "${CMAKE_CURRENT_BINARY_DIR}/org.ladybird.Ladybird.metainfo.xml"
+        "${freedesktop_dir}/${LADYBIRD_APP_ID}.metainfo.xml"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo"
         COMPONENT ladybird_Freedesktop
     )
@@ -359,35 +364,35 @@ endif()
 if (LINUX)
     set(system_integration_dir "${CMAKE_CURRENT_BINARY_DIR}/system_integration")
     set(packaged_ladybird "${LADYBIRD_PACKAGE_INSTALL_PREFIX}/bin/${LADYBIRD_EXECUTABLE_NAME}")
-    foreach (file IN ITEMS org.ladybird.Ladybird.desktop org.ladybird.Ladybird.service)
-        file(READ "${FREEDESKTOP_RESOURCE_DIR}/${file}" contents)
+    foreach (file IN ITEMS ${LADYBIRD_APP_ID}.desktop ${LADYBIRD_APP_ID}.service)
+        file(READ "${freedesktop_dir}/${file}" contents)
         string(REGEX REPLACE "Exec=${LADYBIRD_EXECUTABLE_NAME}( |\n|$)" "Exec=${packaged_ladybird}\\1" contents "${contents}")
         file(WRITE "${system_integration_dir}/${file}" "${contents}")
     endforeach()
     file(MAKE_DIRECTORY "${system_integration_dir}/bin")
-    file(CREATE_LINK "${packaged_ladybird}" "${system_integration_dir}/bin/ladybird" SYMBOLIC)
+    file(CREATE_LINK "${packaged_ladybird}" "${system_integration_dir}/bin/${LADYBIRD_EXECUTABLE_NAME}" SYMBOLIC)
 
-    install(FILES "${system_integration_dir}/bin/ladybird"
+    install(FILES "${system_integration_dir}/bin/${LADYBIRD_EXECUTABLE_NAME}"
         DESTINATION /usr/bin
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${system_integration_dir}/org.ladybird.Ladybird.desktop"
+    install(FILES "${system_integration_dir}/${LADYBIRD_APP_ID}.desktop"
         DESTINATION /usr/share/applications
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${system_integration_dir}/org.ladybird.Ladybird.service"
+    install(FILES "${system_integration_dir}/${LADYBIRD_APP_ID}.service"
         DESTINATION /usr/share/dbus-1/services
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${FREEDESKTOP_RESOURCE_DIR}/org.ladybird.Ladybird.svg"
+    install(FILES "${freedesktop_dir}/${LADYBIRD_APP_ID}.svg"
         DESTINATION /usr/share/icons/hicolor/scalable/apps
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL
     )
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.ladybird.Ladybird.metainfo.xml"
+    install(FILES "${freedesktop_dir}/${LADYBIRD_APP_ID}.metainfo.xml"
         DESTINATION /usr/share/metainfo
         COMPONENT ladybird_SystemIntegration
         EXCLUDE_FROM_ALL

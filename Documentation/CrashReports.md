@@ -1,13 +1,24 @@
 # Crash reports
 
+> [!NOTE]
+> This fork has no report server. Unless the build sets `LADYBIRD_REPORTS_ENDPOINT`
+> (or the environment variable of the same name is set), reports stay on this
+> computer: the crash screen and the Feedback button don't offer to send them,
+> **Report Website Issue...** is left out of the menus, and sending one from
+> `about:crashes` fails without contacting any server. **Report a bug** opens
+> an issue on the fork's GitHub repository.
+
 On macOS and Linux, Ladybird saves local text reports when the browser or a
 helper process crashes: WebContent, RequestServer, ImageDecoder, Compositor,
 MediaServer, AudioServer and VideoDecoderServer. A worker runs on a thread of a
 WebContent process, so its crash is a WebContent crash and is reported as one.
 Reports are stored in
-`~/Library/Application Support/Ladybird/CrashReports/` on macOS and
-`~/.local/share/Ladybird/CrashReports/` on Linux, or under
-`$XDG_DATA_HOME/Ladybird/CrashReports/` if that variable is set.
+`~/Library/Application Support/Unofficial Ladybird with Extensions/CrashReports/`
+on macOS and `~/.local/share/unofficial-ladybird-with-extensions/CrashReports/`
+on Linux, or under
+`$XDG_DATA_HOME/unofficial-ladybird-with-extensions/CrashReports/` if that
+variable is set. (The directory name is `LADYBIRD_DATA_DIRECTORY_NAME` in the
+top-level `CMakeLists.txt`.)
 The directory is private to the current user, and report files are read-only,
 with mode `0400`.
 Reports awaiting review are always kept; of the reports that have already been

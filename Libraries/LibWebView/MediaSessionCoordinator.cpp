@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibCore/BrowserVersion.h>
 #include <LibWebView/MediaSessionCoordinator.h>
 #include <string.h>
 
@@ -96,7 +97,7 @@ NowPlayingState MediaSessionCoordinator::now_playing_state_for(SourceState const
 {
     auto state = source.state;
     if (source.source.is_private) {
-        state.title = "Ladybird"_string;
+        state.title = BROWSER_DISPLAY_NAME ""_string;
         state.artist = {};
         state.album = {};
         state.artwork = nullptr;
